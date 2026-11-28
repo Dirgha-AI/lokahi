@@ -6,25 +6,15 @@
 
 **Deterministic, fail-closed runtime policy firewall for AI agents and robots.**
 
-LOKAHI sits between an autonomous agent or robot controller and the tools or actuators it calls. Before any action executes, LOKAHI evaluates it against human-authored, cryptographically signed boundary rules, enforces multi-party Ed25519 human approval on irreversible actions, and records every verdict in an RFC 8785 hash-chained trace that verifies offline.
+LOKAHI sits between an AI agent (such as Claude Code, Cursor, LangChain, or a custom harness) or robot controller and the tools or actuators it invokes. Before any action executes, LOKAHI checks it against a cryptographically signed JSON manifest, enforces multi-party Ed25519 human approval on irreversible actions, and appends every decision to an RFC 8785 hash-chained log that verifies offline.
 
-If a manifest is unsigned, a key is missing, or an approval window expires without human consent, **silence means refusal**.
+If a manifest is unsigned, a key is missing, or an approval window expires without human consent, **the action is refused**.
 
 **Status:** v1.3.1 (Apache-2.0, zero runtime dependencies, `pip install lokahi`, `754` passing tests). Ships the four-layer deterministic cascade (WASM pre-flight, 15-rule policy engine, m-of-n Ed25519 consent with local RBAC, and fail-secure handoff), RFC 8785 canonical JSON v2 digests, and the Vision-Language-Action (`lokahi.vla`) physical-envelope gate. Part of the [Dirgha Suite](https://github.com/Dirgha-AI) alongside [`Dirgha`](https://github.com/Dirgha-AI/dirgha), [`Arniko`](https://github.com/Dirgha-AI/arniko), and [`Abundance`](https://github.com/Dirgha-AI/abundance). Contact: [`hello@dirgha.ai`](mailto:hello@dirgha.ai). See [`docs/QUICKSTART.md`](docs/QUICKSTART.md) to get running in five minutes.
 
-The runtime is a four-layer cascade: a WASM deterministic pre-flight, the 15-rule engine, m-of-n Ed25519 consent, then a fail-secure state with human WebXR handoff. The [learned decisions tier](#experimental-learned-decisions-tier) is **experimental and is not part of the safety claim**; the guarantee comes from the deterministic rules and the consent framework.
+The [learned decisions tier](#experimental-learned-decisions-tier) is **experimental and excluded from the safety guarantee**; enforcement comes from the deterministic rules and the Ed25519 consent framework.
 
-**LOKAHI** is a lightweight, fail-closed runtime security gate that sits between an autonomous AI agent (such as **Claude Code**, **Cursor**, **LangChain**, or custom agent harnesses) and the tools it invokes over the **Model Context Protocol (MCP)**.
-
-Before any tool executes:
-1. LOKAHI validates the call against a **cryptographically signed boundary manifest**.
-2. Restricts data access to explicitly permitted fields and enforced **jurisdictions/residency**.
-3. Enforces **multi-party Ed25519 consent quorum** on irreversible actions.
-4. Writes every decision into a **tamper-evident, hash-chained audit ledger**.
-
-If an approval window closes without human consent, **the action is refused**. If an agent attempts to approve its own calls or inject arguments outside policy, **the action is blocked**.
-
-The name comes from the Hawaiian word *lōkahi*, meaning unity, agreement, or harmony. LOKAHI ensures critical actions proceed only when independent parties agree.
+The name comes from the Hawaiian word *lōkahi*, meaning unity or agreement: irreversible actions proceed only when independent parties agree.
 
 ```text
                      [ AI Agent (Claude Code / Cursor / LLM) ]
