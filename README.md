@@ -4,9 +4,9 @@
 
 # LOKAHI
 
-**Deterministic, fail-closed runtime policy firewall for AI agents and robots.**
+**Security, payment, and control harness for autonomous agents and robots.**
 
-LOKAHI sits between an AI agent (such as Claude Code, Cursor, LangChain, or a custom harness) or robot controller and the tools or actuators it invokes. Before any action executes, LOKAHI checks it against a cryptographically signed JSON manifest, enforces multi-party Ed25519 human approval on irreversible actions, and appends every decision to an RFC 8785 hash-chained log that verifies offline.
+LOKAHI is the deterministic control layer of that harness. It sits between an AI agent (such as Claude Code, Cursor, LangChain, or a custom harness) or robot controller and the tools or actuators it invokes. Before any action executes, LOKAHI checks it against a cryptographically signed JSON manifest, enforces multi-party Ed25519 human approval on irreversible actions, and appends every decision to an RFC 8785 hash-chained log that verifies offline.
 
 If a manifest is unsigned, a key is missing, or an approval window expires without human consent, **the action is refused**.
 
@@ -67,6 +67,19 @@ LOKAHI enforces **deterministic object capabilities outside the model context**:
 
 ---
 
+## Compliance & Audit Roadmap
+
+| Item | Status | Next milestone |
+|---|---|---|
+| **SOC 2 Type I & II** | Roadmap — scheduled post-pilot | Agree the control scope with a design partner, then appoint an auditor. |
+| **ISO 27001** | Roadmap | Complete a gap assessment and set the certification boundary. |
+| **Independent Penetration Test** | Roadmap | Scope an engagement across the gate, the gateway and the on-prem console. |
+| **External Smart-Contract Audit** | Pre-mainnet roadmap gate | Commission an independent review of Abundance before mainnet funds. |
+
+The same status is published in the [DPA](https://dirgha.ai/dpa) and on the [security page](https://dirgha.ai/security).
+
+## Current limits
+
 1. **No independent security review.** The audit at [`AUDIT_REPORT.md`](AUDIT_REPORT.md) is internal. No external cryptographic or safety review has been completed.
 2. **Ed25519 is not threshold signing.** Each validator signs independently and the gate counts distinct valid signatures. There is no key splitting and no FROST group key; a compromised gate operator can see every signature.
 3. **It decides on tool requests.** LOKAHI returns a decision and can proxy stdio or Streamable HTTP MCP traffic with tool-schema pinning, but does not replace OS-level sandboxing or inspect arbitrary downstream side effects.
@@ -76,7 +89,7 @@ LOKAHI enforces **deterministic object capabilities outside the model context**:
 7. **The ledger is a local JSONL file** written by one process. It is hash-chained but not Merkle-proved, not witness-cosigned, and not remotely immutable.
 8. **The learned decisions tier is experimental.** It was trained on synthetic data, its labels have not been human-reviewed, and it has never seen real agent traffic. It is excluded from the safety claim.
 9. **Performance.** The WASM checks run in microseconds inside the module; the Python bridge adds roughly 9 ms per call. A Rust host is roadmap item R1-12.
-10. **No SOC 2, no pen test, no support SLA.** Enterprise operational controls are roadmap items R2.
+10. **Certifications and external audits are roadmap items, not yet obtained.** Enterprise operational controls are tracked as R2.
 
 ## Quick Install
 
