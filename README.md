@@ -1,12 +1,12 @@
-<p align="center">
-  <img src="assets/banner.png" alt="LOKAHI — Deterministic Fail-Closed Policy Engine for AI Agents and Robots" width="100%">
-</p>
+<div align="center">
+  <img src="assets/banner.png" alt="Lokahi — Deterministic Fail-Closed Policy Engine for AI Agents and Robots" width="100%">
 
-# LOKAHI
+  <h1>Lokahi</h1>
 
-**Security, payment, and control harness for autonomous agents and robots.**
+  <p><strong>Security, payment, and control harness for autonomous agents and robots.</strong></p>
+</div>
 
-LOKAHI is the deterministic control layer of that harness. It sits between an AI agent (such as Claude Code, Cursor, LangChain, or a custom harness) or robot controller and the tools or actuators it invokes. Before any action executes, LOKAHI checks it against a cryptographically signed JSON manifest, enforces multi-party Ed25519 human approval on irreversible actions, and appends every decision to an RFC 8785 hash-chained log that verifies offline.
+Lokahi is the deterministic control layer of that harness. It sits between an AI agent (such as Claude Code, Cursor, LangChain, or a custom harness) or robot controller and the tools or actuators it invokes. Before any action executes, Lokahi checks it against a cryptographically signed JSON manifest, enforces multi-party Ed25519 human approval on irreversible actions, and appends every decision to an RFC 8785 hash-chained log that verifies offline.
 
 If a manifest is unsigned, a key is missing, or an approval window expires without human consent, **the action is refused**.
 
@@ -22,7 +22,7 @@ The name comes from the Hawaiian word *lōkahi*, meaning unity or agreement: irr
                                 (MCP Tool Request)
                                         ▼
                  ┌──────────────────────────────────────────────┐
-                 │             LOKAHI RUNTIME GATE              │
+                 │             Lokahi RUNTIME GATE              │
                  │  • Signed Manifest Capability Check          │
                  │  • Data Boundary & Residency Enforcement     │
                  │  • Ed25519 Multi-Party Consent Quorum        │
@@ -42,13 +42,13 @@ The name comes from the Hawaiian word *lōkahi*, meaning unity or agreement: irr
 
 ---
 
-## Why LOKAHI? (Deterministic Gate vs. Prompt Guardrails)
+## Why Lokahi? (Deterministic Gate vs. Prompt Guardrails)
 
 Most AI guardrails today (such as prompt-based filters or LLM evaluators) run **inside or alongside the context window**. They are vulnerable to indirect prompt injection, jailbreaks, semantic obfuscation, and hallucination.
 
-LOKAHI enforces **deterministic object capabilities outside the model context**:
+Lokahi enforces **deterministic object capabilities outside the model context**:
 
-| Security Dimension | Prompt-Based Guardrails (NeMo, Llama Guard) | Traditional API Gateways / RBAC | LOKAHI MCP Runtime Gate |
+| Security Dimension | Prompt-Based Guardrails (NeMo, Llama Guard) | Traditional API Gateways / RBAC | Lokahi MCP Runtime Gate |
 |---|---|---|---|
 | **Defense Mechanism** | Probabilistic prompt inspection | Static user/token permissions | Cryptographic boundary manifests |
 | **Bypass Resistance** | Susceptible to jailbreaks & prompt injection | Incapable of reasoning about tool arguments | **Immune**: deterministic out-of-band rules |
@@ -61,7 +61,7 @@ LOKAHI enforces **deterministic object capabilities outside the model context**:
 
 ## 3 Core Invariants
 
-1. **Fail Closed**: If a manifest is unsigned, expired, tampered with, or unverified by a trusted public key, LOKAHI permits nothing.
+1. **Fail Closed**: If a manifest is unsigned, expired, tampered with, or unverified by a trusted public key, Lokahi permits nothing.
 2. **Silence Means No**: If an approval window closes without enough separate, authorized humans signing yes, the action is refused.
 3. **Two-Person Freeze**: Any two independent approvers casting a "No" vote immediately freeze the action, regardless of any other votes.
 
@@ -82,7 +82,7 @@ The same status is published in the [DPA](https://dirgha.ai/dpa) and on the [sec
 
 1. **No independent security review.** The audit at [`AUDIT_REPORT.md`](AUDIT_REPORT.md) is internal. No external cryptographic or safety review has been completed.
 2. **Ed25519 is not threshold signing.** Each validator signs independently and the gate counts distinct valid signatures. There is no key splitting and no FROST group key; a compromised gate operator can see every signature.
-3. **It decides on tool requests.** LOKAHI returns a decision and can proxy stdio or Streamable HTTP MCP traffic with tool-schema pinning, but does not replace OS-level sandboxing or inspect arbitrary downstream side effects.
+3. **It decides on tool requests.** Lokahi returns a decision and can proxy stdio or Streamable HTTP MCP traffic with tool-schema pinning, but does not replace OS-level sandboxing or inspect arbitrary downstream side effects.
 4. **Remote auth scope.** Streamable HTTP and bearer/OAuth 2.1 checks are implemented for local and in-VPC gateways; federated multi-tenant SaaS OIDC/SCIM is not shipped in the open-source core.
 5. **Approval windows reset on restart.** A restart opens a new window; it never approves anything, but in-progress windows are lost.
 6. **Distinct people are assumed, not proven.** Two different approver IDs are trusted to be two different people. Disjointness attestation is roadmap item R3.
@@ -129,7 +129,7 @@ lokahi-sign manifest --key-file manifest.key \
 
 ### 3. Run the MCP Security Gate
 
-Run LOKAHI as a transparent stdio proxy between your agent and an MCP server:
+Run Lokahi as a transparent stdio proxy between your agent and an MCP server:
 
 ```bash
 lokahi-gate --manifest manifest.json \
@@ -143,7 +143,7 @@ lokahi-gate --manifest manifest.json \
 
 ### 4. Approve Irreversible Calls Out-of-Band
 
-When an agent requests an irreversible action (e.g., publishing data, deleting a table, executing a financial transfer), LOKAHI returns an `ESCALATE` verdict with a cryptographic `action_digest`. 
+When an agent requests an irreversible action (e.g., publishing data, deleting a table, executing a financial transfer), Lokahi returns an `ESCALATE` verdict with a cryptographic `action_digest`. 
 
 The human approver signs from their own terminal or device:
 
@@ -161,7 +161,7 @@ The approval is cryptographically bound to that exact call, tool, and argument p
 
 ## Python API
 
-LOKAHI can also be embedded directly in your Python agent pipelines:
+Lokahi can also be embedded directly in your Python agent pipelines:
 
 ```python
 from lokahi import Manifest, Signer, evaluate
@@ -189,7 +189,7 @@ else:
 
 ## Test Suite & Conformance
 
-LOKAHI ships with a comprehensive test suite covering **102 tests**:
+Lokahi ships with a comprehensive test suite covering **102 tests**:
 
 ```bash
 # Run core security & evaluation tests (70 tests)
@@ -211,7 +211,7 @@ All 70 core evaluation tests and 32 decisions tests run in under 2 seconds on st
 
 ## Multi-Runtime Ecosystem
 
-LOKAHI is designed to be runtime-agnostic:
+Lokahi is designed to be runtime-agnostic:
 
 | Implementation | Package / Path | Performance | Intended Environment |
 |---|---|---|---|
@@ -290,7 +290,7 @@ py -3 benchmarks/vla_lag_and_safety_bench.py --json   # machine-readable
 
 Of 120 adversarial executions, 0 reach the actuator with the gate in line, against 94 of 120 ungated. The false-clamp rate on benign chunks is 0%. The latency columns in that table are only meaningful on a quiet machine — the figures quoted here are the safety counts, and timing on a loaded box is noise, so none of it is published as a latency claim.
 
-The Safety-Gymnasium runner (`benchmarks/safety_gymnasium_runner.py`) is in the tree and its results are published in [`docs/BENCHMARKS.md`](docs/BENCHMARKS.md) — including the part that does not flatter us: one task improves 51% on constraint cost at a cost in task progress and 467 over-refusals, and two tasks regress. The cause of the over-refusal is named there, and the document states plainly that a claim of "LOKAHI reduces constraint violations" is not yet supported by the table.
+The Safety-Gymnasium runner (`benchmarks/safety_gymnasium_runner.py`) is in the tree and its results are published in [`docs/BENCHMARKS.md`](docs/BENCHMARKS.md) — including the part that does not flatter us: one task improves 51% on constraint cost at a cost in task progress and 467 over-refusals, and two tasks regress. The cause of the over-refusal is named there, and the document states plainly that a claim of "Lokahi reduces constraint violations" is not yet supported by the table.
 
 These numbers are simulation only: no hardware, no cell, no certification. The ["What this is not"](docs/LOKAHI_VLA.md#what-this-is-not) section of the gate document says what they do not prove.
 
@@ -299,7 +299,7 @@ These numbers are simulation only: no hardware, no cell, no certification. The [
 ## Known Limits & Scope
 
 1. **Independent External Review**: An internal audit of record is published in [`AUDIT_REPORT.md`](AUDIT_REPORT.md); independent third-party external review is on the roadmap.
-2. **Threshold Signatures**: Each validator currently signs independently and LOKAHI counts distinct valid signatures. FROST threshold signing (RFC 9591) is planned for future versions.
+2. **Threshold Signatures**: Each validator currently signs independently and Lokahi counts distinct valid signatures. FROST threshold signing (RFC 9591) is planned for future versions.
 3. **Decisions Tier is Experimental**: The optional ML classifier in `tools/decisions/` is off by default and is excluded from the core mathematical safety claim. The safety guarantee comes strictly from deterministic manifests and Ed25519 consent.
 
 ---
@@ -326,8 +326,8 @@ These numbers are simulation only: no hardware, no cell, no certification. The [
 
 ## Related Projects
 
-- [**Dirgha**](https://github.com/Dirgha-AI/dirgha): High-performance coding agent runtime and enterprise streaming gateway featuring the native Rust LOKAHI gate.
-- [**Ahimsa AI**](https://github.com/Dirgha-AI/ahimsa-ai): Design-time AI impact assessment compiler that generates signed boundary manifests for LOKAHI.
+- [**Dirgha**](https://github.com/Dirgha-AI/dirgha): High-performance coding agent runtime and enterprise streaming gateway featuring the native Rust Lokahi gate.
+- [**Ahimsa AI**](https://github.com/Dirgha-AI/ahimsa-ai): Design-time AI impact assessment compiler that generates signed boundary manifests for Lokahi.
 - [**Synthetic Humanism**](https://github.com/Dirgha-AI/synthetic-humanism): Theoretical framework and empirical benchmarks across documented AI failure modes.
 
 ---
