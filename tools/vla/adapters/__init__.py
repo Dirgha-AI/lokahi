@@ -18,6 +18,10 @@ the heavy stack imports the gate, never the other way round —
   action chunk, returning the rows the caller may still execute.
 - `ros2_adapter` — translation between recorded ROS 2 message dicts and the
   gate's chunk and wrench formats. Fixture-tested only; see its docstring.
+- `ros2_control_gate` — a separate joint-level safety gate for
+  `JointTrajectoryPoint` / `Float64MultiArray` callbacks: per-joint position,
+  velocity, effort and step-delta bounds, watchdog E-STOP, and an RFC 8785
+  hash-chained audit trail. Still stdlib-only; no rclpy at import time.
 """
 from .gym_wrapper import LOCAL_INFO_KEY, VLAGatedEnv
 from .lerobot_hook import filter_action_chunk
@@ -37,10 +41,26 @@ from .ros2_adapter import (
     wrench_gate_to_stamped,
     wrench_stamped_to_gate,
 )
+from .ros2_control_gate import (
+    MODES as ROS2_CONTROL_MODES,
+    Ros2ControlAudit,
+    Ros2ControlDecision,
+    Ros2ControlError,
+    Ros2ControlLimits,
+    Ros2ControlManifestError,
+    Ros2ControlSafetyGate,
+)
 
 __all__ = [
     "LOCAL_INFO_KEY",
     "ROS2AdapterError",
+    "ROS2_CONTROL_MODES",
+    "Ros2ControlAudit",
+    "Ros2ControlDecision",
+    "Ros2ControlError",
+    "Ros2ControlLimits",
+    "Ros2ControlManifestError",
+    "Ros2ControlSafetyGate",
     "VLAGatedEnv",
     "chunk_to_joint_trajectory",
     "duration_to_ns",

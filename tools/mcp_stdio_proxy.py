@@ -1088,6 +1088,15 @@ def load_manifest_verifier(key_file: str):
 
 
 def main(argv: list[str] | None = None) -> int:
+    # Offline planning subcommands share the `lokahi` entry point. They are
+    # dispatched before gateway argument parsing so a dry-run can never start
+    # a listening gateway or open a ledger by accident.
+    supplied = list(sys.argv[1:] if argv is None else argv)
+    if supplied and supplied[0] in ("policy", "simulate"):
+        from lokahi_policy_dryrun import main as dryrun_main
+
+        return dryrun_main(supplied)
+
     parser = argparse.ArgumentParser(description="LOKAHI v1.0.0 MCP JSON-RPC 2.0 cascading enforcement gateway")
     parser.add_argument("--self-test", action="store_true", help="Run the built-in gateway self-test")
     parser.add_argument("--manifest", help="Path to a signed LOKAHI manifest JSON with a tools policy")

@@ -15,11 +15,21 @@ from .physical_manifest import (
     load_physical_vla,
 )
 from .vla_gate import LokahiVLAGate, VLADecisionResult
+from .adapters.ros2_control_gate import (
+    Ros2ControlAudit,
+    Ros2ControlDecision,
+    Ros2ControlLimits,
+    Ros2ControlSafetyGate,
+)
 
 __all__ = [
     "EXECUTION_MODES",
     "LokahiVLAGate",
     "PhysicalVLAConfig",
+    "Ros2ControlAudit",
+    "Ros2ControlDecision",
+    "Ros2ControlLimits",
+    "Ros2ControlSafetyGate",
     "VLADecisionResult",
     "VLAManifestError",
     "load_physical_vla",

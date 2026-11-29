@@ -66,6 +66,8 @@ lokahi-sign = "lokahi.lokahi_sign:main"
 lokahi-approve = "lokahi.lokahi_approve:main"
 lokahi-conformance = "lokahi.conformance:main"
 lokahi-vla-verify = "lokahi.vla.rollout_receipt:main"
+lokahi-policy = "lokahi.lokahi_policy_dryrun:policy_main"
+lokahi-simulate = "lokahi.lokahi_policy_dryrun:simulate_main"
 
 [tool.setuptools]
 package-dir = {"lokahi" = "tools"}

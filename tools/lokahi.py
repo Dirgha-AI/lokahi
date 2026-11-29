@@ -38,10 +38,11 @@ import hashlib
 import hmac
 import json
 import math
+import os
 import time
 from dataclasses import dataclass, field, replace
 from decimal import Decimal
-from typing import Iterable
+from typing import Any, Callable, Iterable, Mapping, Sequence
 
 __version__ = "1.3.1"
 
@@ -886,3 +887,540 @@ class Ledger:
 
     def to_json(self) -> str:
         return json.dumps(self.entries, indent=2, sort_keys=True)
+
+
+# --------------------------------------------------------------------------
+# deterministic policy dry-run: structural diff and offline batch simulation
+# --------------------------------------------------------------------------
+#
+# Two tools for the pre-deployment workflow a security engineer expects from
+# OPA or Terraform: show exactly what a new signed manifest changes, and run a
+# batch of tool calls through it without touching a gateway, a ledger or a
+# robot. Both are pure functions of their inputs (an injectable clock covers
+# the latency figures), produce canonically ordered JSON-safe structures, and
+# carry a JCS digest so two runs can be compared byte for byte.
+
+DIFF_FORMAT = "lokahi-policy-diff/1"
+SIMULATION_FORMAT = "lokahi-simulation/1"
+
+# Kept in the core so a dry-run never has to import the MCP gateway. The values
+# mirror `mcp_stdio_proxy.PHYSICAL_PARAM_KEYS`; the gateway remains the runtime
+# source of truth for a live call.
+_SIM_PHYSICAL_PARAM_KEYS = {
+    "contact_force_n",
+    "damping_kd",
+    "joint_torque_nm",
+    "tendon_tension_n",
+    "cartesian_velocity_ms",
+    "max_decel_ms2",
+    "waypoint_m",
+}
+
+
+def _sim_call_nonce(tool: str, arguments: dict) -> str:
+    return "args:" + hashlib.sha256(canonical({"tool": tool, "arguments": arguments})).hexdigest()
+
+# Severity order for a *permission* decision. A lower verdict is looser.
+POLICY_VERDICTS = ("ALLOW", "ESCALATE", "REFUSE")
+_VERDICT_RANK = {verdict: rank for rank, verdict in enumerate(POLICY_VERDICTS)}
+
+# Numeric bounds where raising the number grants more permission, and the one
+# class where raising it takes permission away (a larger m-of-n quorum).
+_LOOSER_WHEN_LARGER = {
+    "exceptions.safety_critical",
+    "exceptions.window_hours",
+    "approval_window_seconds",
+    "consent_threshold.n",
+    "envelope.max_contact_force_n",
+    "envelope.max_force_n",
+    "envelope.max_joint_torque_nm",
+    "envelope.max_torque_nm",
+    "envelope.max_cartesian_velocity_ms",
+    "envelope.workspace_bounds_m",
+    "envelope.workspace_aabb_m",
+    "vla.max_action_age_ms",
+    "vla.watchdog_timeout_ms",
+    "vla.max_gate_eval_us",
+    "vla.control_period_ms",
+}
+_TIGHTER_WHEN_LARGER = {"consent_threshold.m"}
+_KNOWN_NUMERIC_BOUNDS = _LOOSER_WHEN_LARGER | _TIGHTER_WHEN_LARGER
+
+
+def _as_manifest(value: Any) -> Manifest:
+    """Accept a `Manifest` or an already-parsed manifest document, never a path."""
+    if isinstance(value, Manifest):
+        return value
+    if isinstance(value, Mapping):
+        return Manifest.from_dict(dict(value))
+    raise TypeError("manifest must be a Manifest or a mapping")
+
+
+def _detail(value: Any) -> Any:
+    """JSON/JCS-safe copy of a manifest fragment. Non-finite numbers fail closed."""
+    if isinstance(value, bool) or value is None or isinstance(value, str):
+        return value
+    if isinstance(value, int):
+        return value
+    if isinstance(value, float):
+        if not math.isfinite(value):
+            raise ValueError("a policy diff cannot contain NaN or Infinity")
+        return value
+    if isinstance(value, Mapping):
+        return {str(key): _detail(item) for key, item in sorted(value.items(), key=lambda pair: str(pair[0]))}
+    if isinstance(value, (list, tuple)):
+        return [_detail(item) for item in value]
+    raise TypeError(f"cannot diff a policy containing {type(value).__name__}")
+
+
+def _tool_verdict(manifest: Manifest, policy: Any) -> tuple[str, str]:
+    """Effective permission of one tool rule, derived from the signed policy.
+
+    The verdict is what the 15-rule engine would do before any consent arrives:
+    an irreversible or population-affecting tool escalates, a tool that stores
+    outside the declared residency or claims physical authority with no signed
+    envelope is refused outright, everything else allows.
+    """
+    if not isinstance(policy, Mapping) or policy.get("class") not in TOOL_CLASSES:
+        return "REFUSE", "invalid_tool_policy"
+    verdict = "ESCALATE" if policy["class"] == "irreversible" else "ALLOW"
+    if policy.get("population_affecting"):
+        verdict = "ESCALATE"
+    outside = sorted(set(policy.get("stores_in") or ()) - set(manifest.residency))
+    if outside:
+        return "REFUSE", "stores_outside_residency:" + ",".join(outside)
+    if policy.get("physical") and manifest.physical_envelope is None:
+        return "REFUSE", "physical_without_envelope"
+    return verdict, str(policy["class"])
+
+
+def _policy_rules(manifest: Manifest) -> dict[str, dict]:
+    """Flatten a manifest into stable rule ids and their effective verdicts.
+
+    Every permission-bearing field gets an id that survives reordering: the
+    two manifests are compared by id, never by list position. Optional fields
+    that are absent produce no rule, so adding a bound is an `added` rule and
+    deleting one is a `removed` rule (which callers must review, not ignore).
+    """
+    rules: dict[str, dict] = {}
+
+    def put(rule_id: str, kind: str, verdict: str, detail: Any) -> None:
+        rules[rule_id] = {
+            "id": rule_id,
+            "kind": kind,
+            "verdict": verdict,
+            "detail": _detail(detail),
+        }
+
+    put("manifest.node", "identity", "ALLOW", manifest.node)
+    put("manifest.jurisdiction", "jurisdiction", "ALLOW", manifest.jurisdiction)
+    put(
+        "exceptions.safety_critical", "exceptions",
+        "REFUSE" if int(manifest.exceptions.get("safety_critical", 0)) <= 0 else "ALLOW",
+        int(manifest.exceptions.get("safety_critical", 0)),
+    )
+    put(
+        "exceptions.window_hours", "exceptions", "ALLOW",
+        float(manifest.exceptions.get("window_hours", 24)),
+    )
+    if manifest.approval_window_seconds is not None:
+        put("approval_window_seconds", "consent", "ALLOW", int(manifest.approval_window_seconds))
+    if manifest.consent_threshold is not None:
+        threshold = manifest.consent_threshold
+        put("consent_threshold.m", "consent", "ESCALATE", int(threshold.get("m", QUORUM)))
+        put("consent_threshold.n", "consent", "ESCALATE", int(threshold.get("n", QUORUM)))
+
+    for name in sorted(manifest.informational):
+        put(f"feature:{name}", "feature", "ALLOW", name)
+    for name in sorted(manifest.forbidden_targets):
+        put(f"forbidden:{name}", "forbidden", "REFUSE", name)
+    for name in sorted(manifest.residency):
+        put(f"residency:{name}", "residency", "ALLOW", name)
+
+    if manifest.tools is not None:
+        for name in sorted(manifest.tools):
+            policy = manifest.tools[name]
+            verdict, basis = _tool_verdict(manifest, policy)
+            normalized = _normalize_tools({name: policy})[name]
+            put(f"tool:{name}", "tool", verdict, {"policy": normalized, "basis": basis})
+
+    if manifest.physical_envelope is not None:
+        for key in sorted(manifest.physical_envelope):
+            value = manifest.physical_envelope[key]
+            if isinstance(value, (int, float)) and not isinstance(value, bool):
+                put(f"envelope.{key}", "envelope", "ALLOW", float(value))
+            else:
+                put(f"envelope.{key}", "envelope", "ALLOW", value)
+    if manifest.physical_vla is not None:
+        for key in sorted(manifest.physical_vla):
+            value = manifest.physical_vla[key]
+            if isinstance(value, (int, float)) and not isinstance(value, bool):
+                put(f"vla.{key}", "physical_vla", "ALLOW", float(value))
+            else:
+                put(f"vla.{key}", "physical_vla", "ALLOW", value)
+    return rules
+
+
+def _detail_risk(rule_id: str, old: Any, new: Any) -> str:
+    """Risk of a same-verdict edit: direction matters for numeric bounds."""
+    if rule_id in _KNOWN_NUMERIC_BOUNDS and isinstance(old, (int, float)) and isinstance(new, (int, float)):
+        if new > old:
+            return "safe" if rule_id in _TIGHTER_WHEN_LARGER else "elevated"
+        if new < old:
+            return "elevated" if rule_id in _TIGHTER_WHEN_LARGER else "safe"
+        return "info"
+    return "moderate"
+
+
+_RISK_RANK = {"info": 0, "safe": 1, "moderate": 2, "elevated": 3}
+
+
+def policy_diff(
+    old_manifest: Manifest | Mapping[str, Any],
+    new_manifest: Manifest | Mapping[str, Any],
+) -> dict:
+    """Deterministic structural diff of two policy manifests.
+
+    Rules are identified by stable ids (`tool:deploy`, `forbidden:credentials`,
+    `envelope.max_joint_torque_nm`, ...) rather than list position, so the diff
+    does not depend on the order either manifest was serialised in. A change
+    that makes a rule *looser* is always reported: `REFUSE -> ALLOW` is
+    `risk: "elevated"`, other loosenings are `moderate`, and tightenings are
+    `safe`. `diff_digest` commits to the whole report under RFC 8785.
+    """
+    old = _as_manifest(old_manifest)
+    new = _as_manifest(new_manifest)
+    old_rules = _policy_rules(old)
+    new_rules = _policy_rules(new)
+
+    diff: dict[str, list[dict]] = {
+        name: [] for name in ("added", "removed", "loosened", "tightened", "modified", "unchanged")
+    }
+    for rule_id in sorted(set(old_rules) | set(new_rules)):
+        before = old_rules.get(rule_id)
+        after = new_rules.get(rule_id)
+        if before is None:
+            assert after is not None
+            diff["added"].append({
+                "id": rule_id, "kind": after["kind"], "verdict": after["verdict"],
+                "detail": after["detail"],
+                "risk": "elevated" if after["verdict"] != "REFUSE" else "safe",
+            })
+        elif after is None:
+            diff["removed"].append({
+                "id": rule_id, "kind": before["kind"], "verdict": before["verdict"],
+                "detail": before["detail"],
+                # Deleting a refusal or a consent bound widens what is allowed.
+                "risk": "elevated" if before["verdict"] != "ALLOW" else "safe",
+            })
+        elif _VERDICT_RANK[after["verdict"]] < _VERDICT_RANK[before["verdict"]]:
+            pair = (before["verdict"], after["verdict"])
+            diff["loosened"].append({
+                "id": rule_id, "kind": after["kind"],
+                "from": before["verdict"], "to": after["verdict"],
+                "old_detail": before["detail"], "new_detail": after["detail"],
+                "risk": "elevated" if pair == ("REFUSE", "ALLOW") else "moderate",
+            })
+        elif _VERDICT_RANK[after["verdict"]] > _VERDICT_RANK[before["verdict"]]:
+            diff["tightened"].append({
+                "id": rule_id, "kind": after["kind"],
+                "from": before["verdict"], "to": after["verdict"],
+                "old_detail": before["detail"], "new_detail": after["detail"],
+                "risk": "safe",
+            })
+        elif before["detail"] != after["detail"]:
+            diff["modified"].append({
+                "id": rule_id, "kind": after["kind"], "verdict": after["verdict"],
+                "old_detail": before["detail"], "new_detail": after["detail"],
+                "risk": _detail_risk(rule_id, before["detail"], after["detail"]),
+            })
+        else:
+            diff["unchanged"].append({"id": rule_id, "verdict": after["verdict"]})
+
+    summary = {name: len(entries) for name, entries in diff.items()}
+    risks = [entry["risk"] for name in diff if name != "unchanged" for entry in diff[name]]
+    summary["risk"] = max(risks, key=lambda risk: _RISK_RANK[risk]) if risks else "info"
+
+    report: dict[str, Any] = {
+        "format": DIFF_FORMAT,
+        "old_node": old.node,
+        "new_node": new.node,
+        "old_hash": digest(CANON_JCS, old.to_dict()),
+        "new_hash": digest(CANON_JCS, new.to_dict()),
+        "summary": summary,
+    }
+    report.update(diff)
+    report["diff_digest"] = digest(CANON_JCS, report)
+    return report
+
+
+def _read_requests(requests: Any) -> list[dict]:
+    """Accept a sequence, a JSON array/object, JSONL text, or a path to either."""
+    if isinstance(requests, (list, tuple)):
+        items: list[Any] = list(requests)
+    elif isinstance(requests, (str, os.PathLike)):
+        text: str | None = None
+        try:
+            if os.path.exists(requests):
+                with open(requests, encoding="utf-8") as handle:
+                    text = handle.read()
+        except OSError as exc:
+            raise ValueError(f"cannot read simulation requests: {exc}") from exc
+        if text is None:
+            text = os.fspath(requests) if isinstance(requests, os.PathLike) else requests
+        stripped = text.strip()
+        if not stripped:
+            return []
+        parsed: Any = None
+        if stripped[0] in "[{":
+            try:
+                parsed = json.loads(stripped)
+            except json.JSONDecodeError:
+                parsed = None  # a JSONL file whose first line is an object
+        if isinstance(parsed, list):
+            items = parsed
+        elif isinstance(parsed, Mapping):
+            items = parsed["requests"] if isinstance(parsed.get("requests"), list) else [parsed]
+        else:
+            items = []
+            for line_number, line in enumerate(stripped.splitlines(), 1):
+                line = line.strip()
+                if not line:
+                    continue
+                try:
+                    item = json.loads(line)
+                except json.JSONDecodeError as exc:
+                    raise ValueError(f"requests line {line_number} is not valid JSON: {exc}") from exc
+                items.append(item)
+    else:
+        raise TypeError("requests must be a sequence, JSON/JSONL text, or a path")
+
+    out: list[dict] = []
+    for index, item in enumerate(items):
+        if not isinstance(item, Mapping):
+            raise ValueError(f"requests[{index}] must be an object")
+        out.append(dict(item))
+    return out
+
+
+def _simulation_action(
+    manifest: Manifest, spec: Mapping[str, Any], requester: str, operator: str
+) -> tuple[Action, list[str], str, str]:
+    """Build the same `Action` the gateway would, with no gateway side effects."""
+    params = spec.get("params")
+    if spec.get("method") == "tools/call" or isinstance(params, Mapping):
+        params = params if isinstance(params, Mapping) else {}
+        raw_tool = params.get("name", spec.get("tool", "unknown_tool"))
+        arguments = params.get("arguments", {})
+    else:
+        raw_tool = spec.get("tool", spec.get("name", "unknown_tool"))
+        arguments = spec.get("arguments", {})
+    tool = str(raw_tool) if raw_tool is not None else "unknown_tool"
+    if not isinstance(arguments, Mapping):
+        raise ValueError(f"requests[{spec.get('_index', '?')}].arguments must be an object")
+
+    policy = manifest.tools.get(tool) if manifest.tools else None
+    pre_reasons: list[str] = []
+    if policy is None:
+        features = sorted(str(x) for x in (spec.get("features") or ()))
+        jurisdiction = str(spec.get("jurisdiction") or manifest.jurisdiction)
+        stores_in = sorted(str(x) for x in (spec.get("stores_in") or ()))
+        reversible = bool(spec.get("reversible", True))
+        population = bool(spec.get("population_affecting", False))
+        physical_params = spec.get("physical_params")
+    else:
+        allowed_args = policy["args"]
+        unknown = sorted(str(key) for key in arguments if str(key) not in allowed_args)
+        barred = set(manifest.forbidden_targets)
+        pre_reasons = [
+            (f"forbidden_target:{name}" if name in barred else f"argument_out_of_policy:{name}")
+            for name in unknown
+        ]
+        features = sorted({allowed_args[str(k)] for k in arguments if str(k) in allowed_args and allowed_args[str(k)]})
+        jurisdiction = str(policy.get("jurisdiction", manifest.jurisdiction))
+        stores_in = sorted(str(x) for x in (policy.get("stores_in") or ()))
+        reversible = policy["class"] != "irreversible"
+        population = bool(policy.get("population_affecting", False))
+        physical_params = (
+            {k: arguments[k] for k in sorted(_SIM_PHYSICAL_PARAM_KEYS) if k in arguments} or None
+        ) if policy.get("physical") else None
+
+    action = Action(
+        requester=str(spec.get("requester") or requester),
+        tool=tool,
+        features=features,
+        jurisdiction=jurisdiction,
+        requester_operator=str(spec.get("requester_operator") or operator),
+        purpose=str(spec.get("purpose") or f"simulation:{tool}"),
+        reversible=reversible,
+        population_affecting=population,
+        stores_in=stores_in,
+        declared_by=spec.get("declared_by"),
+        exceptions_used=int(spec.get("exceptions_used", 0)),
+        physical_params=physical_params,
+    )
+    nonce = str(spec.get("round_nonce") or _sim_call_nonce(tool, dict(arguments)))
+    return action, pre_reasons, tool, nonce
+
+
+def _simulation_consents(value: Any, manifest: Manifest, action: Action, nonce: str) -> list[Consent]:
+    """Consents in a dry-run are caller-supplied facts, bound to this exact call."""
+    consents: list[Consent] = []
+    for index, item in enumerate(value or ()):
+        if isinstance(item, Consent):
+            consents.append(item)
+        elif isinstance(item, Mapping):
+            consents.append(Consent(
+                operator=str(item.get("operator", "")),
+                node=str(item.get("node", "")),
+                agents=int(item.get("agents", 1)),
+                decision=str(item.get("decision", "pending")),
+                bound_action_digest=str(item.get("bound_action_digest", "")),
+            ))
+        else:
+            raise ValueError(f"consents[{index}] must be an object")
+    return bind_consents(consents, manifest, action, nonce)
+
+
+def _percentile_us(values: Sequence[float], percentile: float) -> float | None:
+    """Nearest-rank percentile in microseconds, rounded for a stable report."""
+    if not values:
+        return None
+    ordered = sorted(float(value) for value in values)
+    rank = max(1, math.ceil((percentile / 100.0) * len(ordered)))
+    return round(ordered[rank - 1], 3)
+
+
+def simulate_batch(
+    manifest: Manifest | Mapping[str, Any],
+    requests: Any,
+    *,
+    signer: Any | None = None,
+    now: float | None = None,
+    verify_signature: bool = True,
+    default_requester: str = "agent:simulation",
+    default_operator: str = "org:simulation",
+    clock: Callable[[], int] | None = None,
+) -> dict:
+    """Evaluate a JSON/JSONL batch of tool calls offline, with zero side effects.
+
+    No gateway, ledger, approval store, socket or actuator is involved. A draft
+    manifest can be exercised with `verify_signature=False`; the report says so
+    explicitly, and expiry is still checked at `now`. With the default, a
+    missing or wrong key denies every call exactly as the gateway would.
+
+    `clock` returns nanoseconds and exists only so a test can pin the latency
+    numbers; verdicts and hit counts never depend on it.
+    """
+    parsed_manifest = _as_manifest(manifest)
+    batch = _read_requests(requests)
+    instant = time.time() if now is None else float(now)
+    tick = clock if clock is not None else time.perf_counter_ns
+
+    evaluation_manifest = parsed_manifest
+    evaluation_signer = signer
+    signature_mode = "verified" if (signer is not None and verify_signature) else "none"
+    if not verify_signature:
+        # A temporary signature lets the normal 15-rule engine check expiry and
+        # policy while the caller is still drafting. `to_dict()` excludes the
+        # signature, so every bound action digest is unchanged by this.
+        draft_signer = Signer(b"lokahi-offline-draft-key-change-me")
+        evaluation_manifest = replace(parsed_manifest)
+        evaluation_manifest.sign(draft_signer)
+        evaluation_signer = draft_signer
+        signature_mode = "draft"
+
+    verdict_counts = {"allowed": 0, "refused": 0, "escalated": 0}
+    rule_hits: dict[str, int] = {}
+    latencies: list[float] = []
+    results: list[dict] = []
+
+    for index, spec in enumerate(batch):
+        started = int(tick())
+        try:
+            spec_with_index = dict(spec)
+            spec_with_index["_index"] = index
+            action, pre_reasons, tool, nonce = _simulation_action(
+                evaluation_manifest, spec_with_index, default_requester, default_operator
+            )
+            if evaluation_manifest.tools is None:
+                decision = Decision(FORBIDDEN, ["no_tool_policy"])
+            elif tool not in evaluation_manifest.tools:
+                decision = Decision(FORBIDDEN, [f"tool_not_in_manifest:{tool}"])
+            elif pre_reasons:
+                decision = Decision(FORBIDDEN, pre_reasons)
+            else:
+                decision = evaluate(
+                    evaluation_manifest,
+                    action,
+                    _simulation_consents(spec.get("consents"), evaluation_manifest, action, nonce),
+                    signer=evaluation_signer,
+                    now=instant,
+                    timed_out=bool(spec.get("timed_out", False)),
+                    round_nonce=nonce,
+                )
+            verdict = decision.verdict
+            reasons = list(decision.reasons)
+        except (TypeError, ValueError) as exc:
+            verdict = FORBIDDEN
+            reasons = [f"malformed_request:{exc}"]
+            tool = str(spec.get("tool", spec.get("name", "unknown_tool")))
+        elapsed_us = (int(tick()) - started) / 1000.0
+
+        if verdict == COMPLIANT:
+            verdict_counts["allowed"] += 1
+        elif verdict == ESCALATE:
+            verdict_counts["escalated"] += 1
+        else:
+            verdict_counts["refused"] += 1
+        for reason in reasons:
+            name = reason.split(":", 1)[0]
+            rule_hits[name] = rule_hits.get(name, 0) + 1
+        latencies.append(elapsed_us)
+        results.append({
+            "index": index,
+            "tool": tool,
+            "verdict": verdict,
+            "reasons": reasons,
+            "latency_us": round(elapsed_us, 3),
+        })
+
+    summary = {
+        "total": len(batch),
+        **verdict_counts,
+        "rule_hits": dict(sorted(rule_hits.items())),
+        "latency_us": {
+            "count": len(latencies),
+            "p50": _percentile_us(latencies, 50.0),
+            "p99": _percentile_us(latencies, 99.0),
+        },
+    }
+    report: dict[str, Any] = {
+        "format": SIMULATION_FORMAT,
+        "manifest_hash": digest(CANON_JCS, parsed_manifest.to_dict()),
+        "signature_mode": signature_mode,
+        "now": instant,
+        "summary": summary,
+        "results": results,
+    }
+    # The digest covers only deterministic facts. Measured latencies stay in
+    # the report for the operator but never change its identity, so two runs
+    # of the same batch hash to the same value.
+    report["summary_digest"] = digest(CANON_JCS, {
+        "format": SIMULATION_FORMAT,
+        "manifest_hash": report["manifest_hash"],
+        "signature_mode": signature_mode,
+        "now": instant,
+        "summary": {
+            "total": summary["total"],
+            "allowed": summary["allowed"],
+            "refused": summary["refused"],
+            "escalated": summary["escalated"],
+            "rule_hits": summary["rule_hits"],
+        },
+        "results": [
+            {"index": item["index"], "tool": item["tool"], "verdict": item["verdict"], "reasons": item["reasons"]}
+            for item in results
+        ],
+    })
+    return report
