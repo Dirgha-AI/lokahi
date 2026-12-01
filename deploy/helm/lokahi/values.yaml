@@ -1,9 +1,15 @@
 replicaCount: 1
 
+# No image is published for this chart. Nothing in this repository builds or
+# pushes a container image (ROADMAP.md R1-26 records "no CI action"), so there
+# is no ghcr.io/dirgha-ai/lokahi tag to pull. Build the image and load it into
+# the cluster, then point repository/tag (and pullPolicy) at your own registry
+# if you push one:
+#   docker build -f Dockerfile.lokahi -t lokahi:1.3.1 .
 image:
-  repository: ghcr.io/dirgha-ai/lokahi
-  tag: "1.1.0"
-  pullPolicy: IfNotPresent
+  repository: lokahi
+  tag: "1.3.1"
+  pullPolicy: Never
 
 # The gateway holds state (approval windows, ledger). Keep one writer per
 # ledger volume until R2's shared-ledger work lands.

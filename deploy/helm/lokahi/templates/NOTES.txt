@@ -1,0 +1,11 @@
+LOKAHI {{ .Chart.AppVersion }} is installed.
+
+This chart does not pull a published container image. Nothing in the LOKAHI
+repository builds or pushes one (ROADMAP.md R1-26 records "no CI action"), so
+the default image is a local build:
+
+  {{ .Values.image.repository }}:{{ .Values.image.tag }}
+
+If the pods are in ImagePullBackOff, that image was not loaded on the node.
+Build it from Dockerfile.lokahi and load it, or set image.repository,
+image.tag and image.pullPolicy to a registry you control.
