@@ -244,7 +244,16 @@ class RolloutReceipt:
             raise ReceiptError("decision must carry a verdict string")
 
         obs_to_action_ms = (int(now_ts_ns) - int(obs_ts_ns)) / 1e6
-        gate_eval_us = float(getattr(decision, "gate_eval_us", 0.0) or 0.0)
+        # Mandatory, not defaulted. `getattr(..., 0.0)` used to fill in a latency
+        # for a decision that never measured one, which put a fabricated number
+        # under the signature (audit F12, 2026-11-27).
+        gate_eval_us = getattr(decision, "gate_eval_us", None)
+        if gate_eval_us is None:
+            raise ReceiptError(
+                "decision records no gate_eval_us; a receipt that reports a latency it never "
+                "measured is a signature over a fabricated measurement"
+            )
+        gate_eval_us = float(gate_eval_us)
         safe_action = getattr(decision, "safe_action", None)
         keep_out_source = getattr(decision, "keep_out_source", "manifest")
         if keep_out_source not in KEEP_OUT_SOURCES:
@@ -409,6 +418,44 @@ def _keep_out_provenance(entries: Sequence[Mapping[str, Any]]) -> tuple[bool, st
     return True, f"{len(entries)} entries"
 
 
+def _entry_vocabulary(entries: Sequence[Mapping[str, Any]]) -> tuple[bool, str]:
+    """Every step's verdict is one we know, `allowed` agrees with it, and it measured its own latency.
+
+    A receipt proves its entries were not edited *after signing*, and that the summary
+    matches them. On its own it does not prove the gate produced them. These are the
+    three internal contradictions a signer could otherwise emit and have verify:
+    an invented verdict string, a `FORBIDDEN` step claiming `allowed=True`, and a
+    latency block computed from steps that never recorded a measurement
+    (audit F12, 2026-11-27).
+    """
+    for index, entry in enumerate(entries):
+        verdict = entry.get("verdict")
+        if verdict not in VERDICTS:
+            return False, f"entry {index} carries an unrecognised verdict {verdict!r}"
+
+        extra = entry.get("extra")
+        if not isinstance(extra, Mapping):
+            return False, f"entry {index} carries no step fields"
+
+        allowed = extra.get("allowed")
+        if not isinstance(allowed, bool):
+            return False, f"entry {index} does not record a boolean allowed"
+        expected_allowed = verdict in (VERDICT_COMPLIANT, VERDICT_CLAMPED)
+        if allowed != expected_allowed:
+            return False, (
+                f"entry {index} says verdict={verdict} allowed={allowed}; "
+                f"{verdict} implies allowed={expected_allowed}"
+            )
+
+        if "gate_eval_us" not in extra:
+            return False, f"entry {index} records no gate_eval_us"
+        measured = extra.get("gate_eval_us")
+        if isinstance(measured, bool) or not isinstance(measured, (int, float)) or measured < 0:
+            return False, f"entry {index} gate_eval_us is {measured!r}"
+
+    return True, f"{len(entries)} entries: verdicts known, allowed agrees, latency measured"
+
+
 def _expected_summary(entries: Sequence[Mapping[str, Any]]) -> dict[str, Any]:
     obs_to_action = [entry.get("extra", {}).get("obs_to_action_ms", 0.0) for entry in entries]
     gate_eval = [entry.get("extra", {}).get("gate_eval_us", 0.0) for entry in entries]
@@ -483,6 +530,16 @@ def verify_receipt(
     else:
         report.add("manifest_hash", True, receipt["manifest_hash"])
 
+    # Say out loud what this verifier did not check. The hash names a manifest it
+    # never saw, so the receipt proves the manifest was named consistently — never
+    # that it existed (audit F12, 2026-11-27).
+    report.add(
+        "provenance",
+        True,
+        "declared, not verified: manifest_hash names a manifest this verifier did not see, "
+        "and gate_eval_us is the value the gate recorded at the time",
+    )
+
     entries = receipt.get("entries")
     if not isinstance(entries, list) or any(not isinstance(entry, Mapping) for entry in entries):
         report.add("ledger_chain", False, "entries is not a list of objects", fatal=True)
@@ -512,6 +569,9 @@ def verify_receipt(
             chain_ok, chain_detail = False, f"entry {index} is not verifiable: {exc}"
             break
     report.add("ledger_chain", chain_ok, chain_detail)
+
+    vocabulary_ok, vocabulary_detail = _entry_vocabulary(entries)
+    report.add("entry_vocabulary", vocabulary_ok, vocabulary_detail)
 
     provenance_ok, provenance_detail = _keep_out_provenance(entries)
     report.add("keep_out_provenance", provenance_ok, provenance_detail)

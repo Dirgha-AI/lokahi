@@ -24,6 +24,7 @@ from vla.rollout_receipt import (
     RECEIPT_FORMAT,
     ReceiptError,
     RolloutReceipt,
+    _entry_vocabulary,
     percentile,
     verify_receipt,
 )
@@ -216,6 +217,76 @@ def test_record_step_refuses_a_non_decision(ed_signer):
     receipt = RolloutReceipt("policy:toy-lift", "a" * 64, "sync", signer=ed_signer)
     with pytest.raises(ReceiptError, match="verdict"):
         receipt.record_step(object(), obs_ts_ns=0, now_ts_ns=0)
+
+
+def test_a_decision_without_a_measured_latency_cannot_be_recorded(ed_signer):
+    """F12: the builder used to default `gate_eval_us` to 0.0 — signing a latency it never measured."""
+    receipt = RolloutReceipt("policy:toy-lift", "a" * 64, "sync", signer=ed_signer)
+
+    class Unmeasured:
+        verdict = VERDICT_COMPLIANT
+        allowed = True
+        state = "ARMED"
+        safe_action = None
+        violated_invariants: list = []
+        margins: dict = {}
+        # deliberately no gate_eval_us
+
+    with pytest.raises(ReceiptError, match="gate_eval_us"):
+        receipt.record_step(Unmeasured(), obs_ts_ns=T0, now_ts_ns=T0)
+
+
+# ---------------------------------------------------------------------------
+# F12 — provenance is a claim: the verifier must reject a receipt's own contradictions
+# ---------------------------------------------------------------------------
+
+def step(verdict=VERDICT_COMPLIANT, allowed=True, gate_eval_us=12.5):
+    extra = {"allowed": allowed}
+    if gate_eval_us is not None:
+        extra["gate_eval_us"] = gate_eval_us
+    return {"seq": 0, "verdict": verdict, "extra": extra}
+
+
+def test_the_vocabulary_check_accepts_a_real_episode(signed):
+    ok, detail = _entry_vocabulary(signed["entries"])
+    assert ok is True, detail
+
+
+def test_an_invented_verdict_is_rejected():
+    """F12: `DEFERRED_TO_OPERATOR` verified, because nothing checked the vocabulary."""
+    ok, detail = _entry_vocabulary([step(verdict="DEFERRED_TO_OPERATOR")])
+    assert ok is False
+    assert "unrecognised verdict" in detail
+
+
+def test_a_forbidden_step_claiming_allowed_is_rejected():
+    """F12: a step saying verdict=FORBIDDEN allowed=True was accepted."""
+    ok, detail = _entry_vocabulary([step(verdict=VERDICT_FORBIDDEN, allowed=True)])
+    assert ok is False
+    assert "implies allowed=False" in detail
+
+
+def test_a_clamped_step_must_say_allowed():
+    ok, detail = _entry_vocabulary([step(verdict=VERDICT_CLAMPED, allowed=False)])
+    assert ok is False
+    assert "implies allowed=True" in detail
+
+
+def test_a_step_without_a_measured_latency_is_rejected():
+    """F12: the latency block was computed from steps that never measured anything."""
+    ok, detail = _entry_vocabulary([step(gate_eval_us=None)])
+    assert ok is False
+    assert "gate_eval_us" in detail
+
+
+def test_a_clean_receipt_reports_its_own_provenance_limit(signed):
+    report = verify_receipt(signed, pubkey=pubkey_of(signed))
+    assert report.ok, report.failed()
+    names = {check["check"] for check in report.checks}
+    assert "entry_vocabulary" in names
+    assert "provenance" in names
+    provenance = next(check for check in report.checks if check["check"] == "provenance")
+    assert "declared, not verified" in provenance["detail"]
 
 
 # ---------------------------------------------------------------------------
