@@ -858,3 +858,25 @@ def test_the_gate_never_raises_for_a_shape_the_loader_accepted(shape):
     g = LokahiVLAGate.from_manifest(bare_manifest(keep_out_shapes=[shape]), verifier=verified)
     result = g.evaluate_step(T0, T0, state(), chunk([0.51, 0.5, 0.5]), wrench=WRENCH)
     assert result.verdict in ("COMPLIANT", "CLAMPED", "FORBIDDEN"), reasons(result)
+
+
+# ---------------------------------------------------------------------------
+# F15 — the gate's own deadline is reported, not refused
+# ---------------------------------------------------------------------------
+
+def test_an_optimistic_budget_is_visible_in_every_result():
+    """F15, decided 2026-12-02: reported, not refused.
+
+    Enforcing the relation would make a verdict depend on how loaded the machine
+    is, and a flaky safety suite is worse than a visible mismatch. The flag is
+    carried into the result so the evidence shows it.
+    """
+    optimistic = gate(max_gate_eval_us=10_000_000.0, control_period_ms=20.0)
+    result = optimistic.evaluate_step(T0, T0, state(), chunk([0.51, 0.5, 0.5]), wrench=WRENCH)
+    assert result.budget_exceeds_control_period is True
+
+
+def test_a_budget_inside_the_control_period_is_not_flagged():
+    g = gate(max_gate_eval_us=20_000.0, control_period_ms=20.0)
+    result = g.evaluate_step(T0, T0, state(), chunk([0.51, 0.5, 0.5]), wrench=WRENCH)
+    assert result.budget_exceeds_control_period is False

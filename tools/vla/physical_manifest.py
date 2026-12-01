@@ -214,8 +214,7 @@ class PhysicalVLAConfig:
         return self.policy_on_violation.get(violation_class, "SOFT_STOP")
 
     @property
-    def has_geometric_bound(self) -> bool:
-        """Whether any configured check constrains *where* the tool may be.
+    def has_geometric_bound(self) -> bool:        """Whether any configured check constrains *where* the tool may be.
 
         Timings, wrench ceilings and joint limits bound other things; only these
         three constrain space. A manifest with none of them builds a gate whose
@@ -229,6 +228,20 @@ class PhysicalVLAConfig:
             or bool(self.keep_out_aabbs)
             or bool(self.keep_out_shapes)
         )
+
+    @property
+    def budget_exceeds_control_period(self) -> bool:
+        """Whether the gate's own deadline is longer than one control period.
+
+        The document says the gate decides inside the control period; a budget
+        larger than the period is the configuration where that stops being true.
+        It is **reported, not refused** (decided 2026-12-02, audit F15): enforcing
+        the relation would make the verdict depend on how loaded the machine is,
+        and a flaky safety suite is worse than a visible mismatch. The flag is
+        carried into every result, so a deployment with an optimistic budget is
+        visible in the evidence rather than inferred from two config values.
+        """
+        return self.max_gate_eval_us > self.control_period_ms * 1000.0
 
 
 def parse_keep_out_shape(name: str, value: Any) -> dict[str, Any]:

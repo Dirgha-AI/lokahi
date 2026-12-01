@@ -99,6 +99,10 @@ class VLADecisionResult:
     # static manifest from a caller that moved one.
     keep_out_source: str = KEEP_OUT_SOURCE_MANIFEST
     dynamic_keep_out_count: int = 0
+    # Whether the manifest's own deadline is longer than one control period. It
+    # changes no verdict; it is carried so a receipt can show that the deployment's
+    # budget is optimistic (audit F15, decided 2026-12-02: reported, not refused).
+    budget_exceeds_control_period: bool = False
 
     def to_decision(self):
         """A `lokahi.Decision` so the existing ledger carries VLA steps unchanged."""
@@ -863,6 +867,7 @@ class LokahiVLAGate:
             escape_path=escape,
             keep_out_source=keep_out_source,
             dynamic_keep_out_count=dynamic_keep_out_count,
+            budget_exceeds_control_period=self.config.budget_exceeds_control_period,
         )
 
     def _escape_payload(
