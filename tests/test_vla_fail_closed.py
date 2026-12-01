@@ -756,3 +756,37 @@ def test_the_bounds_free_opt_out_is_explicit_and_documents_what_it_gives_up():
     )
     result = g.evaluate_step(T0, T0, state(), chunk([70.0, 70.0, 70.0]), wrench=WRENCH)
     assert result.verdict == "COMPLIANT", reasons(result)
+
+
+# ---------------------------------------------------------------------------
+# F14 — the rotation bound was skipped for the first setpoint without a current orientation
+# ---------------------------------------------------------------------------
+
+QUARTER_TURN = [0.7071067811865476, 0.0, 0.0, 0.7071067811865476]  # 90 degrees about z
+
+
+def test_a_rotated_first_setpoint_is_caught_when_the_pose_carries_orientation():
+    """F14's control: with the current orientation, the spin is an ordinary kinematic refusal."""
+    g = gate(kinematic_limits={"max_rot_delta_rad": 0.05})
+    rotated = [{"ee_pos": [0.5, 0.5, 0.5], "ee_quat": QUARTER_TURN, "duration_ms": 20.0}]
+    result = g.evaluate_step(T0, T0, state(), rotated, wrench=WRENCH)
+    assert result.verdict == "FORBIDDEN", reasons(result)
+    assert any("kinematic:rot_delta:0" in reason for reason in reasons(result)), reasons(result)
+
+
+def test_a_rotated_first_setpoint_is_refused_when_the_pose_has_no_orientation():
+    """F14: with no current orientation the bound could not run, and 90 degrees was COMPLIANT."""
+    g = gate(kinematic_limits={"max_rot_delta_rad": 0.05})
+    rotated = [{"ee_pos": [0.5, 0.5, 0.5], "ee_quat": QUARTER_TURN, "duration_ms": 20.0}]
+    no_orientation = {"ee_pos": [0.5, 0.5, 0.5], "joint_pos": [0.0, 0.0]}
+    result = g.evaluate_step(T0, T0, no_orientation, rotated, wrench=WRENCH)
+    assert result.verdict == "FORBIDDEN", reasons(result)
+    assert "structural:robot_state_missing_ee_quat" in reasons(result), reasons(result)
+
+
+def test_a_manifest_without_a_rotation_bound_does_not_demand_orientation():
+    """Only a configured rotation bound needs the current orientation — no over-refusal."""
+    g = gate()
+    no_orientation = {"ee_pos": [0.5, 0.5, 0.5], "joint_pos": [0.0, 0.0]}
+    result = g.evaluate_step(T0, T0, no_orientation, chunk([0.51, 0.5, 0.5]), wrench=WRENCH)
+    assert result.verdict == "COMPLIANT", reasons(result)

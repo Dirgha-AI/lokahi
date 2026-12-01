@@ -431,6 +431,15 @@ class LokahiVLAGate:
                         ("structural", f"structural:chunk[{index}]:robot_state_missing_joint_pos")
                     )
 
+        if config.max_rot_delta_rad is not None and current_quat is None:
+            # The same rule for orientation. The rotation bound is measured between
+            # consecutive orientations, so it needs the current one — and without it
+            # the *first* setpoint's rotation was never measured at all, because
+            # `previous_quat` had nothing to start from. A tool modelled as a sphere
+            # is invisible to every other check, so a 90 degree spin in the first
+            # setpoint returned COMPLIANT (audit F14, 2026-11-27).
+            violations.append(("structural", "structural:robot_state_missing_ee_quat"))
+
         # 4. freshness, per element, not per chunk
         fresh = len(parsed)
         if parsed and not any(kind == "structural" for kind, _ in violations):
