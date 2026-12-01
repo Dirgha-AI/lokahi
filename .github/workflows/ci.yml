@@ -129,7 +129,7 @@ jobs:
     - name: Install optional runtime dependencies
       run: |
         python -m pip install --upgrade pip
-        python -m pip install "cryptography>=42.0" "wasmtime>=15.0" "pytest>=7.0"
+        python -m pip install "cryptography>=42.0" "wasmtime>=15.0" "pytest>=7.0" "tomli>=2.0; python_version < '3.11'"
 
     - name: Build the WASM pre-flight module
       uses: dtolnay/rust-toolchain@stable
