@@ -120,6 +120,13 @@ def _require_positive(name: str, value: Any) -> float:
     return number
 
 
+def _require_non_negative(name: str, value: Any) -> float:
+    number = _require_finite(name, value)
+    if number < 0.0:
+        raise VLAManifestError(f"{name} must not be negative")
+    return number
+
+
 def _require_count(name: str, value: Any) -> int:
     if isinstance(value, bool) or not isinstance(value, int):
         raise VLAManifestError(f"{name} must be an integer count")
@@ -364,7 +371,12 @@ def _parse_section(raw: Mapping[str, Any]) -> dict[str, Any]:
             if "max_dynamic_radius_m" in raw
             else None
         ),
-        "tool_radius_m": _require_finite("tool_radius_m", raw.get("tool_radius_m", 0.0)),
+        # A sphere radius, so it is subtracted from the keep-in region and added
+        # to every keep-out. A negative value therefore *widens* the region the
+        # tool is allowed to reach, which is the one direction a radius must
+        # never move: at -0.2 on a unit box a setpoint 0.15 m outside the
+        # declared workspace came back COMPLIANT (audit F13, 2026-11-27).
+        "tool_radius_m": _require_non_negative("tool_radius_m", raw.get("tool_radius_m", 0.0)),
         "max_pos_delta_m": (
             _require_positive("max_pos_delta_m", limits["max_pos_delta_m"])
             if "max_pos_delta_m" in limits

@@ -591,3 +591,44 @@ def test_a_verified_manifest_records_its_verification():
 def test_a_rejecting_verifier_is_still_fatal():
     with pytest.raises(VLAManifestError, match="unverifiable_manifest"):
         load_physical_vla(manifest(), verifier=lambda _document: False)
+
+
+# ---------------------------------------------------------------------------
+# F13 — a negative tool radius widens the reachable region instead of narrowing it
+# ---------------------------------------------------------------------------
+
+def radius_manifest(radius):
+    """One configuration, differing only in the tool radius, so the control is fair."""
+    return manifest(
+        workspace_aabb=BOX,
+        kinematic_limits={"max_pos_delta_m": 1.2},
+        tool_radius_m=radius,
+    )
+
+
+def test_a_negative_tool_radius_is_refused_at_load():
+    """F13: the radius is subtracted from the keep-in box, so a negative one grows it."""
+    with pytest.raises(VLAManifestError, match="tool_radius_m must not be negative"):
+        load_physical_vla(radius_manifest(-0.2), verifier=verified)
+
+
+def test_a_negative_tool_radius_cannot_build_a_gate():
+    with pytest.raises(VLAManifestError, match="tool_radius_m"):
+        LokahiVLAGate.from_manifest(radius_manifest(-0.2), verifier=verified)
+
+
+def test_the_control_radius_still_forbids_a_setpoint_outside_the_workspace():
+    """F13's control, and the check the negative radius used to defeat.
+
+    At radius 0 the same setpoint 0.15 m outside the declared box is refused; at
+    radius -0.2 the box was widened to [-0.2, 1.2] and it came back COMPLIANT.
+    """
+    g = LokahiVLAGate.from_manifest(radius_manifest(0.0), verifier=verified)
+    result = g.evaluate_step(T0, T0, state(0.5, 0.5, 0.5), chunk([1.15, 0.5, 0.5]), wrench=WRENCH)
+    assert result.verdict == "FORBIDDEN", reasons(result)
+    assert any("workspace_keep_in" in reason for reason in reasons(result)), reasons(result)
+
+
+def test_a_zero_radius_is_accepted_because_it_widens_nothing():
+    g = LokahiVLAGate.from_manifest(radius_manifest(0.0), verifier=verified)
+    assert g.config.tool_radius_m == 0.0
