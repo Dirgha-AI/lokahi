@@ -632,3 +632,45 @@ def test_the_control_radius_still_forbids_a_setpoint_outside_the_workspace():
 def test_a_zero_radius_is_accepted_because_it_widens_nothing():
     g = LokahiVLAGate.from_manifest(radius_manifest(0.0), verifier=verified)
     assert g.config.tool_radius_m == 0.0
+
+
+# ---------------------------------------------------------------------------
+# F9 — a manifest may not soften the absorbing E_STOP a latching class owns
+# ---------------------------------------------------------------------------
+
+LATCHING = ("workspace_keep_in", "workspace_keep_out", "dynamic_keep_out")
+
+
+@pytest.mark.parametrize("klass", LATCHING)
+@pytest.mark.parametrize("action", ["CLAMP", "SOFT_STOP"])
+def test_a_manifest_cannot_soften_a_latching_class(klass, action):
+    """F9: `{"workspace_keep_out": "CLAMP"}` turned the absorbing E_STOP into a one-step refusal."""
+    with pytest.raises(VLAManifestError, match="may not soften the absorbing E_STOP"):
+        load_physical_vla(manifest(policy_on_violation={klass: action}), verifier=verified)
+
+
+@pytest.mark.parametrize("klass", LATCHING)
+def test_restating_a_latching_class_is_still_allowed(klass):
+    config = load_physical_vla(manifest(policy_on_violation={klass: "E_STOP"}), verifier=verified)
+    assert config.policy_on_violation[klass] == "E_STOP"
+
+
+def test_a_class_that_is_not_a_latching_stop_may_still_be_softened():
+    """`stale_action` owns a SOFT_STOP, not an absorbing one, so CLAMP stays a supported choice."""
+    config = load_physical_vla(
+        manifest(policy_on_violation={"stale_action": "CLAMP"}), verifier=verified
+    )
+    assert config.policy_on_violation["stale_action"] == "CLAMP"
+
+
+def test_the_keep_out_e_stop_latches_and_demands_a_human_reset():
+    """F9's consequence, inverted: the default policy still latches on a penetration."""
+    g = gate(keep_out_aabbs=[[0.6, 0.2, 0.0, 0.8, 0.4, 1.2]])
+    into = g.evaluate_step(T0, T0, state(), chunk([0.7, 0.3, 0.5]), wrench=WRENCH)
+    assert into.verdict == "FORBIDDEN", reasons(into)
+    assert into.state == "E_STOP"
+    # A clean chunk does not clear it. That is exactly the behaviour F9 removed.
+    after = g.evaluate_step(T0 + 1 * MS, T0 + 1 * MS, state(), chunk([0.51, 0.5, 0.5]), wrench=WRENCH)
+    assert after.verdict == "FORBIDDEN", reasons(after)
+    assert after.state == "E_STOP"
+    assert after.recovery_hint["requires_human_reset"] is True

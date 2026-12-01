@@ -57,6 +57,17 @@ DEFAULT_POLICY = {
     "wrench": "SOFT_STOP",
 }
 
+# Classes whose default action is an absorbing E_STOP. A manifest may restate one,
+# but never soften one (audit F9, 2026-11-27). The absorbing stop *is* the
+# interlock for contact with a hazard, and a policy field is not a place to switch
+# it off: with `{"workspace_keep_out": "CLAMP"}` the gate returned FORBIDDEN with
+# SOFT_STOP instead of E_STOP, and the next well-formed chunk came back
+# COMPLIANT/ARMED with no `human_reset` — a latch defeated by one manifest key.
+# Derived from DEFAULT_POLICY so the two cannot drift apart.
+LATCHING_CLASSES = frozenset(
+    name for name, action in DEFAULT_POLICY.items() if action == "E_STOP"
+)
+
 KNOWN_KEYS = {
     "max_action_age_ms",
     "watchdog_timeout_ms",
@@ -285,6 +296,12 @@ def _parse_section(raw: Mapping[str, Any]) -> dict[str, Any]:
             raise VLAManifestError(f"policy_on_violation names unknown class: {key}")
         if action not in POLICY_ACTIONS:
             raise VLAManifestError(f"policy_on_violation[{key}] must be one of {POLICY_ACTIONS}")
+        if key in LATCHING_CLASSES and action != "E_STOP":
+            raise VLAManifestError(
+                f"policy_on_violation[{key}] may not soften the absorbing E_STOP this "
+                f"class owns; {action} is weaker. A policy may restate the class or "
+                f"escalate another one, never turn this interlock off."
+            )
         policy[key] = action
 
     limits = raw.get("kinematic_limits", {})
