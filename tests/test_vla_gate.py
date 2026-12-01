@@ -555,14 +555,20 @@ def test_shaped_keep_out_loads(shape, expected):
     assert stored["radius"] == pytest.approx(shape["radius"])
 
 
-def test_a_mesh_keep_out_loads_and_is_refused_without_the_extra():
+def test_a_mesh_keep_out_is_refused_rather_than_stored():
+    """Decided 2026-12-02 (audit F11): a mesh is refused at load.
+
+    It used to be *stored*, and the gate then raised out of the first
+    `evaluate_step` — with or without COAL, because `inside_depth` refuses a mesh by
+    design. A shape the loader admits and the gate cannot decide is the one
+    combination a gate must not have. Refusing here is what makes the manifest
+    honest, and it is a claim we can keep.
+    """
     mesh = {"shape": "mesh",
             "vertices": [[0, 0, 0], [1, 0, 0], [0, 1, 0]],
             "triangles": [[0, 1, 2]]}
-    config = load_physical_vla(manifest(keep_out_shapes=[mesh]))
-    stored = config.keep_out_shapes[0]
-    assert stored["kind"] == "mesh"
-    assert stored["triangles"] == ((0, 1, 2),)
+    with pytest.raises(VLAManifestError, match="mesh keep-out is not supported"):
+        load_physical_vla(manifest(keep_out_shapes=[mesh]))
 
 
 @pytest.mark.parametrize("shape", [

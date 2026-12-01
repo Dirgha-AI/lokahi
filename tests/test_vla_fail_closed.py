@@ -817,3 +817,44 @@ def test_a_budget_overrun_forces_a_hold_even_when_a_profile_was_built():
     assert "stop_profile" not in result.safe_action
     # And the discarded profile is kept as diagnosis rather than silently dropped.
     assert "discarded_action" in result.safe_action
+
+
+# ---------------------------------------------------------------------------
+# F11 — the gate must never raise for a manifest the loader accepted
+# ---------------------------------------------------------------------------
+
+MESH = {
+    "kind": "mesh",
+    "vertices": [[0.0, 0.0, 0.0], [1.0, 0.0, 0.0], [0.0, 1.0, 0.0]],
+    "triangles": [[0, 1, 2]],
+}
+
+
+def test_a_mesh_keep_out_is_refused_at_load():
+    """F11, decided 2026-12-02: the gate cannot check a mesh, so the manifest is refused.
+
+    `inside_depth` refuses a mesh by design, and the gate called it unconditionally,
+    so accepting the manifest meant a crash on the first `evaluate_step`. A crash is
+    not a refusal, and a manifest the loader admitted is a manifest the gate must be
+    able to decide.
+    """
+    with pytest.raises(VLAManifestError, match="mesh keep-out is not supported"):
+        load_physical_vla(bare_manifest(keep_out_shapes=[MESH]), verifier=verified)
+
+
+@pytest.mark.parametrize("shape", [
+    {"kind": "circle", "centre": [0.5, 0.5], "radius": 0.2},
+    {"kind": "sphere", "centre": [0.5, 0.5, 0.5], "radius": 0.2},
+    {"kind": "cylinder", "centre": [0.5, 0.5, 0.0], "radius": 0.2, "height": 1.0},
+    {"kind": "capsule", "start": [0.4, 0.5, 0.5], "end": [0.6, 0.5, 0.5], "radius": 0.1},
+])
+def test_the_gate_never_raises_for_a_shape_the_loader_accepted(shape):
+    """The invariant F11 broke, and the audit's suggested fuzz over `SHAPE_KINDS`.
+
+    Every shape a manifest may declare must produce a verdict, not an exception. A
+    shape the loader admits and the gate cannot decide is the one combination this
+    gate must not have.
+    """
+    g = LokahiVLAGate.from_manifest(bare_manifest(keep_out_shapes=[shape]), verifier=verified)
+    result = g.evaluate_step(T0, T0, state(), chunk([0.51, 0.5, 0.5]), wrench=WRENCH)
+    assert result.verdict in ("COMPLIANT", "CLAMPED", "FORBIDDEN"), reasons(result)

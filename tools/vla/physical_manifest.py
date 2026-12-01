@@ -254,31 +254,30 @@ def parse_keep_out_shape(name: str, value: Any) -> dict[str, Any]:
         return tuple(_require_finite(f"{name}.{key}[{i}]", v) for i, v in enumerate(raw_point))
 
     if kind == "mesh":
-        vertices = value.get("vertices")
-        triangles = value.get("triangles")
-        if not isinstance(vertices, Sequence) or len(vertices) < 3:
-            raise VLAManifestError(f"{name} is a mesh and needs at least three vertices")
-        if not isinstance(triangles, Sequence) or not triangles:
-            raise VLAManifestError(f"{name} is a mesh and needs triangles")
-        parsed_vertices = []
-        for i, vertex in enumerate(vertices):
-            if not isinstance(vertex, Sequence) or len(vertex) != 3:
-                raise VLAManifestError(f"{name}.vertices[{i}] must be three numbers")
-            parsed_vertices.append(
-                tuple(_require_finite(f"{name}.vertices[{i}][{axis}]", value_of)
-                      for axis, value_of in enumerate(vertex))
-            )
-        parsed_triangles = []
-        for i, triangle in enumerate(triangles):
-            if not isinstance(triangle, Sequence) or len(triangle) != 3:
-                raise VLAManifestError(f"{name}.triangles[{i}] must have three indices")
-            indices = tuple(int(float(index)) for index in triangle)
-            if any(index < 0 or index >= len(parsed_vertices) for index in indices):
-                raise VLAManifestError(f"{name}.triangles[{i}] indexes a vertex that does not exist")
-            parsed_triangles.append(indices)
-        shape["vertices"] = tuple(parsed_vertices)
-        shape["triangles"] = tuple(parsed_triangles)
-        return shape
+        # Refused, deliberately (audit F11; decided 2026-12-02).
+        #
+        # The gate's recovery rule needs how far a point sits *inside* a keep-out,
+        # and `geometry.inside_depth` refuses a triangle mesh by design: that depth
+        # is not defined for a mesh in this build. The gate called it
+        # unconditionally, so a manifest declaring a mesh **raised out of the first
+        # `evaluate_step`** — a crash on a manifest the loader had accepted. That is
+        # worse than a refusal, and much worse than a claim we cannot honour.
+        #
+        # The alternatives were to support mesh properly (a COAL-backed containment
+        # test for the "already inside" case, which is real work and a runtime
+        # extra) or to reduce the claim. Reducing the claim is what a gate should
+        # do when it cannot check something, so the manifest is refused here and
+        # the gate can no longer be handed a shape it cannot check.
+        #
+        # Circles, cylinders, spheres and capsules are fully supported. For a mesh
+        # volume, declare its bounding box in `keep_out_aabbs`: conservative,
+        # checkable, and honest about being an over-approximation.
+        raise VLAManifestError(
+            f"{name} is a mesh, and a mesh keep-out is not supported by this gate: "
+            f"recovery depth inside a triangle mesh is not defined by this build. "
+            f"Use a circle, cylinder, sphere or capsule, or declare the bounding box "
+            f"in keep_out_aabbs."
+        )
 
     shape["radius"] = _require_positive(f"{name}.radius", value.get("radius"))
     if kind == "capsule":
