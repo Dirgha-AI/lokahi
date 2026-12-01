@@ -790,3 +790,30 @@ def test_a_manifest_without_a_rotation_bound_does_not_demand_orientation():
     no_orientation = {"ee_pos": [0.5, 0.5, 0.5], "joint_pos": [0.0, 0.0]}
     result = g.evaluate_step(T0, T0, no_orientation, chunk([0.51, 0.5, 0.5]), wrench=WRENCH)
     assert result.verdict == "COMPLIANT", reasons(result)
+
+
+# ---------------------------------------------------------------------------
+# F8 — a budget overrun must hand back the documented hold, not the motion profile
+# ---------------------------------------------------------------------------
+
+def test_a_budget_overrun_forces_a_hold_even_when_a_profile_was_built():
+    """F8: the overrun kept the replanned payload, so SOFT_STOP's hold was not what a consumer got."""
+    g = gate(
+        max_gate_eval_us=0.0001,  # any elapsed time overruns it
+        clamp_strategy="replan",
+        replan_limits={"max_acceleration_m_s2": 1.0},
+        kinematic_limits={"max_pos_delta_m": 0.1},
+    )
+    result = g.evaluate_step(
+        T0, T0, state(),
+        chunk([0.51, 0.5, 0.5], [0.6, 0.5, 0.5], [0.75, 0.5, 0.5]),
+        wrench=WRENCH,
+    )
+    assert result.verdict == "FORBIDDEN", reasons(result)
+    assert result.state == "SOFT_STOP"
+    assert any("budget_exceeded" in reason for reason in reasons(result)), reasons(result)
+    # The contract: an overrun yields a hold, whatever the step had built.
+    assert result.safe_action["mode"] == "safe_mechanical_hold", result.safe_action
+    assert "stop_profile" not in result.safe_action
+    # And the discarded profile is kept as diagnosis rather than silently dropped.
+    assert "discarded_action" in result.safe_action

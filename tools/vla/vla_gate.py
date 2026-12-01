@@ -833,11 +833,20 @@ class LokahiVLAGate:
                 state = SOFT_STOP
             reasons = reasons + [f"budget_exceeded:{elapsed_us:.0f}us>{self.config.max_gate_eval_us:.0f}us"]
             self._latch(state, "budget_exceeded")
-            if safe_action is None:
-                safe_action = {
-                    "mode": "safe_mechanical_hold",
-                    "hold_pose": _try_vector(robot_state, "ee_pos", 3),
-                }
+            # The documented contract for an overrun is a hold, and SOFT_STOP's
+            # contract is a hold at the current pose. `safe_action` used to be
+            # replaced only when it was already None, so a clamped-and-replanned
+            # step handed the consumer a motion profile in a state that promises a
+            # hold — precisely when the gate was too slow to be trusted (audit F8,
+            # 2026-11-27). Force the hold; keep what was discarded for diagnosis.
+            discarded = safe_action
+            safe_action = {
+                "mode": "safe_mechanical_hold",
+                "hold_pose": _try_vector(robot_state, "ee_pos", 3),
+                "hold_joints": _try_vector(robot_state, "joint_pos", None),
+            }
+            if discarded is not None:
+                safe_action["discarded_action"] = discarded
 
         return VLADecisionResult(
             allowed=verdict in (VERDICT_COMPLIANT, VERDICT_CLAMPED),
