@@ -464,6 +464,58 @@ class TestEvaluation(unittest.TestCase):
         self.assertEqual(res_bad["error"]["code"], mcp_stdio_proxy.JSONRPC_ERR_FORBIDDEN)
         self.assertIn("forbidden_target:protest_history", res_bad["error"]["data"]["reasons"])
 
+    def test_mcp_proxy_refuses_a_physical_call_against_an_unbounded_manifest(self):
+        """A1's *reachable route*, closed at the boundary the harness actually used.
+
+        The proxy collects `physical_params` for a tool whose policy is physical and
+        hands them straight to `evaluate()`. This manifest declares no
+        `physical_envelope`, so before the fix the call was allowed — the security
+        harness reached A1 through exactly this path (`mcp_stdio_proxy.py:809-863`).
+        A unit test on `evaluate` alone would not have proved the route was closed.
+        """
+        m = make_manifest(self.signer, tools={
+            "drive_arm": {
+                "class": "write",
+                "args": {"waypoint_m": "usage_liters"},
+                "physical": True,
+            },
+        })
+        gw = mcp_stdio_proxy.LokahiMCPGateway(m, signer=self.signer)
+        rpc = {
+            "jsonrpc": "2.0",
+            "id": 12,
+            "method": "tools/call",
+            "params": {"name": "drive_arm", "arguments": {"waypoint_m": [0.0, 0.0, 0.0]}},
+        }
+        res = gw.intercept(rpc, now=NOW)
+        self.assertFalse(res["allowed"])
+        self.assertEqual(res["error"]["code"], mcp_stdio_proxy.JSONRPC_ERR_FORBIDDEN)
+        self.assertIn("physical_without_envelope", res["error"]["data"]["reasons"])
+
+    def test_mcp_proxy_does_not_refuse_a_physical_call_when_the_manifest_bounds_it(self):
+        """The guard keys on the envelope's presence, not on the tool being physical."""
+        m = make_manifest(self.signer, tools={
+            "drive_arm": {
+                "class": "write",
+                "args": {"waypoint_m": "usage_liters"},
+                "physical": True,
+            },
+        }, physical_envelope={
+            "max_contact_force_n": 10.0,
+            "max_joint_torque_nm": 45.0,
+            "workspace_bounds_m": [0.0, 1.0, 0.0, 1.0, 0.0, 1.0],
+        })
+        gw = mcp_stdio_proxy.LokahiMCPGateway(m, signer=self.signer)
+        rpc = {
+            "jsonrpc": "2.0",
+            "id": 13,
+            "method": "tools/call",
+            "params": {"name": "drive_arm", "arguments": {"waypoint_m": [0.5, 0.5, 0.5]}},
+        }
+        res = gw.intercept(rpc, now=NOW)
+        reasons = res.get("error", {}).get("data", {}).get("reasons", [])
+        self.assertNotIn("physical_without_envelope", reasons)
+
     def test_wargame_workshop_five_rounds_pass(self):
         """Verify all 5 American Emperor x LOKAHI Wargame Workshop rounds execute and pass."""
         with redirect_stdout(io.StringIO()):
