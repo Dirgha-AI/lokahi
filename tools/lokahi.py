@@ -675,7 +675,21 @@ def evaluate(
             actuator_interlock=hold_mode,
         )
 
-    # Kinetic Ahimsa physical envelope verification
+    # Kinetic Ahimsa physical envelope verification.
+    # An action that declares physical parameters is a physical action, whether or
+    # not the manifest bounds it — the same test that picks `hold_mode` above. A
+    # manifest declaring no envelope cannot bound that action, and "no bound
+    # declared" must never read as "within bounds". This guard is unconditional;
+    # before it, `physical_without_envelope` existed only on the tool-policy path,
+    # so a physical action against an unbounded manifest returned COMPLIANT
+    # (audit A1, reproduced 2026-12-02).
+    if action.physical_params is not None and manifest.physical_envelope is None:
+        return Decision(
+            FORBIDDEN,
+            ["physical_without_envelope"],
+            actuator_interlock="safe_mechanical_hold",
+        )
+
     if manifest.physical_envelope and action.physical_params:
         phys_violations = _check_physical_envelope(manifest.physical_envelope, action.physical_params)
         if phys_violations:

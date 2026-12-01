@@ -373,6 +373,34 @@ class TestEvaluation(unittest.TestCase):
         self.assertEqual(d_over.verdict, lokahi.FORBIDDEN)
         self.assertEqual(d_over.actuator_interlock, "safe_mechanical_hold")
 
+    def test_a_physical_action_without_an_envelope_is_refused(self):
+        """A1, reproduced 2026-12-02: the envelope check was skipped when the manifest declared none.
+
+        `evaluate` called an action physical if either side was set, but only ran
+        the check when both were, so a declared-physical action against a manifest
+        with no envelope came back COMPLIANT. "No bound declared" must not read as
+        "within bounds".
+        """
+        unbounded = make_manifest(self.signer)
+        act = make_action(
+            physical_params={
+                "contact_force_n": 5.0,
+                "joint_torque_nm": 20.0,
+                "waypoint_m": [0.0, 0.0, 0.0],
+            }
+        )
+        d = evaluate(unbounded, act, signer=self.signer, now=NOW)
+        self.assertEqual(d.verdict, lokahi.FORBIDDEN)
+        self.assertIn("physical_without_envelope", d.reasons)
+        self.assertEqual(d.actuator_interlock, "safe_mechanical_hold")
+
+    def test_a_non_physical_action_is_unaffected_by_the_envelope_guard(self):
+        """The guard keys on the action declaring physical parameters, not on the manifest alone."""
+        unbounded = make_manifest(self.signer)
+        d = evaluate(unbounded, make_action(), signer=self.signer, now=NOW)
+        self.assertTrue(d.allowed)
+        self.assertNotIn("physical_without_envelope", d.reasons)
+
     def test_kinematic_stopping_distance_cbf_interlock(self):
         """Verify the kinematic Stopping-Distance Control Barrier Function (v^2 / 2*a_max)."""
         phys_m = make_manifest(
