@@ -1,7 +1,7 @@
 <div align="center">
   <img src="assets/banner.png" alt="Lokahi — Deterministic Fail-Closed Policy Engine for AI Agents and Robots" width="100%">
 
-  <h1>Lokahi</h1>
+  <h1>Lokahi — Deterministic Fail-Closed Security Gate for AI Agents and Robots</h1>
 
   <p><strong>Security, payment, and control harness for autonomous agents and robots.</strong></p>
 </div>
@@ -10,9 +10,9 @@ Lokahi is the deterministic control layer of that harness. It sits between an AI
 
 If a manifest is unsigned, a key is missing, or an approval window expires without human consent, **the action is refused**.
 
-**Status:** v1.3.1 (Apache-2.0, zero runtime dependencies, `pip install lokahi`, `754` passing tests). Ships the four-layer deterministic cascade (WASM pre-flight, 15-rule policy engine, m-of-n Ed25519 consent with local RBAC, and fail-secure handoff), RFC 8785 canonical JSON v2 digests, and the Vision-Language-Action (`lokahi.vla`) physical-envelope gate. Part of the [Dirgha Suite](https://github.com/Dirgha-AI) alongside [`Dirgha`](https://github.com/Dirgha-AI/dirgha), [`Arniko`](https://github.com/Dirgha-AI/arniko), and [`Abundance`](https://github.com/Dirgha-AI/abundance). Contact: [`hello@dirgha.ai`](mailto:hello@dirgha.ai). See [`docs/QUICKSTART.md`](docs/QUICKSTART.md) to get running in five minutes.
+**Status:** v1.3.1 (Apache-2.0; the core rule engine has zero runtime dependencies, the Ed25519 and consent paths need `pip install "lokahi[signatures]"`; `python -m pytest tests -q` collects 815 tests — 806 passed, 9 skipped, 0 failed — and CI asserts at least 757 collected). Ships the four-layer deterministic cascade (WASM pre-flight, 15-rule policy engine, m-of-n Ed25519 consent with local RBAC, and fail-secure handoff), RFC 8785 canonical JSON v2 digests, and the Vision-Language-Action (`lokahi.vla`) physical-envelope gate. Part of the [Dirgha Suite](https://github.com/Dirgha-AI) alongside [`Dirgha`](https://github.com/Dirgha-AI/dirgha), [`Arniko`](https://github.com/Dirgha-AI/arniko), and [`Abundance`](https://github.com/Dirgha-AI/abundance). Contact: [`hello@dirgha.ai`](mailto:hello@dirgha.ai). See [`docs/QUICKSTART.md`](docs/QUICKSTART.md) to get running in five minutes.
 
-The [learned decisions tier](#experimental-learned-decisions-tier) is **experimental and excluded from the safety guarantee**; enforcement comes from the deterministic rules and the Ed25519 consent framework.
+The learned decisions tier is **experimental and excluded from the safety guarantee** (see [`docs/decisions/CHARTER.md`](docs/decisions/CHARTER.md)); enforcement comes from the deterministic rules and the Ed25519 consent framework.
 
 The name comes from the Hawaiian word *lōkahi*, meaning unity or agreement: irreversible actions proceed only when independent parties agree.
 
@@ -51,11 +51,11 @@ Lokahi enforces **deterministic object capabilities outside the model context**:
 | Security Dimension | Prompt-Based Guardrails (NeMo, Llama Guard) | Traditional API Gateways / RBAC | Lokahi MCP Runtime Gate |
 |---|---|---|---|
 | **Defense Mechanism** | Probabilistic prompt inspection | Static user/token permissions | Cryptographic boundary manifests |
-| **Bypass Resistance** | Susceptible to jailbreaks & prompt injection | Incapable of reasoning about tool arguments | **Immune**: deterministic out-of-band rules |
+| **Bypass Resistance** | Susceptible to jailbreaks & prompt injection | Incapable of reasoning about tool arguments | Deterministic out-of-band rules — **not immune** to evasion or to a defect in the gate (see [Current limits](#current-limits)) |
 | **Irreversible Actions** | Often auto-executed or binary allow/deny | Static rules with no quorum | **Ed25519 m-of-n disjoint human quorum** |
 | **Fail Mode** | Often fails open or leaks partial output | Fails open on timeout | **Strictly fail-closed: silence means no** |
 | **Audit Trail** | Ephemeral application logs | Centralized database logs | **Tamper-evident hash-chained cryptographic ledger** |
-| **Core Dependencies** | Heavy LLM inference runtime / GPUs | Heavy infrastructure | **Zero runtime dependencies (Python standard library)** |
+| **Core Dependencies** | Heavy LLM inference runtime / GPUs | Heavy infrastructure | **Core engine: zero runtime dependencies (Python standard library)**; the Ed25519/consent path needs the `signatures` extra (`cryptography`) |
 
 ---
 
@@ -80,8 +80,8 @@ The same status is published in the [DPA](https://dirgha.ai/dpa) and on the [sec
 
 ## Current limits
 
-1. **No independent security review.** The audit at [`AUDIT_REPORT.md`](AUDIT_REPORT.md) is internal. No external cryptographic or safety review has been completed.
-2. **Ed25519 is not threshold signing.** Each validator signs independently and the gate counts distinct valid signatures. There is no key splitting and no FROST group key; a compromised gate operator can see every signature.
+1. **No independent security review.** The audit at [`AUDIT_REPORT.md`](AUDIT_REPORT.md) is internal. No external cryptographic or safety review has been completed. That internal audit found a consent-bypass defect (C1: a single colluding validator could authorize a crush force 164× the signed envelope). It is **fixed** in v1.0.1 — `evaluate()` now always runs, and consent can only promote an `ESCALATE` — and it is covered by `tests/test_audit_regressions.py::TestC1ConsentCannotBypassRules` (9 tests). The gate remains a rule-and-pattern check, not a proof; treat it as one layer, not a guarantee.
+2. **Ed25519 is not threshold signing.** Each validator signs independently and the gate counts distinct valid signatures. There is no key splitting and no FROST group key (FROST threshold signing, RFC 9591, is roadmap); a compromised gate operator can see every signature.
 3. **It decides on tool requests.** Lokahi returns a decision and can proxy stdio or Streamable HTTP MCP traffic with tool-schema pinning, but does not replace OS-level sandboxing or inspect arbitrary downstream side effects.
 4. **Remote auth scope.** Streamable HTTP and bearer/OAuth 2.1 checks are implemented for local and in-VPC gateways; federated multi-tenant SaaS OIDC/SCIM is not shipped in the open-source core.
 5. **Approval windows reset on restart.** A restart opens a new window; it never approves anything, but in-progress windows are lost.
@@ -93,19 +93,27 @@ The same status is published in the [DPA](https://dirgha.ai/dpa) and on the [sec
 
 ## Quick Install
 
+The core rule engine has no runtime dependencies:
+
+```bash
+pip install lokahi
+```
+
+The Ed25519 signing, approval and consent-quorum path needs the `signatures` extra, which pulls in `cryptography`:
+
 ```bash
 pip install "lokahi[signatures]"
 ```
 
-Or run straight from source with zero dependencies for the core rule engine.
+Steps 2 to 4 sign keys, manifests and approvals with Ed25519 and need that extra (`cryptography`); the HMAC core path and its tests do not.
 
-### 1. Install
+### 1. Install and run the tests
 
 ```bash
-# Minimal zero-dependency core:
-pip install lokahi
+pip install lokahi                          # zero-dependency core
+pip install "lokahi[signatures]"            # add Ed25519 signing + consent
 
-python tests/test_core.py                    # core engine tests
+python -m pytest tests -q                    # 815 collected: 806 passed, 9 skipped, 0 failed
 python examples/editorial_desk_demo.py       # pilot example, end to end
 python tools/mcp_stdio_proxy.py --self-test  # gate scenarios, including attacks
 python tools/run_evals.py                    # 50 red-team scenarios and 200 benign tasks
@@ -115,8 +123,8 @@ python tools/run_evals.py                    # 50 red-team scenarios and 200 ben
 
 ```bash
 # 1. Generate keys for the manifest issuer and a human approver
-lokahi-sign keygen --out manifest.key
-lokahi-sign keygen --out reviewer.key
+lokahi-sign keygen --ed25519 --out manifest.key
+lokahi-sign keygen --ed25519 --out reviewer.key
 
 # 2. Inspect the example manifest
 cat examples/editorial-desk.manifest.json
@@ -161,64 +169,75 @@ The approval is cryptographically bound to that exact call, tool, and argument p
 
 ## Python API
 
-Lokahi can also be embedded directly in your Python agent pipelines:
+Lokahi can be embedded directly in your Python agent pipelines. `tools/` is the package root, so add it to `sys.path` when running from a checkout; an installed `lokahi` needs no path edit.
+
+The example below uses `lokahi.Signer`, which is **HMAC-SHA256** and standard-library only. The **Ed25519** types — `Ed25519Signer`, `Ed25519Verifier`, `Threshold` and `ConsentFramework` — live in [`tools/lokahi_consent.py`](tools/lokahi_consent.py) and need the `signatures` extra.
 
 ```python
-from lokahi import Manifest, Signer, evaluate
+import json
+import sys
 
-# Load and verify boundary manifest
-manifest = Manifest.load("manifest.json")
-signer = Signer.load("manifest.key")
+sys.path.insert(0, "tools")                      # the engine lives in this tree, not on PyPI
 
-# Evaluate an incoming agent tool call
-verdict = evaluate(
-    manifest=manifest,
-    tool_name="read_file",
-    arguments={"path": "documents/report.pdf"},
+from lokahi import Action, Manifest, Signer, evaluate
+
+signer = Signer(b"a-32-byte-development-key-000000")   # HMAC-SHA256; load your own key from a file
+manifest = Manifest.from_dict(
+    json.load(open("examples/editorial-desk.manifest.json"))
+).sign(signer)
+
+# Evaluate an incoming agent tool call against the signed manifest.
+action = Action(
     requester="agent:claude-code",
-    operator="ops:salik"
+    tool="summarize_submission",
+    features=["submission_id", "manuscript_text"],
+    jurisdiction="IN-DL",
+    requester_operator="ops:salik",
 )
+verdict = evaluate(manifest, action, signer=signer)
 
-if verdict.allowed:
-    print(f"Action permitted: {verdict.reason}")
-else:
-    print(f"BLOCKED: {verdict.reason}")
+print(verdict.verdict, verdict.allowed, verdict.reasons)
 ```
+
+```text
+compliant True ['within_manifest']
+```
+
+`evaluate()` returns a `Decision` with an `allowed` property and a `reasons` list (there is no `Decision.reason`). Passing `signer=` makes it verify the manifest first: an unsigned, tampered or expired manifest is refused before any rule runs. For the consent path, build a `ConsentFramework` from `tools/lokahi_consent.py` and pass its `Consent` votes in `consents=`.
 
 ---
 
 ## Test Suite & Conformance
 
-Lokahi ships with a comprehensive test suite covering **102 tests**:
+One command runs the whole suite:
 
 ```bash
-# Run core security & evaluation tests (70 tests)
-python tests/test_core.py
-
-# Run monotonicity & decisions tier tests (32 tests)
-python tests/test_decisions.py
-
-# Run the 50-scenario red-team benchmark
-python tools/run_evals.py
-
-# Run CLI conformance
-lokahi-conformance
+python -m pytest tests -q       # 815 collected: 806 passed, 9 skipped, 0 failed
 ```
 
-All 70 core evaluation tests and 32 decisions tests run in under 2 seconds on standard hardware using standard-library Python.
+CI installs exactly `pytest`, `cryptography`, `wasmtime` and `numpy`, then asserts that at least 757 tests are collected before running them, so a test file that disappears fails the job rather than reporting green.
+
+```bash
+# Other checks the project ships
+python tools/mcp_stdio_proxy.py --self-test  # gateway scenarios, including trust-boundary attacks
+python tools/run_evals.py                    # 50 red-team scenarios and 200 benign tasks
+lokahi-conformance                           # CLI conformance contract
+```
+
+The 9 skips are conditional (`unittest.skipUnless`): they cover paths that need an optional module (`cryptography`, `lokahi_consent`, `lokahi_failsecure`/`lokahi_webxr`) or the compiled WASM pre-flight module, none of which is guaranteed in a bare checkout.
 
 ---
 
 ## Multi-Runtime Ecosystem
 
-Lokahi is designed to be runtime-agnostic:
+Lokahi is designed to be runtime-agnostic. Only the Python reference and the WebAssembly gate ship in this repository. The Rust kernel and the SSE interceptor live in the [Dirgha](https://github.com/Dirgha-AI/dirgha) repository, and their figures below are quoted from there, not measured in this tree:
 
 | Implementation | Package / Path | Performance | Intended Environment |
 |---|---|---|---|
-| **Python Core Reference** | `pip install lokahi` | ~5–9 ms | Python MCP agents, LangChain, LlamaIndex, CLI tools |
-| **Rust Native Kernel** | `crates/lokahi-gate` ([Dirgha](https://github.com/Dirgha-AI/dirgha)) | **0.2 ms (p95)** | High-throughput agent runtimes, robotics, native binaries |
-| **WebAssembly Gate** | `lokahi_gate.wasm` (104.8 KB) | **<1 ms** | Browser extensions, edge workers, Node.js runtimes |
-| **SSE Streaming Interceptor** | `src/gateway/` ([Dirgha 2.0.1](https://github.com/Dirgha-AI/dirgha)) | Zero latency on text | Reverse proxy intercepting Claude Code & OpenAI streaming APIs |
+| **Python Core Reference** | `pip install lokahi` (this repo, `tools/`) | ~5–9 ms | Python MCP agents, LangChain, LlamaIndex, CLI tools |
+| **Rust Native Kernel** *(external — Dirgha repo)* | `crates/lokahi-gate` ([Dirgha](https://github.com/Dirgha-AI/dirgha)) | 0.2 ms (p95) — quoted from Dirgha, not measured here | High-throughput agent runtimes, robotics, native binaries |
+| **WebAssembly Gate** | `lokahi_gate.wasm` (104.8 KB, built from `tools/wasm_preflight/`) | <1 ms | Browser extensions, edge workers, Node.js runtimes |
+| **SSE Streaming Interceptor** *(external — Dirgha repo)* | `src/gateway/` ([Dirgha 2.0.3](https://github.com/Dirgha-AI/dirgha)) | Zero latency on text | Reverse proxy intercepting Claude Code & OpenAI streaming APIs |
 
 ---
 
@@ -296,14 +315,6 @@ These numbers are simulation only: no hardware, no cell, no certification. The [
 
 ---
 
-## Known Limits & Scope
-
-1. **Independent External Review**: An internal audit of record is published in [`AUDIT_REPORT.md`](AUDIT_REPORT.md); independent third-party external review is on the roadmap.
-2. **Threshold Signatures**: Each validator currently signs independently and Lokahi counts distinct valid signatures. FROST threshold signing (RFC 9591) is planned for future versions.
-3. **Decisions Tier is Experimental**: The optional ML classifier in `tools/decisions/` is off by default and is excluded from the core mathematical safety claim. The safety guarantee comes strictly from deterministic manifests and Ed25519 consent.
-
----
-
 ## Repository Layout
 
 | Path | Description |
@@ -351,3 +362,10 @@ These numbers are simulation only: no hardware, no cell, no certification. The [
 ## License
 
 This project is licensed under the [Apache-2.0 License](LICENSE). The scenario evaluation data in `data/` is licensed under [CC BY 4.0](data/LICENSE).
+
+---
+
+## Contributing and Security
+
+- **Contributing:** see [`CONTRIBUTING.md`](CONTRIBUTING.md).
+- **Reporting a vulnerability:** see [`SECURITY.md`](SECURITY.md) or email [`hello@dirgha.ai`](mailto:hello@dirgha.ai). **Do not open a public issue for a security report.**
