@@ -251,12 +251,21 @@ class LokahiVLAGate:
         config: PhysicalVLAConfig,
         *,
         allow_unverified_manifest: bool = False,
+        allow_unbounded_manifest: bool = False,
     ) -> None:
         if not config.manifest_verified and not allow_unverified_manifest:
             raise VLAManifestError(
                 "unverified_manifest: this gate enforces bounds only from a manifest the "
                 "caller verified; pass verifier= to load_physical_vla/from_manifest, or "
                 "allow_unverified_manifest=True to accept an unsigned document explicitly"
+            )
+        if not config.has_geometric_bound and not allow_unbounded_manifest:
+            raise VLAManifestError(
+                "no_bounds: this manifest declares no geometric bound — no workspace_aabb, no "
+                "keep_out_aabbs and no keep_out_shapes — so the gate would enforce no geometry "
+                "at all while still reporting COMPLIANT. A gate that checks nothing must not "
+                "answer 'allowed'. Declare a bound, or pass allow_unbounded_manifest=True to "
+                "accept a deliberately geometry-free gate explicitly."
             )
         self.config = config
         self.state = ARMED
@@ -273,12 +282,17 @@ class LokahiVLAGate:
         verifier=None,
         *,
         allow_unverified_manifest: bool = False,
+        allow_unbounded_manifest: bool = False,
     ) -> "LokahiVLAGate":
         if isinstance(source, Mapping):
             config = load_physical_vla(source, verifier=verifier)
         else:
             config = load_physical_vla_file(str(source), verifier=verifier)
-        return cls(config, allow_unverified_manifest=allow_unverified_manifest)
+        return cls(
+            config,
+            allow_unverified_manifest=allow_unverified_manifest,
+            allow_unbounded_manifest=allow_unbounded_manifest,
+        )
 
     # -- state transitions --------------------------------------------------
 

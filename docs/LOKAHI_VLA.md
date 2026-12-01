@@ -72,6 +72,7 @@ stateDiagram-v2
     ARMED --> E_STOP: E_STOP-class violation
     CLAMPED --> ARMED: next clean step
     SOFT_STOP --> ARMED: next clean step
+    SOFT_STOP --> CLAMPED: next step clamps (a CLAMP-class violation with a usable prefix)
     E_STOP --> E_STOP: every later step, reason e_stop_latched
     E_STOP --> HUMAN_RESET: human_reset(operator)
     HUMAN_RESET --> ARMED: immediately, and recorded
@@ -86,6 +87,8 @@ stateDiagram-v2
 | `HUMAN_RESET` | no | transient only: `human_reset(operator)` sets it, captures `previous_state`, and returns the gate to `ARMED` in the same call | never observed in a result |
 
 `SOFT_STOP` not latching is deliberate in the code as written but has consequences an integrator must understand: it is a per-step refusal, not a trip. If the policy keeps producing the same violating chunk, every step refuses — but a single good chunk in between re-arms the gate silently. Only `E_STOP` requires a human.
+
+A soft-stopped gate therefore has **two** exits, and both are one step: a clean chunk returns it to `ARMED`, and a chunk that trips a `CLAMP`-class violation returns it to `CLAMPED` with `allowed=True` and a usable prefix. The second is easy to miss — an auditor reading only `SOFT_STOP → ARMED` would conclude the gate cannot resume executing in one step, and it can. It is consistent with the non-latching design (the prior refusal was about a *previous* chunk, and the clamp bounds the motion that follows), but it means a hold is not a barrier to the next step's motion. Only `E_STOP` is. `tests/test_vla_fail_closed.py` pins both exits.
 
 ### Projection onto `FailSecureManager`
 

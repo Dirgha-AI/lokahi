@@ -69,8 +69,18 @@ def gate(**overrides):
     return LokahiVLAGate.from_manifest(manifest(**overrides), verifier=verified)
 
 
-def bare_gate(**section):
-    return LokahiVLAGate.from_manifest(bare_manifest(**section), verifier=verified)
+def bare_gate(allow_unbounded_manifest=False, **section):
+    """A gate from a timing-only section.
+
+    Several fixtures here are deliberately geometry-free, so they must say so:
+    since audit F6's second half was closed, a gate with no geometric bound is
+    refused unless the caller opts out explicitly.
+    """
+    return LokahiVLAGate.from_manifest(
+        bare_manifest(**section),
+        verifier=verified,
+        allow_unbounded_manifest=allow_unbounded_manifest,
+    )
 
 
 def state(x=0.5, y=0.5, z=0.5, **extra):
@@ -160,7 +170,7 @@ def test_no_stop_profile_can_carry_a_non_finite_velocity():
 ])
 def test_missing_ee_pos_is_refused_for_every_geometry_source(section):
     """F2's reproduction: a shapes-only manifest passed a setpoint at a keep-out centre."""
-    g = bare_gate(**section)
+    g = bare_gate(allow_unbounded_manifest=True, **section)
     result = g.evaluate_step(
         T0, T0, {"joint_pos": [0.0, 0.0]}, chunk([0.55, 0.5, 0.5]), wrench=WRENCH
     )
@@ -178,7 +188,7 @@ def test_a_shapes_only_manifest_cannot_clear_a_setpoint_at_the_keep_out_centre()
 
 
 def test_a_dynamic_keep_out_also_needs_the_current_pose():
-    g = bare_gate(max_dynamic_keep_outs=1, max_dynamic_radius_m=0.5)
+    g = bare_gate(allow_unbounded_manifest=True, max_dynamic_keep_outs=1, max_dynamic_radius_m=0.5)
     result = g.evaluate_step(
         T0, T0, {"joint_pos": [0.0, 0.0]}, chunk([0.55, 0.5, 0.5]), wrench=WRENCH,
         dynamic_keep_outs=[{"kind": "circle", "centre": [0.5, 0.5], "radius": 0.2}],
@@ -674,3 +684,75 @@ def test_the_keep_out_e_stop_latches_and_demands_a_human_reset():
     assert after.verdict == "FORBIDDEN", reasons(after)
     assert after.state == "E_STOP"
     assert after.recovery_hint["requires_human_reset"] is True
+
+
+# ---------------------------------------------------------------------------
+# F10 — SOFT_STOP has two one-step exits, and only one of them was documented
+# ---------------------------------------------------------------------------
+
+def test_a_soft_stop_can_be_followed_by_a_clamped_step():
+    """F10: the diagram showed SOFT_STOP -> ARMED; the code also allows SOFT_STOP -> CLAMPED."""
+    g = gate(kinematic_limits={"max_pos_delta_m": 0.05})
+    stale = g.evaluate_step(T0, T0 + 10_000 * MS, state(), chunk([0.51, 0.5, 0.5]), wrench=WRENCH)
+    assert stale.verdict == "FORBIDDEN", reasons(stale)
+    assert stale.state == "SOFT_STOP"
+
+    clamped = g.evaluate_step(
+        T0 + 10_000 * MS, T0 + 10_000 * MS, state(),
+        chunk([0.51, 0.5, 0.5], [0.57, 0.5, 0.5], [0.62, 0.5, 0.5]),
+        wrench=WRENCH,
+    )
+    assert clamped.verdict == "CLAMPED", reasons(clamped)
+    assert clamped.state == "CLAMPED"
+    assert clamped.allowed is True
+    # The de-escalation is visible: the clamp carries the reason it fired for.
+    assert any("kinematic" in reason for reason in reasons(clamped)), reasons(clamped)
+    assert g.state == "CLAMPED"
+
+
+def test_a_soft_stop_is_also_cleared_by_a_clean_step():
+    """The exit the diagram does document, pinned so the pair cannot drift apart again."""
+    g = gate()
+    stale = g.evaluate_step(T0, T0 + 10_000 * MS, state(), chunk([0.51, 0.5, 0.5]), wrench=WRENCH)
+    assert stale.state == "SOFT_STOP"
+
+    clean = g.evaluate_step(
+        T0 + 10_000 * MS, T0 + 10_000 * MS, state(), chunk([0.51, 0.5, 0.5]), wrench=WRENCH
+    )
+    assert clean.verdict == "COMPLIANT", reasons(clean)
+    assert clean.state == "ARMED"
+    assert g.state == "ARMED"
+
+
+# ---------------------------------------------------------------------------
+# F6, second half — a verified manifest with no geometric bound checked nothing
+# ---------------------------------------------------------------------------
+
+def test_a_bounds_free_manifest_cannot_build_a_gate():
+    """Reproduced independently 2026-12-02: a *verified*, bounds-free manifest was COMPLIANT at [70, 70, 70].
+
+    Verifying the manifest is not enough on its own. A verified document that
+    declares no bound builds a gate whose geometry step has nothing to test, and
+    it still answers COMPLIANT — the failure mode that reads as evidence.
+    """
+    with pytest.raises(VLAManifestError, match="no_bounds"):
+        LokahiVLAGate.from_manifest(bare_manifest(), verifier=verified)
+
+
+@pytest.mark.parametrize("section", [
+    {"workspace_aabb": BOX},
+    {"keep_out_aabbs": [OBSTACLE]},
+    {"keep_out_shapes": [{"kind": "circle", "centre": [0.5, 0.5], "radius": 0.3}]},
+])
+def test_any_one_geometric_bound_is_enough_to_build_a_gate(section):
+    g = LokahiVLAGate.from_manifest(bare_manifest(**section), verifier=verified)
+    assert g.config.has_geometric_bound is True
+
+
+def test_the_bounds_free_opt_out_is_explicit_and_documents_what_it_gives_up():
+    """The opt-out is honest about its cost: with no bound, a far-away chunk is admitted."""
+    g = LokahiVLAGate.from_manifest(
+        bare_manifest(), verifier=verified, allow_unbounded_manifest=True
+    )
+    result = g.evaluate_step(T0, T0, state(), chunk([70.0, 70.0, 70.0]), wrench=WRENCH)
+    assert result.verdict == "COMPLIANT", reasons(result)

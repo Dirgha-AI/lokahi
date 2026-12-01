@@ -213,6 +213,23 @@ class PhysicalVLAConfig:
     def policy_for(self, violation_class: str) -> str:
         return self.policy_on_violation.get(violation_class, "SOFT_STOP")
 
+    @property
+    def has_geometric_bound(self) -> bool:
+        """Whether any configured check constrains *where* the tool may be.
+
+        Timings, wrench ceilings and joint limits bound other things; only these
+        three constrain space. A manifest with none of them builds a gate whose
+        geometry step has nothing to test, and it then reports COMPLIANT for a
+        chunk arbitrarily far outside any workspace — the second half of audit F6,
+        reproduced independently on 2026-12-02: a *verified* manifest with no
+        geometric bound returned COMPLIANT for `[70, 70, 70]`.
+        """
+        return (
+            self.workspace_aabb is not None
+            or bool(self.keep_out_aabbs)
+            or bool(self.keep_out_shapes)
+        )
+
 
 def parse_keep_out_shape(name: str, value: Any) -> dict[str, Any]:
     """Normalise one keep-out primitive. Shapes the gate cannot check are fatal."""
