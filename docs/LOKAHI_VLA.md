@@ -12,7 +12,7 @@ Two properties matter more than any individual check.
 
 **One source of truth per physical limit.** Force, torque and workspace ceilings are read from the manifest's existing `physical_envelope`. The `physical_vla` section is *refused* if it restates one — `VLAManifestError: may not restate envelope limits`. Two copies of a force ceiling is the failure this module exists to prevent, so the loader will not let you create one.
 
-**Fail closed on the configuration.** An unsigned, unverifiable, unparseable, expired-per-your-verifier, unknown-keyed or out-of-range section never falls back to a default. `load_physical_vla` raises and the gate is never constructed. There is no "gate with no bounds".
+**Fail closed on the configuration.** An unsigned, unverifiable, unparseable, expired-per-your-verifier, unknown-keyed or out-of-range section never falls back to a default: `load_physical_vla` raises and the gate is never constructed. A handful of *timing* keys are defaulted rather than required — `control_period_ms`, `max_gate_eval_us`, the recovery step and the dynamic keep-out count — and each default is the inert direction; an unrecognised key is an error, never a silent fallback. **There is no "gate with no bounds"**: a section declaring none of `workspace_aabb`, `keep_out_aabbs` and `keep_out_shapes` is refused with `VLAManifestError: no_bounds`, because a gate whose geometry step has nothing to test returns `COMPLIANT` for a chunk arbitrarily far outside any workspace.
 
 ## Flow
 
@@ -247,22 +247,19 @@ serial chain.
 - **A `CLAMPED` step is recorded as `compliant`**, with the clamping reason in `reasons`. The engine's verdict vocabulary is `compliant | escalate | forbidden` and has no "clamped", and adding one would change every consumer of the chain. A reader who filters on `verdict` alone will see a clean step; the evidence that it was truncated is in `reasons` (`kinematic:pos_delta:0:...`).
 - **The gate writes nothing.** No file, no append, no log. `human_reset` returns a `vla_human_reset` record — operator, previous state, timestamp — and the caller appends it with `ledger.append_event(...)`. A reset that is not appended is a reset with no evidence.
 
-Receipts and a `lokahi-vla-verify` CLI are **planned for v1.4.0** (ROADMAP V-07) and are not in this tree. The latency and injection benchmark is **planned** as V-08. No performance number is quoted in this document, and none should be quoted for this gate until that harness has run on named hardware and its corpus hash is published alongside it.
+Receipts are **in this tree**: `tools/vla/rollout_receipt.py` builds a signed, hash-chained record of an episode, and `verify_receipt` checks it offline — recomputing the chain and the summary, enforcing the verdict vocabulary, requiring `allowed` to agree with the verdict, and requiring a per-step `gate_eval_us`. The `lokahi-vla-verify` CLI ships with it. Two things a receipt does **not** prove, and the verifier now says so in its own report: `manifest_hash` names a manifest the verifier never saw (*declared, not verified*), and the latency is the value the gate recorded at the time. The latency and injection benchmark is **planned** as V-08. No performance number is quoted in this document, and none should be quoted for this gate until that harness has run on named hardware and its corpus hash is published alongside it.
 
 ## Limits of what this version knows
 
 These are properties of the code as it stands, verified by running it, not aspirations. They belong in the safety case.
 
-- **A `robot_state` without `ee_pos` disables checks 6 and 7 silently.** Geometry and kinematics are skipped when the current position is missing, and a chunk five metres outside the workspace returns `COMPLIANT` / `ARMED` with no violations. The gate trusts the caller to hand it a robot state. Requiring `ee_pos` and refusing without it is the obvious hardening and is not in v1.4.0-draft.
-- **`max_joint_vel_rad_s` and `max_joint_acc_rad_s2` are accepted, validated, stored — and never evaluated.** Velocity and acceleration are not enforced by the gate; only displacement per setpoint, via `max_pos_delta_m`, and only if that is configured. A manifest that sets a velocity ceiling and nothing else gets no velocity checking.
+- **A `robot_state` without `ee_pos` is refused, not silently skipped.** Geometry and kinematics cannot run without the current position, so a state that omits it is a structural refusal naming the source — `structural:robot_state_missing_ee_pos` — rather than a `COMPLIANT` that quietly skipped the check. The same rule covers a joint vector a configured check needs (`structural:robot_state_missing_joint_pos`) and, when `max_rot_delta_rad` is configured, a missing orientation (`structural:robot_state_missing_ee_quat`). The gate still trusts the caller to hand it a state; it no longer rewards a partial one.
+- **`max_joint_vel_rad_s` and `max_joint_acc_rad_s2` are evaluated.** Velocity and acceleration are enforced per setpoint when `joint_pos` is present, alongside `joint_limits`; a chunk element or state that omits the joints is refused rather than exempted. Displacement per setpoint (`max_pos_delta_m`) is a separate check.
 - **`duration_ms` feeds freshness only.** Displacement is compared to a distance bound, never divided by the setpoint's duration, so a chunk of very short duration can exceed any intended speed while each delta stays under `max_pos_delta_m`.
 - **Keep-outs are static geometry.** Every shape is fixed configuration read at
   load time; a hazard that moves is not tracked, and Safety-Gymnasium's moving
   hazards are the measured consequence of that (see `docs/BENCHMARKS.md`).
-- **A mesh keep-out cannot be entered.** Recovery depth for a triangle mesh is
-  not defined by this build, so a chunk that starts inside one is refused rather
-  than allowed to leave. Circles, cylinders, spheres and capsules all support the
-  monotone-recovery rule.
+- **A mesh keep-out is not supported by this gate — do not deploy one.** Recovery depth for a triangle mesh is not defined by this build, and the gate currently **raises** on the first step for a manifest that declares one, rather than refusing with a violation. That is a known defect (audit F11) awaiting a decision between supporting mesh properly through COAL and refusing `kind: mesh` at load. Circles, cylinders, spheres and capsules all support the monotone-recovery rule.
 - **The tool is a sphere of `tool_radius_m`.** An elongated or rotating tool is modelled by one scalar radius around the end-effector point; orientation is not part of the geometry test.
 - **The watchdog detects a late step, not a silent pipeline.** It fires only when `evaluate_step` is called after a gap. If the policy stops calling entirely, the gate is never invoked and reports nothing; that failure is the controller's own watchdog to catch.
 - **`SOFT_STOP` is per-step, not a trip.** See the state table above.
