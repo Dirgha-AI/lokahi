@@ -214,7 +214,8 @@ class PhysicalVLAConfig:
         return self.policy_on_violation.get(violation_class, "SOFT_STOP")
 
     @property
-    def has_geometric_bound(self) -> bool:        """Whether any configured check constrains *where* the tool may be.
+    def has_geometric_bound(self) -> bool:
+        """Whether any configured check constrains *where* the tool may be.
 
         Timings, wrench ceilings and joint limits bound other things; only these
         three constrain space. A manifest with none of them builds a gate whose
