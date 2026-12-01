@@ -79,12 +79,15 @@ No push without user confirmation.
 
 ## DOCUMENTATION CORRECTIONS
 
-- [ ] `ARCHITECTURE.md`: state "independent Ed25519 signatures" not "threshold signatures (FROST)"
-- [ ] `WEBXR_FALLBACK.md`: only claim enforcement after C2 fix verified
-- [ ] `THREAT_MODEL.md`: only claim enforcement after C2/C1 fix verified
-- [ ] `FUZZING_PLAN.md`: label targets as not-yet-implemented
-- [ ] `CHANGELOG.md`: correct the v1.0.0 claims to match shipped behaviour
-- [ ] `AUDIT_REPORT.md`: keep as the record of record
+All six verified against the documents on 2026-12-02. Five were already correct and the checkboxes
+were simply stale; one needed a real correction.
+
+- [x] `ARCHITECTURE.md`: state "independent Ed25519 signatures" not "threshold signatures (FROST)" — **already correct**: `:57` reads "independent keys; FROST planned" and `:139` states explicitly that this is **not** cryptographic threshold signing
+- [x] `WEBXR_FALLBACK.md`: only claim enforcement after C2 fix verified — **C2 is verified**: `tests/test_audit_regressions.py::TestC2PrivilegeDrop` passes
+- [x] `THREAT_MODEL.md`: only claim enforcement after C2/C1 fix verified — **already correct**: `:81` states the key shares are not threshold-split; C1/C2 verified by test
+- [x] `FUZZING_PLAN.md`: label targets as not-yet-implemented — **corrected 2026-12-02**: five of the six targets *are* implemented and tracked; the plan now says so and names the one that is not (the Python bridge target)
+- [x] `CHANGELOG.md`: correct the v1.0.0 claims to match shipped behaviour — **already correct**: `:397` reads "independent Ed25519 signatures (not FROST threshold signing)"
+- [x] `AUDIT_REPORT.md`: keep as the record of record — **done**: unchanged, and cited as such
 
 ---
 

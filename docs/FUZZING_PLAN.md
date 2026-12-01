@@ -13,6 +13,13 @@ Fuzzing strategy for the Layer 1 WebAssembly deterministic pre-flight checks (`t
 | `arniko_check` | Rust function (findings → Option<String>) | Rust | cargo-fuzz |
 | Python bridge | `WasmtimePreflight.check(input_dict, manifest_dict)` | Python | atheris / Hypothesis |
 
+**Status of these targets, 2026-12-02.** Five of the six are implemented and tracked in this tree:
+`tools/wasm_preflight/fuzz/fuzz_targets/{preflight_abi,regex_check,schema_check,manifest_check,arniko_check}.rs`,
+with a `Cargo.toml`. **The sixth — the Python bridge target (`atheris` / Hypothesis over
+`WasmtimePreflight.check`) — is not implemented.** This document describes what the targets are meant
+to do; it is not a claim that fuzzing has been *run*, and no fuzzing result is quoted anywhere in this
+repository.
+
 ## Native Rust Fuzzing (cargo-fuzz)
 
 ### Setup
