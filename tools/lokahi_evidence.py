@@ -301,6 +301,31 @@ def verify_evidence(
     else:
         report.add("approval binding", True, "no approvals in pack (fast-path decision)")
 
+    # 4b. Fields the pack repeats must agree with the record they repeat.
+    #
+    # These copies sit outside the entry hash, so tampering one used to verify: the
+    # tamper harness changed `chain.prev_hash`, `chain.seq`, `node` and the
+    # top-level `action_digest`, and every one of them passed. A copy that can
+    # disagree with its source is a second, unsigned version of the record — and it
+    # is the version an auditor reading the pack top-down would believe.
+    decision = bundle.get("decision") or {}
+    chain = bundle.get("chain") or {}
+    mismatches = []
+    if bundle.get("node") != decision.get("node"):
+        mismatches.append(f"node {bundle.get('node')!r} != decision.node {decision.get('node')!r}")
+    if chain.get("seq") != decision.get("seq"):
+        mismatches.append(f"chain.seq {chain.get('seq')!r} != decision.seq {decision.get('seq')!r}")
+    if chain.get("prev_hash") != decision.get("prev"):
+        mismatches.append("chain.prev_hash != decision.prev")
+    entry_digest = decision.get("action_digest")
+    if entry_digest is not None and bundle.get("action_digest") != entry_digest:
+        mismatches.append("action_digest != decision.action_digest")
+    report.add(
+        "field consistency",
+        not mismatches,
+        "; ".join(mismatches) if mismatches else "repeated fields agree with the record",
+    )
+
     # 5. Pack signature.
     if pack_key is not None:
         try:
@@ -310,6 +335,15 @@ def verify_evidence(
             report.add("pack signature", bool(verifier.verify(canonical(body), signature)))
         except Exception as exc:  # noqa: BLE001
             report.add("pack signature", False, str(exc))
+    else:
+        # Say what is not covered. `created_at` and `claims` are new information, not
+        # repeats, so no check can derive them; only a pack signature covers them.
+        report.add(
+            "pack coverage",
+            True,
+            "no pack key supplied: created_at and claims are outside every check "
+            "(pass pack_key= to cover the whole bundle with a signature)",
+        )
 
     return report
 

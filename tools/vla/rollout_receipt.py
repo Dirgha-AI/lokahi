@@ -633,6 +633,22 @@ def verify_receipt(
                 f"signed by {embedded[:16]} but {expected_key[:16]} was expected",
             )
             return report
+        carried_key_id = signature.get("key_id")
+        if carried_key_id is not None:
+            # `key_id` is *derived* from the public key, so it is checkable rather
+            # than decorative. It was carried and never compared, which made it the
+            # one field in the signature block whose tampering still verified — the
+            # tamper harness found 28 of 29 targets detected and this was the 29th.
+            recomputed_key_id = hashlib.sha256(bytes.fromhex(embedded)).hexdigest()[:32]
+            if not isinstance(carried_key_id, str) or carried_key_id.lower() != recomputed_key_id:
+                report.add(
+                    "signature",
+                    False,
+                    f"key_id {str(carried_key_id)[:16]} does not match the public key it "
+                    f"claims ({recomputed_key_id[:16]})",
+                )
+                return report
+
         try:
             verifier = _ed25519_verifier(embedded)
         except Exception as exc:  # noqa: BLE001 - cryptography missing or bad key bytes
