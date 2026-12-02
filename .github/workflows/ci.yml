@@ -52,6 +52,23 @@ jobs:
         test "$total" -ge 757 || { echo "only $total tests collected, expected at least 757"; exit 1; }
         test "$vla" -ge 353 || { echo "only $vla VLA tests collected, expected at least 353"; exit 1; }
 
+    # The suite is 881 tests COLLECTED. The pass/skip split moves with what the
+    # box can do, which is why two honest runs report different numbers:
+    #
+    #   this runner                              869 passed, 12 skipped
+    #   a box with the compiled WASM pre-flight  876 passed,  5 skipped
+    #
+    # The 12 skips here are 7 for the compiled WASM module - cargo is not on the
+    # runner, so tools/wasm_preflight is never built (4 in test_audit_regressions,
+    # 3 in test_wasm_bridge_fuzz) - and 5 for optional extras the box does not
+    # have (2 safe-control-gym, which has no PyPI distribution, and 3
+    # safety-gymnasium). Neither group is a failure; both name their reason.
+    #
+    # Quote "881 collected, 869 passing on a clean Linux checkout without cargo or
+    # the optional gym extras" rather than a bare 869, so the number is
+    # reproducible. Reproduce exactly with:
+    #   cd lokahi && python3 -m pytest tests -q -p no:cacheprovider
+    # -p no:cacheprovider keeps the run from writing .pytest_cache into the tree.
     - name: Run the suite
       run: python -m pytest tests -q --junitxml="junit-${{ matrix.python-version }}.xml"
 
