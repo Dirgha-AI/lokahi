@@ -740,11 +740,23 @@ IMPORT_PROBE = r"""
 import importlib.util, json, os, sys, sysconfig
 tools = {tools!r}
 sys.path.insert(0, tools)
+
+# What the interpreter had already loaded before this probe ran: distro site
+# hooks (Ubuntu's apport_python_hook), sitecustomize, and anything a distro
+# package registered as a namespace. Those belong to the environment, not to
+# this package's imports, so the footprint is measured as a delta rather than
+# as an absolute snapshot of sys.modules. Without this the probe reports the
+# ambient interpreter and fails on any distro Python - which is not what it
+# claims to measure.
+before = set(sys.modules)
+
 import vla, vla.vla_gate, vla.rollout_receipt, vla.physical_manifest, vla.replanning
+
 stdlib = os.path.normcase(sysconfig.get_paths()["stdlib"])
 tools_key = os.path.normcase(tools)
 foreign, local = [], []
-for name, module in list(sys.modules.items()):
+for name in set(sys.modules) - before:
+    module = sys.modules[name]
     top = name.split(".")[0]
     if top in ("vla", "lokahi", "__main__") or top.startswith("_"):
         continue
