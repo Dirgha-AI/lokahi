@@ -1,5 +1,5 @@
 # -*- coding: utf-8 -*-
-"""Create keys and sign LOKAHI manifests (v1.0).
+"""Create keys and sign Lokahi manifests (v1.0).
 
     # HMAC-SHA256 (v0.1.4, backward compatible)
     python tools/lokahi_sign.py keygen --out manifest.key
@@ -221,7 +221,7 @@ def sign_manifest(key_file: str, src: str, out: str) -> int:
 
 
 def main(argv: list[str] | None = None) -> int:
-    p = argparse.ArgumentParser(description="Create LOKAHI keys and sign manifests")
+    p = argparse.ArgumentParser(description="Create Lokahi keys and sign manifests")
     sub = p.add_subparsers(dest="command", required=True)
 
     k = sub.add_parser("keygen", help="Write a new key file")

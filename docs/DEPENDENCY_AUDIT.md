@@ -1,6 +1,6 @@
-# LOKAHI Dependency Audit
+# Lokahi Dependency Audit
 
-Inventory of all dependencies used by LOKAHI v1.0.0, their purpose, license, and security posture.
+Inventory of all dependencies used by Lokahi v1.0.0, their purpose, license, and security posture.
 
 ## Python Dependencies
 
@@ -14,7 +14,7 @@ Inventory of all dependencies used by LOKAHI v1.0.0, their purpose, license, and
 
 ### Zero-Dependency Core
 
-The core LOKAHI engine (`tools/lokahi.py`) has **zero dependencies** — standard library only. This is a deliberate design choice to minimize the trusted computing base for the 15-rule decision engine, hash-chained ledger, and manifest verification.
+The core Lokahi engine (`tools/lokahi.py`) has **zero dependencies** — standard library only. This is a deliberate design choice to minimize the trusted computing base for the 15-rule decision engine, hash-chained ledger, and manifest verification.
 
 ## Rust Dependencies (WASM Crate)
 

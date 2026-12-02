@@ -1,6 +1,6 @@
 # Concepts — the mental model in ten minutes
 
-LOKAHI answers one question, repeatedly, for one action at a time:
+Lokahi answers one question, repeatedly, for one action at a time:
 
 > **May this agent take this specific action, now, with authority from the
 > people the rules name?**
@@ -123,7 +123,7 @@ An **evidence pack** is a self-contained bundle for one decision:
 - the action digest
 - the approvals that counted
 
-Its verifier runs **without LOKAHI installed** and checks six things: the entry
+Its verifier runs **without Lokahi installed** and checks six things: the entry
 hash, the chain link, the manifest signature, that approvals name the digest,
 each approval signature, and an optional pack signature.
 
@@ -181,9 +181,9 @@ a human hand when the machine cannot be sure.
 
 ---
 
-## 10. Architectural comparison: where LOKAHI fits
+## 10. Architectural comparison: where Lokahi fits
 
-| Capability | Standard API Proxies (Kong, Envoy) | Single-Approver HITL (Permit, Docker Sandbox, TrueFoundry) | LOKAHI Sovereign Gate |
+| Capability | Standard API Proxies (Kong, Envoy) | Single-Approver HITL (Permit, Docker Sandbox, TrueFoundry) | Lokahi Sovereign Gate |
 |:---|:---|:---|:---|
 | **Primary Domain** | Network ingress, rate-limiting, CORS | Single human-in-the-loop click | **Autonomous agent consequential tool actions** |
 | **Approval Protocol** | None (traffic pass-through) | Single operator timeout-reject | **Disjoint $m$-of-$n$ human quorum** with requester conflict exclusion |

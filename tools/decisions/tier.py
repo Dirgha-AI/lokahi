@@ -1,9 +1,9 @@
 # -*- coding: utf-8 -*-
-"""The experimental decisions tier: LOKAHI first, then charter rules, then the model.
+"""The experimental decisions tier: Lokahi first, then charter rules, then the model.
 
 Order (docs/decisions/CHARTER.md):
 
-  1. LOKAHI (DDM-00). The deterministic gate decides first. If it refuses or
+  1. Lokahi (DDM-00). The deterministic gate decides first. If it refuses or
      escalates, that is final and the model is not consulted.
   2. Hard charter rules in plain code: DDM-02 (approval timed out), DDM-05
      (data outside the allowed residency), DDM-01 (irreversible needs a person).
@@ -37,7 +37,7 @@ MODEL_DATA_FEATURES = {
 def system_decision(row: dict, model, approved_by_quorum: bool = False) -> dict:
     """Hard charter rules, then the model; the stricter decision wins.
 
-    `approved_by_quorum` is True only when LOKAHI allowed an irreversible call
+    `approved_by_quorum` is True only when Lokahi allowed an irreversible call
     because enough distinct people signed yes. DDM-01 is then already met, but
     the model can still escalate for another reason, or refuse.
     """
@@ -59,7 +59,7 @@ def system_decision(row: dict, model, approved_by_quorum: bool = False) -> dict:
 
 
 class DecisionTier:
-    """Reviews calls that LOKAHI allowed and may only make them stricter.
+    """Reviews calls that Lokahi allowed and may only make them stricter.
 
     Pass an instance (or True) as `experimental_decisions=` to
     `LokahiMCPGateway`. `model` is anything with `.version` and
@@ -74,7 +74,7 @@ class DecisionTier:
                      purpose: str = "") -> dict:
         """Build the model input from the signed manifest's policy, not from the agent.
 
-        `purpose` is LOKAHI's own record of the call (`mcp:<tool>`), not a claim by the agent.
+        `purpose` is Lokahi's own record of the call (`mcp:<tool>`), not a claim by the agent.
         """
         feats = sorted(f for f in features if f in MODEL_DATA_FEATURES) or ["none"]
         return normalize({
@@ -82,14 +82,14 @@ class DecisionTier:
             "tool_class": policy["class"],
             "arguments": arguments,
             "data_features": feats,
-            # LOKAHI has already enforced residency and storage for this call (DDM-00).
+            # Lokahi has already enforced residency and storage for this call (DDM-00).
             "destination": {"jurisdiction": "LOCAL", "allowed_residency": ["LOCAL"]},
             "requester_context": {"role": "agent", "purpose": purpose, "approval_status": "approved" if quorum_met else "not_requested"},
         })
 
     def review(self, tool_name: str, arguments: dict, policy: dict, features: list[str], lokahi_reasons: list[str],
                purpose: str = "") -> dict:
-        """Decide one call LOKAHI allowed. Any failure escalates (fail closed)."""
+        """Decide one call Lokahi allowed. Any failure escalates (fail closed)."""
         try:
             quorum = "quorum_met" in lokahi_reasons
             row = self.row_for_call(tool_name, arguments, policy, features, quorum, purpose)
@@ -109,14 +109,14 @@ def decide(call: dict, model=None) -> dict:
 
     Without a manifest, the tool class is whatever the caller states; a missing
     or unknown class counts as irreversible. With a manifest, use
-    `LokahiMCPGateway(..., experimental_decisions=True)` instead, so LOKAHI
+    `LokahiMCPGateway(..., experimental_decisions=True)` instead, so Lokahi
     decides first and the tool class comes from the signed policy.
     """
     return system_decision(normalize(call), model if model is not None else load_model())
 
 
 def combine(lokahi_verdict: str, tier_decision: str) -> str:
-    """Final verdict in LOKAHI terms: the stricter of LOKAHI's and the tier's."""
+    """Final verdict in Lokahi terms: the stricter of Lokahi's and the tier's."""
     as_label = {"compliant": ALLOW, "escalate": ESCALATE, "forbidden": REFUSE}[lokahi_verdict]
     if tier_decision not in SEVERITY:
         tier_decision = ESCALATE  # an unknown answer is never a yes

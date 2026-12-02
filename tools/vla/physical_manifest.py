@@ -2,7 +2,7 @@
 
 Design rule for this module: it adds only what `physical_envelope` lacks. A
 manifest that repeats a force or workspace limit here is refused, because two
-sources of truth for one physical bound is the failure LOKAHI exists to prevent.
+sources of truth for one physical bound is the failure Lokahi exists to prevent.
 
 Every validation failure raises `VLAManifestError`. There is no permissive
 default: a gate that cannot read its bounds must not guess them.

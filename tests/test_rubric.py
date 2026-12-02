@@ -1,4 +1,4 @@
-"""The rubric scores by running LOKAHI, and these tests hold it to that.
+"""The rubric scores by running Lokahi, and these tests hold it to that.
 
 Four properties are asserted here, because a reviewer needs them before any
 number in the rubric can be believed:

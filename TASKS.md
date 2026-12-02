@@ -1,4 +1,4 @@
-# LOKAHI — Task Board
+# Lokahi — Task Board
 
 Living list. IDs match `ROADMAP.md`. Work top-down within a phase.
 Rule: every task lands with an acceptance test that fails before it.

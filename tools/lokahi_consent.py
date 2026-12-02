@@ -1,5 +1,5 @@
 # -*- coding: utf-8 -*-
-"""Multi-party threshold consent framework for LOKAHI.
+"""Multi-party threshold consent framework for Lokahi.
 
 Implements disjoint multi-operator consent where an agent or physical actuator
 cannot act without cryptographic signatures from multiple independent validators,

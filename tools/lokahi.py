@@ -1,5 +1,5 @@
 # -*- coding: utf-8 -*-
-"""LOKAHI v1.3.0 reference core (with Kinetic Ahimsa physical-envelope interlocks
+"""Lokahi v1.3.0 reference core (with Kinetic Ahimsa physical-envelope interlocks
 and stateful Ledger sliding-window exception tracking).
 
 Three pieces, in the order a request moves through them:

@@ -1,7 +1,7 @@
 # -*- coding: utf-8 -*-
-"""WebXR teleoperation broker for LOKAHI fail-secure fallback.
+"""WebXR teleoperation broker for Lokahi fail-secure fallback.
 
-When the LOKAHI cascade cannot reach a secure automated decision (timeout,
+When the Lokahi cascade cannot reach a secure automated decision (timeout,
 exception, or explicit human-escalation trigger), the system enters fail-secure
 state and triggers a WebXR teleoperation session. A human operator dons a
 WebXR headset and takes manual control of the actuator/agent through an

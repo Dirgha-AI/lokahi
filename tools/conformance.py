@@ -1,7 +1,7 @@
 # -*- coding: utf-8 -*-
-"""LOKAHI conformance suite (R1-07).
+"""Lokahi conformance suite (R1-07).
 
-A published list of behaviours a LOKAHI gateway must exhibit. Run it against a
+A published list of behaviours a Lokahi gateway must exhibit. Run it against a
 build to prove the gate fails closed in the ways the specification claims:
 
     python tools/conformance.py            # in-process checks
@@ -375,7 +375,7 @@ def run_http(suite: Suite, base_url: str, token: Optional[str]) -> None:
 # ---------------------------------------------------------------------------
 
 def main(argv: Optional[list[str]] = None) -> int:
-    parser = argparse.ArgumentParser(description="LOKAHI conformance suite")
+    parser = argparse.ArgumentParser(description="Lokahi conformance suite")
     parser.add_argument("--http", help="Also probe a running gateway, e.g. http://127.0.0.1:8787")
     parser.add_argument("--http-token", help="Bearer token for the HTTP probes")
     parser.add_argument("--json", action="store_true", help="Emit machine-readable JSON")
@@ -394,7 +394,7 @@ def main(argv: Optional[list[str]] = None) -> int:
             indent=2,
         ))
     else:
-        print("LOKAHI CONFORMANCE SUITE")
+        print("Lokahi CONFORMANCE SUITE")
         print("=" * 60)
         print(suite.render())
 

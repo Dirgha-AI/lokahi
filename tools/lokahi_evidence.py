@@ -2,7 +2,7 @@
 """Auditor evidence packs.
 
 An evidence pack is a self-contained JSON bundle for one decision. It is
-designed to be verified by someone who does not run LOKAHI: an auditor, a
+designed to be verified by someone who does not run Lokahi: an auditor, a
 regulator, or an opposing party.
 
 What a pack proves, offline:
@@ -373,7 +373,7 @@ def main(argv: Optional[list[str]] = None) -> int:
 
     from lokahi_sign import _load_signer
 
-    p = argparse.ArgumentParser(description="LOKAHI auditor evidence packs")
+    p = argparse.ArgumentParser(description="Lokahi auditor evidence packs")
     sub = p.add_subparsers(dest="command", required=True)
 
     b = sub.add_parser("build", help="Build a pack for one ledger entry")

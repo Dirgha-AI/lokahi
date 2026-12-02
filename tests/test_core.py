@@ -1,5 +1,5 @@
 # -*- coding: utf-8 -*-
-"""Unit tests for LOKAHI v0.1.3, Ghostproof, and Kinetic Ahimsa.
+"""Unit tests for Lokahi v0.1.3, Ghostproof, and Kinetic Ahimsa.
 
 Run: py tests/test_core.py
 """
@@ -517,7 +517,7 @@ class TestEvaluation(unittest.TestCase):
         self.assertNotIn("physical_without_envelope", reasons)
 
     def test_wargame_workshop_five_rounds_pass(self):
-        """Verify all 5 American Emperor x LOKAHI Wargame Workshop rounds execute and pass."""
+        """Verify all 5 American Emperor x Lokahi Wargame Workshop rounds execute and pass."""
         with redirect_stdout(io.StringIO()):
             rc = run_wargame_workshop.run_wargame(selected_round=None, interactive=False)
         self.assertEqual(rc, 0)

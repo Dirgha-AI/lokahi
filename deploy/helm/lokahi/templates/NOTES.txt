@@ -1,6 +1,6 @@
-LOKAHI {{ .Chart.AppVersion }} is installed.
+Lokahi {{ .Chart.AppVersion }} is installed.
 
-This chart does not pull a published container image. Nothing in the LOKAHI
+This chart does not pull a published container image. Nothing in the Lokahi
 repository builds or pushes one (ROADMAP.md R1-26 records "no CI action"), so
 the default image is a local build:
 

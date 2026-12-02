@@ -1,5 +1,5 @@
 # -*- coding: utf-8 -*-
-"""Telemetry and SIEM export for LOKAHI decisions.
+"""Telemetry and SIEM export for Lokahi decisions.
 
 Every decision can be emitted to one or more sinks:
 

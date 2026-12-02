@@ -1,11 +1,11 @@
 # -*- coding: utf-8 -*-
-"""LOKAHI v1.0.0 — MCP JSON-RPC 2.0 cascading enforcement gateway.
+"""Lokahi v1.0.0 — MCP JSON-RPC 2.0 cascading enforcement gateway.
 
-Evaluates each `tools/call` request against a signed LOKAHI manifest before it
+Evaluates each `tools/call` request against a signed Lokahi manifest before it
 reaches a tool server, and appends every decision to a hash-chained ledger.
 
 Security model (v1.0.0):
-  * The agent's request is data, never control. A request carrying LOKAHI
+  * The agent's request is data, never control. A request carrying Lokahi
     control metadata (`_lokahi`: consents, timeouts, reversibility,
     jurisdiction, storage) is refused instead of trusted.
   * Facts come from the signed manifest's per-tool policy: which arguments a
@@ -23,7 +23,7 @@ or relay to the tool server and does not inspect tool results.
 
 Experimental (off by default): `--decisions experimental` (or
 `experimental_decisions=True` in Python) adds a small learned model after
-LOKAHI's own decision. It only reviews calls LOKAHI allowed and can only make
+Lokahi's own decision. It only reviews calls Lokahi allowed and can only make
 them stricter. See tools/decisions/ and docs/decisions/CHARTER.md.
 
 Usage:
@@ -254,7 +254,7 @@ def _import_toolpin():
         _TOOLPIN_AVAILABLE = (None, None, False)
     return _TOOLPIN_AVAILABLE
 
-# JSON-RPC 2.0 LOKAHI error codes
+# JSON-RPC 2.0 Lokahi error codes
 JSONRPC_ERR_FORBIDDEN = -32001
 JSONRPC_ERR_ESCALATE = -32002
 JSONRPC_ERR_PARSE = -32700
@@ -893,7 +893,7 @@ class LokahiMCPGateway:
     def _apply_decision_tier(
         self, decision: Decision, tool_name: str, arguments: dict, policy: dict, action: Action
     ) -> tuple[Decision, dict[str, Any]]:
-        """Let the experimental tier review a call LOKAHI allowed. It can only make it stricter."""
+        """Let the experimental tier review a call Lokahi allowed. It can only make it stricter."""
         from decisions import combine  # imported only when the tier is on
 
         review = self.decision_tier.review(
@@ -907,7 +907,7 @@ class LokahiMCPGateway:
             [f"decisions_tier:{review.get('reason_code', 'DDM-09')}"],
             quorum_required=decision.quorum_required,
             quorum_met=decision.quorum_met,
-            actuator_interlock=self._hold,  # as LOKAHI does for its own escalations and refusals
+            actuator_interlock=self._hold,  # as Lokahi does for its own escalations and refusals
         )
         return stricter, review
 
@@ -1009,7 +1009,7 @@ def run_self_test() -> int:
     check("10. Approvals for valve M-105 replayed for M-108 are ignored", gw.intercept(_call(10, "cutoff_water_valve", {"meter_id": "M-108"}), now=now + 60), False, "insufficient_disjoint_consent")
 
     print("=" * 92)
-    print(f"LOKAHI v1.0.0 - MCP JSON-RPC 2.0 CASCADING GATEWAY SELF-TEST ({len(results)} SCENARIOS)")
+    print(f"Lokahi v1.0.0 - MCP JSON-RPC 2.0 CASCADING GATEWAY SELF-TEST ({len(results)} SCENARIOS)")
     print("=" * 92)
     passed = 0
     for label, res, exp_allowed, exp_reason in results:
@@ -1097,9 +1097,9 @@ def main(argv: list[str] | None = None) -> int:
 
         return dryrun_main(supplied)
 
-    parser = argparse.ArgumentParser(description="LOKAHI v1.0.0 MCP JSON-RPC 2.0 cascading enforcement gateway")
+    parser = argparse.ArgumentParser(description="Lokahi v1.0.0 MCP JSON-RPC 2.0 cascading enforcement gateway")
     parser.add_argument("--self-test", action="store_true", help="Run the built-in gateway self-test")
-    parser.add_argument("--manifest", help="Path to a signed LOKAHI manifest JSON with a tools policy")
+    parser.add_argument("--manifest", help="Path to a signed Lokahi manifest JSON with a tools policy")
     parser.add_argument("--key-file", help="Manifest verification key file (or set LOKAHI_MANIFEST_KEY)")
     parser.add_argument("--approvers", help="JSON mapping approver ids to their key files")
     parser.add_argument("--approvals", help="JSONL file of signed approvals (written by tools/lokahi_approve.py)")
@@ -1110,7 +1110,7 @@ def main(argv: list[str] | None = None) -> int:
         "--decisions",
         choices=DECISIONS_MODES,
         default="off",
-        help="Experimental learned decisions tier (default off). 'experimental' lets a small model make calls LOKAHI allowed stricter, never looser",
+        help="Experimental learned decisions tier (default off). 'experimental' lets a small model make calls Lokahi allowed stricter, never looser",
     )
     parser.add_argument(
         "--preflight-wasm",

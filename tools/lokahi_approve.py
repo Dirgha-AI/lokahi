@@ -1,5 +1,5 @@
 # -*- coding: utf-8 -*-
-"""Sign a LOKAHI approval for one action digest (v1.0).
+"""Sign a Lokahi approval for one action digest (v1.0).
 
 When a call needs approval, the gateway's response includes `action_digest`.
 Each approver signs that digest with their own key and appends the record to
@@ -65,7 +65,7 @@ def _load_signer(key_file: str) -> Signer:
 
 
 def main(argv: list[str] | None = None) -> int:
-    p = argparse.ArgumentParser(description="Sign a LOKAHI approval for one action digest")
+    p = argparse.ArgumentParser(description="Sign a Lokahi approval for one action digest")
     p.add_argument("--key-file", required=True, help="The approver's own key file")
     p.add_argument("--operator", required=True, help="Approver id, as listed in approvers.json")
     p.add_argument("--node", required=True, help="Device or node the approver signs from")

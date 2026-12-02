@@ -1,5 +1,5 @@
 # -*- coding: utf-8 -*-
-"""OAuth 2.1 resource-server support for the LOKAHI HTTP transport.
+"""OAuth 2.1 resource-server support for the Lokahi HTTP transport.
 
 Implements the subset of the MCP authorization model that a gateway can enforce
 on its own:

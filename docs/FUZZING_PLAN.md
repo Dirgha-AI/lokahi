@@ -1,4 +1,4 @@
-# LOKAHI WASM Pre-Flight Fuzzing Plan
+# Lokahi WASM Pre-Flight Fuzzing Plan
 
 Fuzzing strategy for the Layer 1 WebAssembly deterministic pre-flight checks (`tools/wasm_preflight/`). The goal is to prove that the WASM module never crashes, never leaks memory, and always returns a valid verdict (ALLOW or REFUSE) for any input — including malformed, adversarial, and boundary inputs.
 

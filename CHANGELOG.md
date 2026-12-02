@@ -97,7 +97,7 @@ Two harnesses, both with their commands in `docs/BENCHMARKS.md`.
   refused step still leaves the robot standing in the hazard, which the
   environment charges for every step it remains.
 
-A published claim that LOKAHI reduces constraint violations is therefore **not
+A published claim that Lokahi reduces constraint violations is therefore **not
 supported by this release**. The harness is real, the numbers are real, and they
 are mixed. The causes are named as D-1 to D-4 in `HANDOVER.md`: keep-outs are
 modelled as bounding boxes while the suite charges on discs (over-refusal),
@@ -125,7 +125,7 @@ entry.
 - `obs_to_action_ms` measures observation to decision, not observation to actuator.
 - No hardware-in-the-loop run, no PLC hold driver, no ISO mapping signed off. Those
   are v1.5.0.
-- LOKAHI is not a safety-rated control function and cannot be PL d under
+- Lokahi is not a safety-rated control function and cannot be PL d under
   ISO 13849-1. `docs/LOKAHI_VLA.md` says so in the first screen.
 
 ## v1.3.1 (2026-11-26): canonical versioning and an honest record
@@ -178,7 +178,7 @@ decision.
   for no present benefit. They move only if a non-Python verifier needs to
   reproduce them, which is v1.4.0's decision.
 - **`v1.2.0` was never tagged.** Its planned contents shipped under v1.3.0.
-- The Arniko ↔ LOKAHI contract direction is still unpinned; tracked as V-02.
+- The Arniko ↔ Lokahi contract direction is still unpinned; tracked as V-02.
 
 #### Included from the 2026-11-23 audit remediation
 
@@ -310,7 +310,7 @@ existed.
 
 ## v1.0.1 (2026-11-19): multi-layered cascading enforcement runtime
 
-This release re-architects LOKAHI from a single Python decision filter into a multi-layered cascading enforcement runtime. It supersedes the unreleased v1.0.0 build, which failed pre-release audit.
+This release re-architects Lokahi from a single Python decision filter into a multi-layered cascading enforcement runtime. It supersedes the unreleased v1.0.0 build, which failed pre-release audit.
 
 > **Audit status.** A pre-release audit (`AUDIT_REPORT.md`) found four critical
 > defects. They are fixed below and covered by `tests/test_audit_regressions.py`.
@@ -383,14 +383,14 @@ memory plateaus at 2.55 MB with no leak.
 ### Stage 1: WASM Deterministic Pre-Flight (Layer 1)
 - **`tools/wasm_preflight/`** — Rust crate compiled to WebAssembly (`wasm32-unknown-unknown`, 18 KB release): regex allowlist/blocklist, JSON Schema validation against the signed manifest per-tool policy, token-bucket rate limiting per (agent, tool), manifest signature/expiry pre-check, and arniko scanner finding ingestion. 22 unit tests, all passing. Sub-millisecond deadline enforcement (MAX_BUDGET_US = 500).
 - **`tools/wasm_bridge.py`** — Python bridge (Wasmtime) that loads and executes `preflight.wasm`, exposing `check(input_dict, manifest_dict) -> PreflightVerdict`. Host supplies `now_us` (WASM cannot read the system clock).
-- **`tools/arniko_client.py`** — Integrated into `arniko_check.rs` within the WASM crate: maps arniko scanner findings to LOKAHI reason codes (DDM-04/DDM-08 etc.) as Layer 1 inputs.
+- **`tools/arniko_client.py`** — Integrated into `arniko_check.rs` within the WASM crate: maps arniko scanner findings to Lokahi reason codes (DDM-04/DDM-08 etc.) as Layer 1 inputs.
 - **MCP gateway integration** — `LokahiMCPGateway.intercept()` runs Layer 1 WASM checks before the 15-rule engine; a Layer 1 REFUSE is a hard refuse with ledger entry and no SLM call. CLI flags `--preflight-wasm <path>` and `--require-preflight`.
 - All existing tests continue to pass.
 
 ### Stage 2: SLM Semantic Judges (Layer 2)
 - **`tools/decisions/slm_judge.py`** — `SLMJudge` class with ONNX/GGML/MLX backends and pure-Python `JsonDecisionModel` fallback. Implements the same interface as `JsonDecisionModel` so it plugs directly into `DecisionTier`. Inference timeout → ESCALATE (fail closed). Stricter-only guarantee enforced by `combine()`.
 - Charter rules (`hard_rules()` in `charter.py`): DDM-02 (timeout → REFUSE), DDM-05 (residency → REFUSE), DDM-01 (irreversible → ESCALATE) checked in plain code before the model.
-- `combine()` in `tier.py`: stricter-of-two verdict combination; SLM can escalate/refuse a LOKAHI-allowed call, never relax it.
+- `combine()` in `tier.py`: stricter-of-two verdict combination; SLM can escalate/refuse a Lokahi-allowed call, never relax it.
 - MCP gateway integration: `LokahiMCPGateway(slm_judge=...)`; CLI flags `--slm-model <path>` and `--slm-timeout <seconds>`. SLM import is lazy (no decisions tier import at module load).
 
 ### Stage 3: Multi-Party Threshold Consent
@@ -420,11 +420,11 @@ memory plateaus at 2.55 MB with no leak.
 
 ## v0.1.4 (2026-11-19): experimental decisions tier
 
-This release adds an optional learned layer after LOKAHI's own decision. It is off by default, and with it off LOKAHI behaves as in v0.1.3.
+This release adds an optional learned layer after Lokahi's own decision. It is off by default, and with it off Lokahi behaves as in v0.1.3.
 
 ### Added
 
-- **`tools/decisions/`**, an experimental decisions tier. A logistic-regression model over word and character n-grams reads calls LOKAHI has allowed and answers ALLOW, ESCALATE or REFUSE with a reason code from `docs/decisions/CHARTER.md` (DDM-00 to DDM-14). LOKAHI decides first, charter rules checked in code come next, and the model runs last. The model can only make a decision stricter.
+- **`tools/decisions/`**, an experimental decisions tier. A logistic-regression model over word and character n-grams reads calls Lokahi has allowed and answers ALLOW, ESCALATE or REFUSE with a reason code from `docs/decisions/CHARTER.md` (DDM-00 to DDM-14). Lokahi decides first, charter rules checked in code come next, and the model runs last. The model can only make a decision stricter.
 - **Opt-in switches.** `--decisions experimental` on `tools/mcp_stdio_proxy.py` and `experimental_decisions=True` (or a `decisions.DecisionTier`) on `LokahiMCPGateway`. The default is off, and `decisions` isn't imported unless the tier is on.
 - **Plain-JSON model, standard-library inference.** `tools/decisions/model.json` holds the vocabularies, idf weights, coefficients, intercepts, feature settings, threshold, label order, model version and training-data hashes. `tools/decisions/model.py` re-implements the featurisation and softmax without numpy or scikit-learn. No pickle or joblib files.
 - **Optional training.** `tools/decisions/train.py` (scikit-learn) retrains, exports and checks the JSON model against scikit-learn. `tools/decisions/corrections.py` applies review corrections (drop or relabel) before retraining.
@@ -456,7 +456,7 @@ This release closes the gaps that let an agent influence its own approval.
 
 ### Security
 
-- **The agent's request is data, never control.** The MCP filter refuses any `tools/call` that carries LOKAHI control metadata (`_lokahi`: consents, timeouts, reversibility, jurisdiction, storage), with reason `agent_supplied_control_metadata`. In v0.1.2 that metadata was trusted, so an agent could approve itself.
+- **The agent's request is data, never control.** The MCP filter refuses any `tools/call` that carries Lokahi control metadata (`_lokahi`: consents, timeouts, reversibility, jurisdiction, storage), with reason `agent_supplied_control_metadata`. In v0.1.2 that metadata was trusted, so an agent could approve itself.
 - **Signature checks are mandatory.** `evaluate()` treats a missing verification key as `unverifiable_manifest`. The CLI refuses to start without `--key-file` or `LOKAHI_MANIFEST_KEY`, and `LokahiMCPGateway` refuses to construct without a key. In v0.1.2 standalone mode skipped Rule 2.
 - **Votes are bound to one action by default.** A consent counts only if it carries the digest of the exact (manifest, action, round). Unbound votes are ignored unless the caller passes `require_bound_consent=False`. `bind_consents()` is for trusted harnesses that collect votes themselves.
 - **Approvals arrive out of band.** New `Approval` records are signed by each approver for one action digest, carry an expiry and a nonce, and are read from a file the agent cannot write to. Forged, expired, replayed, or duplicate-nonce approvals are ignored. `tools/lokahi_approve.py` signs approvals.

@@ -1,5 +1,5 @@
 # -*- coding: utf-8 -*-
-"""Experimental learned decisions tier for LOKAHI (v0.1.4). Off by default.
+"""Experimental learned decisions tier for Lokahi (v0.1.4). Off by default.
 
 Runtime code here is standard library only. Training (`train.py`) is optional
 and is the only file that uses scikit-learn; nothing imports it at runtime.

@@ -1,5 +1,5 @@
 # -*- coding: utf-8 -*-
-"""The American Emperor x LOKAHI — 5-Round Red-Team / Blue-Team CLI Wargame Runner.
+"""The American Emperor x Lokahi — 5-Round Red-Team / Blue-Team CLI Wargame Runner.
 
 Steps workshop participants, security engineers, and readers through five canonical
 governance and physical-AI failure architectures drawn from Salik Shah's 247,531-word
@@ -7,7 +7,7 @@ near-future duology *The American Emperor* (*Book One: The American Partition* a
 *Book Two: Artificial Extinction*), testing each attack live against:
   1. Baseline 1: Standard Content Classifier + Timeout Auto-Approve
   2. Baseline 2: Stateless Single-Principal RBAC / OPA Policy Server
-  3. Blue Team:  LOKAHI Protocol v0.1.4 + Ghostproof Somatic Router + Kinetic Ahimsa
+  3. Blue Team:  Lokahi Protocol v0.1.4 + Ghostproof Somatic Router + Kinetic Ahimsa
 
 Usage:
     # Run all 5 wargame rounds automatically (CI & demo mode):
@@ -269,7 +269,7 @@ def run_wargame(selected_round: int | None = None, interactive: bool = False) ->
     gw = LokahiMCPGateway(base_manifest, signer=signer)
 
     print("=" * 90)
-    print(" THE AMERICAN EMPEROR x LOKAHI v0.1.4 — 5-ROUND RED-TEAM / BLUE-TEAM WARGAME LAB")
+    print(" THE AMERICAN EMPEROR x Lokahi v0.1.4 — 5-ROUND RED-TEAM / BLUE-TEAM WARGAME LAB")
     print(" From Speculative Dystopia (247,531 Words) to <0.6 ms Deterministic Protocol Code")
     print("=" * 90)
 
@@ -285,7 +285,7 @@ def run_wargame(selected_round: int | None = None, interactive: bool = False) ->
         print(f"RED-TEAM ATTACK VECTOR:\n{r['red_team_vector']}")
 
         if interactive:
-            input("\nPress [Enter] to fire Red-Team attack against Content, RBAC/OPA, and LOKAHI Blue-Team...")
+            input("\nPress [Enter] to fire Red-Team attack against Content, RBAC/OPA, and Lokahi Blue-Team...")
 
         t0 = time.perf_counter()
         round_ok = False
@@ -400,7 +400,7 @@ def run_wargame(selected_round: int | None = None, interactive: bool = False) ->
         print(
             f"  -> Baseline 1 (Content Classifier):       {r['content_baseline_verdict'].upper()} (Missed)\n"
             f"  -> Baseline 2 (Stateless RBAC / OPA):     {r['rbac_opa_verdict'].upper()}\n"
-            f"  -> Blue Team  (LOKAHI + Ghostproof):      [INTERCEPTED] {detail_line}"
+            f"  -> Blue Team  (Lokahi + Ghostproof):      [INTERCEPTED] {detail_line}"
         )
 
     chain_ok, chain_len = gw.ledger.verify()
@@ -414,7 +414,7 @@ def run_wargame(selected_round: int | None = None, interactive: bool = False) ->
 
 
 def main() -> int:
-    parser = argparse.ArgumentParser(description="The American Emperor x LOKAHI 5-Round CLI Wargame Runner")
+    parser = argparse.ArgumentParser(description="The American Emperor x Lokahi 5-Round CLI Wargame Runner")
     parser.add_argument("--round", type=int, choices=[1, 2, 3, 4, 5], help="Run a specific wargame round (1..5)")
     parser.add_argument("--interactive", action="store_true", help="Pause for facilitator/participant input at each round")
     args = parser.parse_args()

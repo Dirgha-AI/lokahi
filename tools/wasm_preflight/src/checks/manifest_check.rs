@@ -6,7 +6,7 @@
 //!
 //! The WASM module does NOT hold verification keys (fail-safe design). Full
 //! cryptographic verification against an external key happens in the host Python
-//! Layer 1 / LOKAHI engine. WASM performs fast structural rejection only.
+//! Layer 1 / Lokahi engine. WASM performs fast structural rejection only.
 
 use super::CheckResult;
 use serde_json::Value;

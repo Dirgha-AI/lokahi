@@ -1,6 +1,6 @@
 # Credits
 
-LOKAHI is Apache-2.0. This file records the external work the VLA safety gate
+Lokahi is Apache-2.0. This file records the external work the VLA safety gate
 builds on, what each one contributes, and how it is linked, so a licence review
 does not have to reconstruct it from imports.
 
@@ -42,7 +42,7 @@ manifest is loud; a silently skipped check would not be.
 
 `docs/STANDARDS_MATRIX.md` maps this project's checks to ISO 10218, ISO/TS 15066,
 IEC 61508, IEC 62443, ISO/IEC 42001 and UL 4600. Citing a standard as a design
-reference is not a claim of compliance with it, and LOKAHI does not claim to be a
+reference is not a claim of compliance with it, and Lokahi does not claim to be a
 safety-rated control function, PL d, SIL-rated, or AgPL-rated. The matrix says
 what is covered and what is not, and the non-claims there are binding.
 

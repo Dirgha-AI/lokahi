@@ -1,5 +1,5 @@
 # -*- coding: utf-8 -*-
-"""End-to-end live HTTP integration test for LOKAHI Streamable HTTP Gateway.
+"""End-to-end live HTTP integration test for Lokahi Streamable HTTP Gateway.
 
 Spins up a real ThreadingHTTPServer, issues live HTTP POST requests,
 and verifies the R1-06 Approval Protocol end-to-end:

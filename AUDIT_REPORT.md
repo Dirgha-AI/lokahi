@@ -1,4 +1,4 @@
-# LOKAHI v1.0.0 Audit Report
+# Lokahi v1.0.0 Audit Report
 
 **Date:** 2026-11-19
 **Scope:** all work introduced in the v1.0.0 cascading-runtime branch

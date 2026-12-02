@@ -1,4 +1,4 @@
-# LOKAHI Audit Remediation — Task List
+# Lokahi Audit Remediation — Task List
 
 Source: audit of v1.0.0 work-in-progress (see `AUDIT_REPORT.md`).
 Rule: every fix lands with a regression test that fails before the fix.

@@ -20,7 +20,7 @@ ALLOWED_CODES = {
 }
 
 RULE_TEXT = {
-    "DDM-00": "Community rules win: the LOKAHI manifest decided this call.",
+    "DDM-00": "Community rules win: the Lokahi manifest decided this call.",
     "DDM-01": "People decide irreversible actions.",
     "DDM-02": "Silence means no: approval was asked for and not given in time.",
     "DDM-03": "Sensitive data needs a person to check.",

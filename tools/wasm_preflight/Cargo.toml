@@ -1,7 +1,7 @@
 [package]
 name = "lokahi-wasm-preflight"
 version = "1.0.0-dev"
-description = "LOKAHI Layer 1: deterministic pre-flight checks compiled to WebAssembly. Sub-millisecond regex allowlist, schema validation, rate limiting, and manifest integrity checks."
+description = "Lokahi Layer 1: deterministic pre-flight checks compiled to WebAssembly. Sub-millisecond regex allowlist, schema validation, rate limiting, and manifest integrity checks."
 edition = "2021"
 authors = ["Salik Shah <salik@dirgha.ai>", "Sabin Ranjit"]
 license = "Apache-2.0"

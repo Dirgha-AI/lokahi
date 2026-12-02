@@ -123,7 +123,7 @@ class Notice:
 
     def text(self) -> str:
         return (
-            f"LOKAHI approval requested\n"
+            f"Lokahi approval requested\n"
             f"  node:     {self.node}\n"
             f"  tool:     {self.tool}\n"
             f"  operator: {self.operator}\n"
@@ -190,7 +190,7 @@ class SlackChannel(Channel):
 
     def send(self, notice: Notice) -> None:
         text = (
-            f"*LOKAHI approval requested* — `{notice.tool}` on `{notice.node}`\n"
+            f"*Lokahi approval requested* — `{notice.tool}` on `{notice.node}`\n"
             f"operator: `{notice.operator}`\n"
             f"digest: `{notice.digest}`\n"
             f"expires: {time.strftime('%Y-%m-%dT%H:%M:%SZ', time.gmtime(notice.expires_at))}\n"
@@ -222,7 +222,7 @@ class EmailChannel(Channel):
 
     def send(self, notice: Notice) -> None:  # pragma: no cover - needs a mail server
         message = EmailMessage()
-        message["Subject"] = f"LOKAHI approval requested: {notice.tool}"
+        message["Subject"] = f"Lokahi approval requested: {notice.tool}"
         message["From"] = self.sender
         message["To"] = notice.operator
         message.set_content(notice.text())

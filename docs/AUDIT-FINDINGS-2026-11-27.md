@@ -1,4 +1,4 @@
-# Adversarial audit — LOKAHI VLA gate, 2026-11-27
+# Adversarial audit — Lokahi VLA gate, 2026-11-27
 
 Scope: `tools/vla/physical_manifest.py`, `vla_gate.py`, `geometry.py`, `replanning.py`,
 `kinematics.py`, `rollout_receipt.py`, `adapters/*.py`, at `feat/v1.3.1-truth`

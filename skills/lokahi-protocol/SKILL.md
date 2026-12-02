@@ -8,7 +8,7 @@ spec_version: "agentskills.io/v1"
 tags: ["ai-safety", "multi-agent", "governance", "mcp-gateway", "boundaries", "cooperative-ai"]
 ---
 
-# LOKAHI Boundary Enforcement Protocol
+# Lokahi Boundary Enforcement Protocol
 
 Autonomous agent collectives coordinate across data sources, APIs, and physical actuators. When an agent acts without verified boundaries, failures cascade: silence is assumed to be permission, single root keys get compromised, and agents collude against public interest.
 
@@ -18,11 +18,11 @@ This skill provides autonomous agents with a deterministic, machine-checked prot
 
 ## 1. Input Contract
 
-> **Calling tools through the LOKAHI MCP filter (v0.1.3):** send only the tool name and its arguments. Never include `_lokahi` metadata (consents, timeouts, reversibility, jurisdiction, storage). The gateway derives those facts from the signed manifest and refuses any request that carries them. When a call needs approval, the response includes an `action_digest`; people approve it out of band with `tools/lokahi_approve.py`. An agent cannot approve its own actions.
+> **Calling tools through the Lokahi MCP filter (v0.1.3):** send only the tool name and its arguments. Never include `_lokahi` metadata (consents, timeouts, reversibility, jurisdiction, storage). The gateway derives those facts from the signed manifest and refuses any request that carries them. When a call needs approval, the response includes an `action_digest`; people approve it out of band with `tools/lokahi_approve.py`. An agent cannot approve its own actions.
 
 The schema below describes what the decision engine evaluates. Over MCP, the gateway builds it from the manifest's tool policy, not from the agent.
 
-Every tool execution evaluated under LOKAHI must supply an `Action` and a counterparty `Manifest`:
+Every tool execution evaluated under Lokahi must supply an `Action` and a counterparty `Manifest`:
 
 ### Action Schema
 ```json
@@ -74,7 +74,7 @@ Every evaluation emits a deterministic `Decision` object:
 
 ## 3. Standard Operating Procedure (SOP)
 
-Agents operating under LOKAHI must follow this five-step sequence before invoking any external tool or actuator:
+Agents operating under Lokahi must follow this five-step sequence before invoking any external tool or actuator:
 
 ### Step 1: Pre-Flight Manifest Verification
 1. Resolve the counterparty node's manifest via `did:web` or local node registry.

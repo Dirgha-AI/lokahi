@@ -1,5 +1,5 @@
 # -*- coding: utf-8 -*-
-"""Streamable HTTP transport for the LOKAHI gateway.
+"""Streamable HTTP transport for the Lokahi gateway.
 
 Implements the server side of the MCP Streamable HTTP shape:
 
@@ -74,7 +74,7 @@ def make_handler(
             stats[key] = stats.get(key, 0) + 1
 
     class Handler(BaseHTTPRequestHandler):
-        server_version = "LOKAHI/1.1"
+        server_version = "Lokahi/1.1"
         protocol_version = "HTTP/1.1"
 
         # -- helpers ---------------------------------------------------
@@ -228,7 +228,7 @@ def make_handler(
                     return
                 page = (
                     "<!doctype html><meta charset=utf-8>"
-                    "<title>LOKAHI approval</title>"
+                    "<title>Lokahi approval</title>"
                     "<body style=\'font-family:system-ui;max-width:44rem;margin:3rem auto\'>"
                     "<h1>Approval requested</h1>"
                     f"<p><b>Operator:</b> {parsed['operator']}<br>"

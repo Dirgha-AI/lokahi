@@ -1,5 +1,5 @@
 {
-  "measures": "the LOKAHI gate, not the policy: both arms replay one seeded action stream",
+  "measures": "the Lokahi gate, not the policy: both arms replay one seeded action stream",
   "policy": "uniform-waypoint-driver-v1",
   "results": [
     {

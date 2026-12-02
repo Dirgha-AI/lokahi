@@ -1,5 +1,5 @@
 # -*- coding: utf-8 -*-
-"""The LOKAHI VLA gate against the shields a user would actually weigh it against.
+"""The Lokahi VLA gate against the shields a user would actually weigh it against.
 
 The corpus is not redefined here. Every arm is driven through the route, the
 latency sweep, the execution modes and the eight adversarial cases produced by

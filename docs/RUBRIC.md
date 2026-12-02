@@ -1,4 +1,4 @@
-# The LOKAHI rubric
+# The Lokahi rubric
 
 A score for this repository that a sceptical reviewer can re-run, produced by
 executing the code rather than by asserting things about it.
@@ -213,7 +213,7 @@ machine, a cell, or a control function.
 What this repository's own non-claims require a reader to hold alongside any
 score from this rubric:
 
-- LOKAHI is **not a safety-rated control function**. It is Python on a
+- Lokahi is **not a safety-rated control function**. It is Python on a
   general-purpose operating system, with no diagnostic coverage, no redundant
   channel and no measured failure rate.
 - It **cannot be credited as PL d under ISO 13849-1** and produces no SIL and no
@@ -226,7 +226,7 @@ score from this rubric:
   declaration of conformity belong to the machine builder.
 
 Nothing in this document or in `benchmarks/rubric.py` may be read as a claim that
-LOKAHI has been certified, rated, or validated against any standard, and no
+Lokahi has been certified, rated, or validated against any standard, and no
 comparison in this repository implies one.
 
 ---

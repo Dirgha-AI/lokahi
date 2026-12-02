@@ -1,4 +1,4 @@
-"""LOKAHI: checks what an AI agent is about to do against rules its community wrote, before it runs.
+"""Lokahi: checks what an AI agent is about to do against rules its community wrote, before it runs.
 
 Install with `pip install lokahi` (add `lokahi[signatures]` for Ed25519 keys).
 The engine is importable as `lokahi`, for example `from lokahi import Manifest, Signer, evaluate`.

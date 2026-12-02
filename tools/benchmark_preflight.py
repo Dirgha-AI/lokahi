@@ -1,5 +1,5 @@
 # -*- coding: utf-8 -*-
-"""Performance benchmark for LOKAHI Layer 1 WASM pre-flight checks.
+"""Performance benchmark for Lokahi Layer 1 WASM pre-flight checks.
 
 Measures p50/p95/p99 latency for the WASM pre-flight module to verify
 sub-millisecond budget compliance.
@@ -34,7 +34,7 @@ def percentile(sorted_values, p):
 
 
 def main() -> int:
-    parser = argparse.ArgumentParser(description="Benchmark LOKAHI Layer 1 WASM pre-flight")
+    parser = argparse.ArgumentParser(description="Benchmark Lokahi Layer 1 WASM pre-flight")
     parser.add_argument("--iterations", type=int, default=10000, help="Number of iterations")
     parser.add_argument("--wasm-path", help="Path to preflight.wasm")
     args = parser.parse_args()

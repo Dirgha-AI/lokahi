@@ -102,7 +102,7 @@ class TestChannels(unittest.TestCase):
         notices = notifier.notify_pending("dig", "email_author", "node", ["escalate"], now=NOW)
         self.assertEqual(len(notices), 1)
         text = buffer.getvalue()
-        self.assertIn("LOKAHI approval requested", text)
+        self.assertIn("Lokahi approval requested", text)
         self.assertIn("dig", text)
         self.assertIn("/approve?t=", text)
         self.assertEqual(notifier.stats["sent"], 1)
