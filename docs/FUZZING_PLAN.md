@@ -11,14 +11,21 @@ Fuzzing strategy for the Layer 1 WebAssembly deterministic pre-flight checks (`t
 | `schema_check` | Rust function (tool, arguments, manifest → CheckResult) | Rust | cargo-fuzz |
 | `manifest_check` | Rust function (manifest → CheckResult) | Rust | cargo-fuzz |
 | `arniko_check` | Rust function (findings → Option<String>) | Rust | cargo-fuzz |
-| Python bridge | `WasmtimePreflight.check(input_dict, manifest_dict)` | Python | atheris / Hypothesis |
+| Python bridge | `WasmtimePreflight.check(input_dict, manifest_dict)` | Python | Hypothesis (pytest) |
 
-**Status of these targets, 2026-12-02.** Five of the six are implemented and tracked in this tree:
+**Status of these targets, 2026-12-02.** All six are implemented and tracked in this tree. Five are
+Rust `cargo-fuzz` targets:
 `tools/wasm_preflight/fuzz/fuzz_targets/{preflight_abi,regex_check,schema_check,manifest_check,arniko_check}.rs`,
-with a `Cargo.toml`. **The sixth — the Python bridge target (`atheris` / Hypothesis over
-`WasmtimePreflight.check`) — is not implemented.** This document describes what the targets are meant
-to do; it is not a claim that fuzzing has been *run*, and no fuzzing result is quoted anywhere in this
-repository.
+with a `Cargo.toml`. The sixth — the Python bridge target over
+`WasmtimePreflight.check(input_dict, manifest)` — is `tests/test_wasm_bridge_fuzz.py`, a
+Hypothesis-driven target run by the normal pytest suite. `atheris` is deliberately **not** a
+dependency: it is a libFuzzer binding that needs a native toolchain in the test job, while the
+repository's runner is pytest, and Hypothesis gives the same property — no generated input crashes
+the bridge, and every result is a valid `PreflightVerdict`. The bridge target skips itself when
+`preflight.wasm` has not been built (the bridge's own fall-back contract), so it runs in the CI job
+that builds the module and skips in the one that does not. This document describes what the targets
+are meant to do; it is not a claim that fuzzing has been *run*, and no fuzzing result is quoted
+anywhere in this repository.
 
 ## Native Rust Fuzzing (cargo-fuzz)
 
@@ -154,12 +161,18 @@ fuzz_target!(|data: &[u8]| {
 });
 ```
 
-## Python Bridge Fuzzing (atheris / Hypothesis)
+## Python Bridge Fuzzing (Hypothesis)
 
-Fuzzes the `WasmtimePreflight.check()` Python API with arbitrary JSON-serializable inputs. The bridge must never crash and must always return a `PreflightVerdict` with a valid verdict.
+Fuzzes the `WasmtimePreflight.check()` Python API with arbitrary JSON-serializable inputs. The bridge
+must never crash and must always return a `PreflightVerdict` with a valid verdict.
+
+Implemented at `tests/test_wasm_bridge_fuzz.py`. The sketch below is the `atheris` shape the plan was
+first written with; the shipped target is Hypothesis-driven so it runs under pytest with no native
+toolchain, and it adds a second generator for structurally plausible calls so the `ALLOW` path is
+reached rather than only `REFUSE`.
 
 ```python
-# tests/fuzz/test_wasm_bridge_fuzz.py
+# tests/test_wasm_bridge_fuzz.py
 import sys
 import atheris
 with atheris.instrument_imports():

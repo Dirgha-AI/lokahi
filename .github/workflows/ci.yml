@@ -37,7 +37,7 @@ jobs:
     - name: Install test dependencies
       run: |
         python -m pip install --upgrade pip
-        python -m pip install "pytest>=7.0" "cryptography>=42.0" "wasmtime>=15.0" numpy
+        python -m pip install "pytest>=7.0" "cryptography>=42.0" "wasmtime>=15.0" numpy "hypothesis>=6.0"
 
     # A green run on a subset proves nothing about the rest, and a collection
     # error in one VLA module reads as a silent skip rather than a failure.
@@ -129,7 +129,7 @@ jobs:
     - name: Install optional runtime dependencies
       run: |
         python -m pip install --upgrade pip
-        python -m pip install "cryptography>=42.0" "wasmtime>=15.0" "pytest>=7.0" "tomli>=2.0; python_version < '3.11'"
+        python -m pip install "cryptography>=42.0" "wasmtime>=15.0" "pytest>=7.0" "hypothesis>=6.0" "tomli>=2.0; python_version < '3.11'"
 
     - name: Build the WASM pre-flight module
       uses: dtolnay/rust-toolchain@stable
@@ -140,11 +140,13 @@ jobs:
       run: cargo build --target wasm32-unknown-unknown --release
 
     # Four tests in this module skip themselves when the compiled module is
-    # absent, so they only mean anything in a job that has just built it. This
-    # is the same module the `suite` job runs, narrowed to the reason it exists
-    # here: the artefact.
+    # absent, so they only mean anything in a job that has just built it. The
+    # Hypothesis bridge target (`tests/test_wasm_bridge_fuzz.py`) skips the same
+    # way, so it runs here beside them rather than in the module-less suite job.
+    # This is the same module the `suite` job runs, narrowed to the reason it
+    # exists here: the artefact.
     - name: Audit regression tests that need the compiled WASM module
-      run: python -m pytest tests/test_audit_regressions.py -q
+      run: python -m pytest tests/test_audit_regressions.py tests/test_wasm_bridge_fuzz.py -q
 
     # The rest of the unit tests live in the `suite` job, which collects a
     # superset of what `python tests/<file>.py` ran (verified file by file) and
