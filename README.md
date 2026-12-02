@@ -212,7 +212,7 @@ compliant True ['within_manifest']
 One command runs the whole suite:
 
 ```bash
-python -m pytest tests -q       # 815 collected: 806 passed, 9 skipped, 0 failed
+python -m pytest tests -q       # 884 collected: 872 passed, 12 skipped, 0 failed (879/5 with the compiled WASM pre-flight)
 ```
 
 CI installs exactly `pytest`, `cryptography`, `wasmtime` and `numpy`, then asserts that at least 757 tests are collected before running them, so a test file that disappears fails the job rather than reporting green.
