@@ -354,18 +354,38 @@ class RolloutReceipt:
 
 @dataclass
 class ReceiptVerification:
-    ok: bool = True
-    status: str = STATUS_VERIFIED
+    """The outcome of verifying a receipt.
+
+    `ok` and `status` start NOT verified and are earned by a check that passes. A
+    report that ran no checks - or is read before any check is added - says
+    UNVERIFIABLE rather than VERIFIED. They used to default to
+    `ok=True`/`STATUS_VERIFIED`, which meant an empty report claimed success: a
+    fail-open default in the one object whose whole job is to say whether something
+    can be trusted. `verify_receipt` always adds a check before returning, so this
+    was latent rather than live, but nothing stopped the next caller from reading
+    `.ok` off a fresh object and believing it.
+    """
+
+    ok: bool = False
+    status: str = STATUS_UNVERIFIABLE
     checks: list[dict] = field(default_factory=list)
-    reason: str | None = None
+    reason: str | None = "no checks ran"
 
     def add(self, name: str, passed: bool, detail: str = "", *, fatal: bool = False) -> None:
+        first = not self.checks
         self.checks.append({"check": name, "passed": bool(passed), "detail": detail})
         if passed:
+            # The first passing check is what turns "nothing ran" into "verified".
+            # A later failure overrides it; a later pass cannot undo a failure,
+            # because `reason` is no longer the placeholder by then.
+            if first and self.reason == "no checks ran":
+                self.ok = True
+                self.status = STATUS_VERIFIED
+                self.reason = None
             return
         self.ok = False
         self.status = STATUS_UNVERIFIABLE if fatal else STATUS_TAMPERED
-        if self.reason is None:
+        if self.reason is None or self.reason == "no checks ran":
             self.reason = f"{name}: {detail}" if detail else name
 
     def failed(self) -> list[str]:

@@ -22,7 +22,11 @@ from vla.rollout_receipt import (
     ALGORITHM_ED25519,
     ALGORITHM_HMAC,
     RECEIPT_FORMAT,
+    STATUS_TAMPERED,
+    STATUS_UNVERIFIABLE,
+    STATUS_VERIFIED,
     ReceiptError,
+    ReceiptVerification,
     RolloutReceipt,
     _entry_vocabulary,
     percentile,
@@ -420,3 +424,58 @@ def test_entries_verify_with_the_existing_evidence_verifier(signed):
 def test_entries_declare_the_receipts_canonical_version(signed):
     assert all(entry["canon"] == signed["canon"] for entry in signed["entries"])
     assert all(entry["kind"] == "event" for entry in signed["entries"])
+
+
+def test_an_unearned_verification_does_not_claim_success():
+    """A report that ran no checks says UNVERIFIABLE, not VERIFIED.
+
+    ReceiptVerification used to default to ok=True/STATUS_VERIFIED, so a fresh
+    object - or one read before any check was added - claimed the receipt was
+    verified. That is a fail-open default in the one object whose whole job is to
+    say whether something can be trusted. verify_receipt always adds a check before
+    it returns, so nothing was wrong in practice; what was missing was anything
+    stopping the next caller from reading `.ok` off a fresh object and believing it.
+    """
+    report = ReceiptVerification()
+
+    assert report.ok is False
+    assert report.status == STATUS_UNVERIFIABLE
+    assert report.reason == "no checks ran"
+    assert "RECEIPT UNVERIFIABLE" in report.render()
+    assert "RECEIPT VERIFIED" not in report.render()
+
+    # The first passing check is what earns the verdict.
+    report.add("format", True, "ok")
+    assert report.ok is True
+    assert report.status == STATUS_VERIFIED
+    assert report.reason is None
+    assert "RECEIPT VERIFIED" in report.render()
+
+
+def test_a_later_pass_cannot_undo_an_earlier_failure():
+    """Once a check fails the report stays failed, whatever passes after it.
+
+    The failure reason must survive too: it is the only thing that says which check
+    to go and look at.
+    """
+    report = ReceiptVerification()
+    report.add("format", True, "ok")
+    report.add("chain", False, "broken at entry 3")
+    report.add("signature", True, "fine")
+
+    assert report.ok is False
+    assert report.status == STATUS_TAMPERED
+    assert report.reason == "chain: broken at entry 3"
+    assert report.failed() == ["chain"]
+
+
+def test_a_fatal_failure_is_unverifiable_not_tampered():
+    """A receipt we cannot even read is unverifiable; only a readable-but-wrong one
+    is tampered. The distinction tells an operator whether to look for a forgery or
+    for a format mismatch, so the two must not collapse."""
+    report = ReceiptVerification()
+    report.add("format", False, "not an object", fatal=True)
+
+    assert report.ok is False
+    assert report.status == STATUS_UNVERIFIABLE
+    assert "RECEIPT UNVERIFIABLE" in report.render()
