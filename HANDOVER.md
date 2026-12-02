@@ -1,4 +1,4 @@
-# HANDOVER — LOKAHI v1.4.0 draft
+# HANDOVER — Lokahi v1.4.0 draft
 
 Written for the next agent to pick this up without asking anyone what happened.
 
@@ -210,7 +210,7 @@ safety-filter baseline on identical seeds and horizon.
 
 **Fix.** `safe-control-gym` (MIT) ships MPSC, CBF and neural CBF as first-class
 filters and puts constraint evaluations in the info dict. That is the benchmark
-built to compare filters, and LOKAHI belongs in that column. Do it after D-1, or
+built to compare filters, and Lokahi belongs in that column. Do it after D-1, or
 the comparison measures our geometry bug.
 
 ### D-5 · One load-sensitive test
@@ -257,7 +257,7 @@ a task.
 | 2 | Per-step dynamic keep-outs with manifest-declared caps | Button cost falls; receipt records the caller as the source |
 | 3 | Bench driver with real violation headroom | ungated arm has non-trivial cost on all three tasks |
 | 4 | Per-obstacle attribution in the harness | every charged step names the hazard that caused it |
-| 5 | `safe-control-gym` filter comparison | LOKAHI in the MPSC/CBF column, same seeds and horizon |
+| 5 | `safe-control-gym` filter comparison | Lokahi in the MPSC/CBF column, same seeds and horizon |
 | 6 | Fix the load-sensitive adapter test | 3 consecutive full-suite runs, no flakes |
 | 7 | Implement or remove `execution_mode` | either behaviour differs per mode and is tested, or the field is gone |
 | 8 | `safe_vla_bench` STL metrics (needs GPU) | safety rate, SBU and VSI reported on LIBERO |
@@ -292,7 +292,7 @@ it as a claim, not a measurement.
    `lokahi/vla/adapters/` are both inside. One bug of exactly this kind was found
    late: the adapters subpackage was missing from `[tool.setuptools] packages`
    and a pip install would have shipped the gate without them.
-5. **The non-claims.** `docs/LOKAHI_VLA.md` says LOKAHI is not a safety-rated
+5. **The non-claims.** `docs/LOKAHI_VLA.md` says Lokahi is not a safety-rated
    control function and cannot be PL d under ISO 13849-1. Check that nothing
    elsewhere contradicts it. A README sentence that sounds like certification is
    a serious defect.

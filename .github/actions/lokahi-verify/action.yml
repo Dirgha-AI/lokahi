@@ -1,4 +1,4 @@
-name: LOKAHI verify
+name: Lokahi verify
 description: Validate a signed boundary manifest, check a tool pin set, and verify an evidence pack
 author: Dirgha AI
 

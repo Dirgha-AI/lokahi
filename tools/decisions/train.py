@@ -1,7 +1,7 @@
 # -*- coding: utf-8 -*-
 """Train, export and evaluate the experimental decisions model (optional; needs scikit-learn).
 
-LOKAHI never imports this file at runtime. It is the only part of the decisions
+Lokahi never imports this file at runtime. It is the only part of the decisions
 tier that uses third-party packages (scikit-learn and numpy). It writes:
 
   tools/decisions/model.json              the model as plain JSON (no pickle, no joblib)

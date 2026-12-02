@@ -47,12 +47,12 @@ def _ensure_source_checkout_imports() -> None:
     tools = Path(__file__).resolve().parents[1] / "tools"
     init = tools / "__init__.py"
     if not init.is_file():
-        raise ImportError(f"LOKAHI source package not found at {tools}")
+        raise ImportError(f"Lokahi source package not found at {tools}")
     spec = importlib.util.spec_from_file_location(
         "lokahi", init, submodule_search_locations=[str(tools)]
     )
     if spec is None or spec.loader is None:
-        raise ImportError(f"cannot load LOKAHI source package from {init}")
+        raise ImportError(f"cannot load Lokahi source package from {init}")
     module = importlib.util.module_from_spec(spec)
     sys.modules["lokahi"] = module
     spec.loader.exec_module(module)

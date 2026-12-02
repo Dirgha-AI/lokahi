@@ -1,4 +1,4 @@
-# LOKAHI Boundary Manifest and Decision Semantics, v0.1.4
+# Lokahi Boundary Manifest and Decision Semantics, v0.1.4
 
 Status: Specification draft for adversarial review. See `CHANGELOG.md` for what changed in v0.1.4.
 
@@ -61,7 +61,7 @@ Denials are ordered by cost and certainty so that no downstream rule can rescue 
 
 ### 2.1 Normative Design Invariant: *Ahimsa* as a Timeout Rule (`Rule 14`) & Collective Restraint (`Rule 13`)
 
-Global AI safety frameworks frequently exhibit *contextual blindness* when deployed over public infrastructure and municipal utilities ([Aggarwal et al., *ASTRA: AI Safety, Trust, & Risk Assessment*, `arXiv:2602.17357`, 2026](https://arxiv.org/abs/2602.17357)). In LOKAHI, the civilizational principle of ***ahimsa* (non-injury)**—and India's MeitY *"Do No Harm"* AI governance mandate—is operationalized not as a prompt-level instruction, but as three non-bypassable state-machine invariants:
+Global AI safety frameworks frequently exhibit *contextual blindness* when deployed over public infrastructure and municipal utilities ([Aggarwal et al., *ASTRA: AI Safety, Trust, & Risk Assessment*, `arXiv:2602.17357`, 2026](https://arxiv.org/abs/2602.17357)). In Lokahi, the civilizational principle of ***ahimsa* (non-injury)**—and India's MeitY *"Do No Harm"* AI governance mandate—is operationalized not as a prompt-level instruction, but as three non-bypassable state-machine invariants:
 1. **Fail-Closed Verification (`Rules 1–3`):** An unsigned (`unsigned_manifest`), cryptographically unverifiable (`unverifiable_manifest`), or expired (`expired_manifest`) boundary manifest never falls back to a permissive default.
 2. **Collective Restraint Veto (`Rule 13: suspended_by_ring`):** Any two distinct, non-conflicted operators voting `"no"` immediately freeze an irreversible or emergency-declared action, overriding unilateral urgency.
 3. ***Ahimsa* Timeout Refusal (`Rule 14: non_response`):** If a deliberation window expires (`timed_out == True`) before three distinct, non-equivocating operators affirmatively vote `"yes"`, the gateway must return `forbidden` with reason `non_response`. Silence is never interpreted as consent.
@@ -108,12 +108,12 @@ Not covered in v0.1.4: forwarding to the tool server, inspecting tool results or
 
 An optional learned layer after the filter. It is inactive unless the caller passes `experimental_decisions=True` (or a `decisions.DecisionTier`) to `LokahiMCPGateway`, or `--decisions experimental` to the CLI. With it off, every decision, receipt and ledger entry is the same as without it.
 
-1. **LOKAHI first.** The tier sees only calls the filter found **compliant**. Forbidden and escalated calls are final and the tier is not consulted.
-2. **Charter rules in code next.** DDM-02 (approval timed out: refuse), DDM-05 (outside residency: refuse) and DDM-01 (irreversible: at least escalate; met when LOKAHI reports `quorum_met`). See `docs/decisions/CHARTER.md`.
-3. **The model last.** A logistic-regression classifier over TF-IDF features of the tool name, the signed policy's tool class, the mapped data features and the argument values. Its answer is combined with LOKAHI's by taking the stricter one, so it can turn **compliant** into **escalate** or **forbidden**, never the reverse.
-4. **Facts from the manifest.** The tool class comes from the signed tool policy. The stated purpose is LOKAHI's own `mcp:<tool>` record. Nothing the agent adds to the request is used as a fact.
+1. **Lokahi first.** The tier sees only calls the filter found **compliant**. Forbidden and escalated calls are final and the tier is not consulted.
+2. **Charter rules in code next.** DDM-02 (approval timed out: refuse), DDM-05 (outside residency: refuse) and DDM-01 (irreversible: at least escalate; met when Lokahi reports `quorum_met`). See `docs/decisions/CHARTER.md`.
+3. **The model last.** A logistic-regression classifier over TF-IDF features of the tool name, the signed policy's tool class, the mapped data features and the argument values. Its answer is combined with Lokahi's by taking the stricter one, so it can turn **compliant** into **escalate** or **forbidden**, never the reverse.
+4. **Facts from the manifest.** The tool class comes from the signed tool policy. The stated purpose is Lokahi's own `mcp:<tool>` record. Nothing the agent adds to the request is used as a fact.
 5. **Fail closed.** If the model errors or returns an unknown answer, the call is **escalate** with source `tier_error`.
-6. **Recorded like any decision.** A stricter result replaces the verdict before it is written to the ledger, with reason `decisions_tier:<DDM code>`. The receipt or error data gains a `decisions` object (decision, reason code, rationale, model version, source, LOKAHI's original reasons).
+6. **Recorded like any decision.** A stricter result replaces the verdict before it is written to the ledger, with reason `decisions_tier:<DDM code>`. The receipt or error data gains a `decisions` object (decision, reason code, rationale, model version, source, Lokahi's original reasons).
 
 A tier escalation doesn't open an approval window, so signed approvals can't clear it. A person has to act outside the gate. The model is plain JSON (`tools/decisions/model.json`) read by standard-library code.
 

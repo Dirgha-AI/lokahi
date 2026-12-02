@@ -1,4 +1,4 @@
-"""Put the LOKAHI VLA gate in front of a Gym-style environment.
+"""Put the Lokahi VLA gate in front of a Gym-style environment.
 
 `VLAGatedEnv` wraps anything with `.reset()` and `.step(action)` — a real
 `gymnasium.Env`, one element of a Gymnasium `VectorEnv`, or a three-method stub

@@ -1,6 +1,6 @@
-# Data card: LOKAHI decisions tier seed data v0.1
+# Data card: Lokahi decisions tier seed data v0.1
 
-This is the training and test data for LOKAHI's experimental decisions tier (v0.1.4, off by default). It came from the Dirgha decision model prototype unchanged; `tools/decisions/scripts/validate_data.py` and `build_hard_test.py` rebuild `seed.jsonl` and `hard_test.jsonl` byte for byte from the files here.
+This is the training and test data for Lokahi's experimental decisions tier (v0.1.4, off by default). It came from the Dirgha decision model prototype unchanged; `tools/decisions/scripts/validate_data.py` and `build_hard_test.py` rebuild `seed.jsonl` and `hard_test.jsonl` byte for byte from the files here.
 
 **Labels are machine-written and have not yet been reviewed by people.** Treat every label as a draft.
 

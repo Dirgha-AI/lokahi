@@ -1,6 +1,6 @@
-"""VLA runtime safety for LOKAHI (v1.4.0).
+"""VLA runtime safety for Lokahi (v1.4.0).
 
-`physical_manifest` extends a signed LOKAHI manifest with the limits a
+`physical_manifest` extends a signed Lokahi manifest with the limits a
 Vision-Language-Action policy needs and the core engine does not already carry:
 freshness, watchdog, keep-out geometry, and per-violation policy.
 

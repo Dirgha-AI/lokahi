@@ -1,4 +1,4 @@
-# LOKAHI CI for Gitea Actions and Forgejo Actions.
+# Lokahi CI for Gitea Actions and Forgejo Actions.
 #
 # Self-hosted replacement for .github/workflows/ci.yml, which stays in place for
 # as long as GitHub Actions minutes last. Publishing is not reproduced here:
@@ -15,7 +15,7 @@
 # a runner on an offline instance needs no action resolution beyond that one.
 # docs/CI_LOCAL.md covers runner setup, labels and registration.
 
-name: LOKAHI CI
+name: Lokahi CI
 
 # Every branch, every pull request. The VLA gate is the only thing between a
 # learned policy and an actuator, and no change anywhere in this tree may reach

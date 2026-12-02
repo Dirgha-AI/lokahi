@@ -1,4 +1,4 @@
-"""Adapters that put the LOKAHI VLA gate in front of other stacks.
+"""Adapters that put the Lokahi VLA gate in front of other stacks.
 
 Three surfaces, one rule: this package imports the standard library and nothing
 else. No numpy, no torch, no gymnasium, no rclpy — not at module level, not
@@ -8,7 +8,7 @@ rosidl arrays).
 
 The direction of the dependency is deliberate. A gate that can only be used
 inside a stack that already installed every ML framework is a gate that gets
-skipped, and LOKAHI's entire claim is that the check runs on the hot path. So
+skipped, and Lokahi's entire claim is that the check runs on the hot path. So
 the heavy stack imports the gate, never the other way round —
 `tests/test_vla_adapters.py` proves it in a fresh interpreter.
 

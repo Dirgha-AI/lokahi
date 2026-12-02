@@ -1,4 +1,4 @@
-# LOKAHI audit findings — 2026-11-23
+# Lokahi audit findings — 2026-11-23
 
 Independent read-only audit of the shipped v1.3.0 state, followed by remediation.
 Each finding carries a verdict: **PASS**, **WARN** (works, but a claim or practice

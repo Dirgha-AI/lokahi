@@ -1,6 +1,6 @@
-# LOKAHI — Roadmap
+# Lokahi — Roadmap
 
-**Vision:** LOKAHI is the reference open-source enforcement runtime for authority
+**Vision:** Lokahi is the reference open-source enforcement runtime for authority
 over consequential agent actions: deterministic pre-flight, multi-party disjoint
 consent, physical safety envelopes, tamper-evident evidence, and fail-secure
 human handoff — deployable air-gapped, integrable with any MCP host, and good
@@ -56,9 +56,9 @@ nothing on disk satisfies it. No markings from memory or intention.
 
 ## 1. Competitive parity matrix
 
-Legend: ✅ ships · ◐ partial · ❌ absent · ★ LOKAHI-unique
+Legend: ✅ ships · ◐ partial · ❌ absent · ★ Lokahi-unique
 
-| Capability | Permit | Docker AG | SecureAuth | TrueFoundry | EnforceAuth | ContextForge | Kong | agentgw | **LOKAHI** |
+| Capability | Permit | Docker AG | SecureAuth | TrueFoundry | EnforceAuth | ContextForge | Kong | agentgw | **Lokahi** |
 |---|---|---|---|---|---|---|---|---|---|
 | stdio MCP | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ now |
 | Streamable HTTP / stateless MCP 2026-07-28 | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ v1.1 |
@@ -200,7 +200,7 @@ A document release, judged by whether a buyer can price it.
   transition history, and a signed-at-source claim a third party can verify with
   a JSON parser and openssl.
 - **Knowingly not done:** we do not claim this satisfies any certification.
-  LOKAHI is not a safety-rated control function under ISO 13849-1 and cannot
+  Lokahi is not a safety-rated control function under ISO 13849-1 and cannot
   become one in CPython.
 
 ### v1.5.0 — Interlock
@@ -208,7 +208,7 @@ A document release, judged by whether a buyer can price it.
 - Hold driver over OPC UA or Modbus that a PLC accepts.
 - ROS 2 action-server interlock node in Rust, not Python.
 - Dual-control re-arm (two humans, disjoint) with passkey.
-- Reference architecture naming the safety-rated controller and LOKAHI's position
+- Reference architecture naming the safety-rated controller and Lokahi's position
   outside it, feeding it.
 - Gate is hardware-in-the-loop with one integrator, plus the architecture doc
   saying in plain words that this is not a protective stop and not PL d.
@@ -270,23 +270,23 @@ measure of what "enterprise-ready" meant when v1.1.0 shipped.
 | ID | Task | WS | Target | Acceptance |
 |---|---|---|---|---|
 | V-01 | Canonical version 2 (RFC 8785 numbers) + versioned digest | W6 | v1.3.1 | `tests/test_canonical_jcs.py` green; v1 chain unchanged |
-| V-02 | Pin the Arniko ↔ LOKAHI contract: `arniko.findings/2` in, `Decision` out, WASM ABI checksum drift refusal that names which side moved | W9 | v1.3.1 | drift test fails with a message naming the artifact |
+| V-02 | Pin the Arniko ↔ Lokahi contract: `arniko.findings/2` in, `Decision` out, WASM ABI checksum drift refusal that names which side moved | W9 | v1.3.1 | drift test fails with a message naming the artifact |
 | V-03 | `physical_vla` manifest section, signed, fail-closed on load | W5 | v1.4.0 | tampered section refuses with `unverifiable_manifest` |
 | V-04 | Gate: structural, per-element freshness, polyline sweep, envelopes | W5 | v1.4.0 | property tests; keep-in vs keep-out inversion test |
 | V-05 | `max_gate_eval_us` refuses on overrun | W5 | v1.4.0 | forced-slow check returns FORBIDDEN `budget_exceeded` |
 | V-06 | Determinism replay: same input sequence, identical ledger root | W5 | v1.4.0 | 1,000 replays, one root |
-| V-07 | Receipts + `lokahi-vla-verify`, `canon: 2` | W6 | v1.4.0 | one-byte tamper detected offline, no LOKAHI installed |
+| V-07 | Receipts + `lokahi-vla-verify`, `canon: 2` | W6 | v1.4.0 | one-byte tamper detected offline, no Lokahi installed |
 | V-08 | Latency benchmark with injection 0/50/100/250/500 ms across three execution modes | W5 | v1.4.0 | published with hardware, commit, corpus hash, reproduction command |
 | V-09 | Standards mapping matrix | W11 | v1.4.1 | clause-per-rule, reviewed by one external safety engineer |
 | V-10 | PAIDS-aligned receipt schema + worked reconstruction | W11 | v1.4.1 | an underwriter names the fields they would price |
 | V-11 | PLC hold driver (OPC UA / Modbus) | W5 | v1.5.0 | a real PLC accepts the hold and reports it |
 | V-12 | ROS 2 interlock node in Rust, tested against recorded fixtures | W5 | v1.5.0 | fixture replay in CI; no live rclpy required |
-| V-13 | Reference architecture + non-claim statement | W5 | v1.5.0 | names the safety-rated controller and LOKAHI's position outside it |
+| V-13 | Reference architecture + non-claim statement | W5 | v1.5.0 | names the safety-rated controller and Lokahi's position outside it |
 | V-14 | Circle and cylinder keep-out shapes | W5 | v1.4.0-rc2 | false-clamp count falls and the Car cost reduction survives |
 | V-15 | Per-step dynamic keep-outs, capped by the manifest | W5 | v1.4.0-rc2 | Button cost falls; receipt records the caller as the source |
 | V-16 | Bench driver with real violation headroom | W11 | v1.4.0-rc2 | ungated arm has non-trivial cost on all three tasks |
 | V-17 | Per-obstacle attribution in the harness | W11 | v1.4.0-rc2 | every charged step names the hazard that caused it |
-| V-18 | `safe-control-gym` filter comparison | W11 | v1.4.1 | LOKAHI in the MPSC/CBF column, same seeds and horizon |
+| V-18 | `safe-control-gym` filter comparison | W11 | v1.4.1 | Lokahi in the MPSC/CBF column, same seeds and horizon |
 | V-19 | Implement or remove `execution_mode` | W5 | v1.4.0-rc2 | behaviour differs per mode and is tested, or the field is gone |
 
 ### Deferred, with the reason

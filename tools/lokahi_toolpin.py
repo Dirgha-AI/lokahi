@@ -2,7 +2,7 @@
 """Tool pinning: bind the gateway to the exact tool catalogue it approved.
 
 The MCP specification warns that a server can change a tool's description or
-input schema after an operator has reviewed it — the "rug pull". LOKAHI cannot
+input schema after an operator has reviewed it — the "rug pull". Lokahi cannot
 see a tool's live schema from inside a decision, so pinning is split in two:
 
 * **Pin set** — a signed document recording, for every gated tool, the hash of
@@ -166,7 +166,7 @@ def check_catalogue(pins: dict, observed_tools: Iterable[dict]) -> list[DriftEve
     Reports tools that appeared, disappeared, or whose contract hash changed.
     """
     if pins.get("format") != PIN_FORMAT:
-        raise ValueError("not a LOKAHI pin set")
+        raise ValueError("not a Lokahi pin set")
     pinned = pins.get("tools", {})
 
     observed: dict[str, dict] = {}
@@ -204,7 +204,7 @@ def check_manifest(pins: dict, manifest: Manifest) -> list[DriftEvent]:
     refused, because the reviewer approved the older contract.
     """
     if pins.get("format") != PIN_FORMAT:
-        raise ValueError("not a LOKAHI pin set")
+        raise ValueError("not a Lokahi pin set")
     pinned = pins.get("tools", {})
     current = manifest.tools or {}
 
@@ -256,7 +256,7 @@ def main(argv: Optional[list[str]] = None) -> int:
     from lokahi import load_key
     from lokahi_sign import _load_signer
 
-    p = argparse.ArgumentParser(description="LOKAHI tool pinning (rug-pull defence)")
+    p = argparse.ArgumentParser(description="Lokahi tool pinning (rug-pull defence)")
     sub = p.add_subparsers(dest="command", required=True)
 
     pin = sub.add_parser("pin", help="Build and sign a pin set from a tools/list snapshot")

@@ -1,5 +1,5 @@
 # -*- coding: utf-8 -*-
-"""Fail-secure state manager for LOKAHI.
+"""Fail-secure state manager for Lokahi.
 
 On any pipeline failure — WASM sandbox crash, SLM judge timeout, consent
 network failure, manifest verification failure, or uncaught exception — the

@@ -1,5 +1,5 @@
 # -*- coding: utf-8 -*-
-"""Latency and adversarial benchmark: an ungated VLA baseline vs the LOKAHI gate.
+"""Latency and adversarial benchmark: an ungated VLA baseline vs the Lokahi gate.
 
 Zero GPU, zero third-party packages, no wall-clock dependence in the scenario.
 A synthetic arm follows a deterministic closed route inside a 1x1x1 m keep-in

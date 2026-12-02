@@ -13,7 +13,7 @@ move.
 
 This document records what was attempted on the Windows review machine, the exact
 failure, what exists in the repository anyway, and what a reader has to run to
-produce the table. None of it is an argument that LOKAHI is better or worse than
+produce the table. None of it is an argument that Lokahi is better or worse than
 a control-barrier-function shield: that claim needs a table, and the table needs
 a run.
 
@@ -96,7 +96,7 @@ and report format. Three arms share one driver and one environment per task:
 | --- | --- |
 | `ungated` | the driver's action, unchanged |
 | `cbf` | the action certified by the suite's own CBF filter through `certify_action(state, action, info)`, or a held step when its QP returns infeasible |
-| `gated` | the action the LOKAHI gate allows: a refused step is replaced by a hold, and the next step is a command that undoes the last one |
+| `gated` | the action the Lokahi gate allows: a refused step is replaced by a hold, and the next step is a command that undoes the last one |
 
 The cost column is the suite's own per-step `info["constraint_violation"]`,
 summed over an episode. Both shields see the same driver, the same seed, and the
@@ -183,7 +183,7 @@ positional oracle would report a working filter as an over-refusing one.
 
 ## 4. What a reader may conclude from this document
 
-- The LOKAHI gate has not been compared against a CBF or an MPSC shield, on any
+- The Lokahi gate has not been compared against a CBF or an MPSC shield, on any
   task, at any seed. D-4 stays open.
 - The comparator exists and is tested as far as a package-free machine allows.
   Its gate-side and CBF-side bookkeeping are verified against stubs; its
@@ -195,7 +195,7 @@ positional oracle would report a working filter as an over-refusing one.
   would show the shape of the fix, not make it.
 
 Nothing in this document is a safety claim, and a comparison table would not be
-one either. LOKAHI is not a safety-rated control function; it is not certified to
+one either. Lokahi is not a safety-rated control function; it is not certified to
 PL d, SIL, or AgPL, and no benchmark against a simulator filter changes that.
 See "What this is not" in `docs/LOKAHI_VLA.md`.
 

@@ -729,7 +729,7 @@ def main(argv: Sequence[str] | None = None) -> int:
 
     parser = argparse.ArgumentParser(
         prog="lokahi-vla-verify",
-        description="Verify a signed LOKAHI VLA rollout receipt offline.",
+        description="Verify a signed Lokahi VLA rollout receipt offline.",
     )
     parser.add_argument("receipt", help="path to the receipt JSON")
     parser.add_argument("--pubkey", help="pinned Ed25519 public key, 64 hex characters")

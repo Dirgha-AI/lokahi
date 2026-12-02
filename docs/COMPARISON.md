@@ -1,6 +1,6 @@
 # What else gates robot actions, and what each thing actually covers
 
-This is a landscape of the systems a buyer will put next to LOKAHI when the question is
+This is a landscape of the systems a buyer will put next to Lokahi when the question is
 "what stops a bad action reaching the actuator". It is written against the tree at
 `v1.3.1` (the VLA gate is `v1.4.0-draft` inside that branch, see
 [LOKAHI_VLA.md](LOKAHI_VLA.md)), and every claim about a third-party system carries the URL
@@ -8,8 +8,8 @@ it was read from.
 
 Three rules governed the table:
 
-1. **Nothing here is a certification**, including LOKAHI's own row. The non-claims in
-   [LOKAHI_VLA.md](LOKAHI_VLA.md) §"What this is not" apply to this document unchanged: LOKAHI is
+1. **Nothing here is a certification**, including Lokahi's own row. The non-claims in
+   [LOKAHI_VLA.md](LOKAHI_VLA.md) §"What this is not" apply to this document unchanged: Lokahi is
    not a safety-rated control function, cannot be credited as PL d under ISO 13849-1, and does not
    replace a protective stop. No row below, ours included, changes that.
 2. **A cell only says "covers" when a fetched source or this repository's own code says so**, not
@@ -37,25 +37,25 @@ other. A software gate makes bad *setpoints* less likely to be issued; a protect
 does that, because the software is what failed. This document is written so that a reader can see
 exactly which class each product belongs to before comparing anything else.
 
-**The short version, before the table: LOKAHI is behind every safety-rated item in this document
+**The short version, before the table: Lokahi is behind every safety-rated item in this document
 on the only axis that a machine builder signs for.** It has no PL, no SIL, no AgPL, no category, no
 DCavg, no MTTFd, no validated toolchain and no robot-cell validation. It also has no certified
 presence sensing, no protective-stop hardware, and no field-proven deployment. §3 says this at
-length; read it before reading a "covers" in the LOKAHI row as an advantage.
+length; read it before reading a "covers" in the Lokahi row as an advantage.
 
 ---
 
 ## 2. Coverage matrix
 
 The ten dimensions are the axes on which these systems can actually be compared. They are derived
-from what LOKAHI claims for itself in [LOKAHI_VLA.md](LOKAHI_VLA.md) — the nine checks plus the
+from what Lokahi claims for itself in [LOKAHI_VLA.md](LOKAHI_VLA.md) — the nine checks plus the
 record and the latch — because a comparison in which we define the axes and then win them is not a
-comparison. Anything LOKAHI does that no other system claims is marked as such in §3, and anything
-another system does that LOKAHI does not is marked the same way.
+comparison. Anything Lokahi does that no other system claims is marked as such in §3, and anything
+another system does that Lokahi does not is marked the same way.
 
 | | D1 runtime filter | D2 policy-agnostic | D3 temporal integrity | D4 swept geometry | D5 per-setpoint kinematics | D6 force/torque ceilings | D7 fail-closed signed config | D8 tamper-evident record | D9 latched stop, human reset | D10 certified safety function |
 |---|---|---|---|---|---|---|---|---|---|---|
-| **LOKAHI VLA gate** (this repo) | covers | covers | partial | partial | partial | covers | covers | partial | partial | no |
+| **Lokahi VLA gate** (this repo) | covers | covers | partial | partial | partial | covers | covers | partial | partial | no |
 | **MoveIt 2 + FCL** (incl. MoveIt Servo) | partial | partial | no | covers | partial | no | no | no | no | no |
 | **ros2_control** (rolling) limiters + JTC | covers | covers | no | no | covers | partial | no | no | no | no |
 | **safe-control-gym** MPC / CBF shields | covers (sim only) | covers | no | partial | partial | no | no | no | no | no |
@@ -76,7 +76,7 @@ declared PL or SIL, a DCavg or PFHd, and a validated toolchain.
 
 ### Evidence for the non-obvious cells
 
-- **LOKAHI D1/D2** — the gate reads a chunk of setpoints per control period and returns
+- **Lokahi D1/D2** — the gate reads a chunk of setpoints per control period and returns
   `pass` / `safe_mechanical_hold` / `normal_retract`; it schedules one chunk per call in every
   `execution_mode`. See [LOKAHI_VLA.md](LOKAHI_VLA.md) §Flow, §Limits. **D3 partial**: staleness
   and the watchdog are per step, but the watchdog only fires if the caller calls again, and the
@@ -163,10 +163,10 @@ declared PL or SIL, a DCavg or PFHd, and a validated toolchain.
   rails that check a proposed tool call before execution
   (<https://github.com/NVIDIA-NeMo/Guardrails>). The boundary it guards is text and tool arguments;
   a joint setpoint has no representation in it. **D2 covers** in the sense that it is model-agnostic
-  and retraining-free, which is the same property LOKAHI needs for a VLA policy — and that is the
+  and retraining-free, which is the same property Lokahi needs for a VLA policy — and that is the
   only dimension on which the two can be compared at all.
 - **NeMo D7/D8 no** — rails are configuration files and the library runs in-process in your
-  application, which is the opposite of fail-closed in LOKAHI's sense: nothing in the architecture
+  application, which is the opposite of fail-closed in Lokahi's sense: nothing in the architecture
   refuses to start on an unsigned policy, and the record it produces is application logging, not a
   hash chain.
 - **D8 is "no" for every third-party row, and that is deliberate.** D8 asks for a record that is
@@ -174,7 +174,7 @@ declared PL or SIL, a DCavg or PFHd, and a validated toolchain.
   data log are none of those things: each is a file written by the same process it describes, with
   no chain and no signature, so a deleted entry is invisible. These systems emit logs, diagnostics
   or recorded data; none of them produces evidence of the kind `Ledger.append` produces, and that is
-  the only reason LOKAHI's D8 is "partial" rather than "no".
+  the only reason Lokahi's D8 is "partial" rather than "no".
 - **SICK and Pilz D7/D9 are marked †, not verified** — the configuration workflow is documented
   (Safety Designer for the scanner and Flexi Soft, PNOZmulti Configurator for the Pilz controller,
   loaded to a program memory module), and restart interlock after a protective-field or safety-logic
@@ -191,7 +191,7 @@ declared PL or SIL, a DCavg or PFHd, and a validated toolchain.
   Isaac Sim's repository code Apache-2.0 "with additional components licensed under other terms"
   including the Omniverse Kit SDK
   (<https://raw.githubusercontent.com/isaac-sim/IsaacSim/main/LICENSE>); NeMo Guardrails Apache-2.0
-  (<https://raw.githubusercontent.com/NVIDIA-NeMo/Guardrails/develop/LICENSE.md>); LOKAHI
+  (<https://raw.githubusercontent.com/NVIDIA-NeMo/Guardrails/develop/LICENSE.md>); Lokahi
   Apache-2.0 (`LICENSE`).
 
 ### The rows in one line each
@@ -204,7 +204,7 @@ declared PL or SIL, a DCavg or PFHd, and a validated toolchain.
 - **ros2_control + joint_trajectory_controller**, rolling documentation (Apache-2.0) — the ROS 2 control framework, with
   per-joint limiters in the controller manager and a trajectory controller that interpolates and
   aborts on goal tolerance. Uncapped software in the robot-control class. It is where a real
-  integrator's limits *are* enforced today, which is why it is the row LOKAHI most needs to work
+  integrator's limits *are* enforced today, which is why it is the row Lokahi most needs to work
   with rather than replace.
 - **safe-control-gym** (MIT) — a benchmark suite for safe learning-based control: PyBullet CartPole
   and Quadrotor with CasADi symbolic dynamics, disturbance injection, MPC baselines (optional
@@ -216,7 +216,7 @@ declared PL or SIL, a DCavg or PFHd, and a validated toolchain.
   between a policy and a real drive, and no safety claim. Simulation class.
 - **SICK microScan3 + Flexi Soft** (commercial hardware) — a certified Type 3, PL d, SIL 2 safety
   laser scanner wired into a certified PL e, Cat 4, SIL 3 configurable safety controller. Safety-rated
-  class. This is the object that stops the machine, and it is the one LOKAHI is *not*.
+  class. This is the object that stops the machine, and it is the one Lokahi is *not*.
 - **Pilz PNOZmulti 2** (commercial hardware) — a configurable safety controller, PL e / SIL CL 3,
   programmed in PNOZmulti Configurator and run from a program memory module in the base unit.
   Safety-rated class; it evaluates safety logic, and it needs sensors to mean anything.
@@ -228,20 +228,20 @@ declared PL or SIL, a DCavg or PFHd, and a validated toolchain.
 
 ---
 
-## 3. Where LOKAHI is genuinely behind
+## 3. Where Lokahi is genuinely behind
 
 Stated first and without softening:
 
-1. **Everything safety-rated.** Not one LOKAHI row covers D10, and D10 is the only dimension a
+1. **Everything safety-rated.** Not one Lokahi row covers D10, and D10 is the only dimension a
    machine builder's declaration of conformity can rest on. SICK's data sheet carries a category
-   (Cat 4), a PFHd (1.07 × 10⁻⁹) and a PL e / SIL 3 claim; LOKAHI sells a Python object. If the
+   (Cat 4), a PFHd (1.07 × 10⁻⁹) and a PL e / SIL 3 claim; Lokahi sells a Python object. If the
    requirement is "the safety function must reach PL d", the answer is a safety controller, not this
    repository — and [LOKAHI_VLA.md](LOKAHI_VLA.md) says so in its own words.
-2. **Certified diagnostic coverage.** LOKAHI has no DCavg, no self-test of its own logic, no
+2. **Certified diagnostic coverage.** Lokahi has no DCavg, no self-test of its own logic, no
    plausibility check between two channels. It cannot detect that its own checker has stopped
    checking. A safety controller's diagnostic coverage is a number on a data sheet; here it is
    absent by construction, because there is only one channel.
-3. **Real-robot validation.** Every LOKAHI number is simulation: the synthetic arm in
+3. **Real-robot validation.** Every Lokahi number is simulation: the synthetic arm in
    [BENCHMARKS.md](BENCHMARKS.md) and Safety-Gymnasium. The best of them — 0 of 120 adversarial
    executions reaching the actuator, against 94 of 120 ungated, with 0% false clamp on benign
    chunks — is a statement about a synthetic arm with boxes and primitives, on a machine that runs
@@ -249,22 +249,22 @@ Stated first and without softening:
    numbers are declared safety parameters read off a data sheet and a product page, not measured by
    this project.
 4. **Dynamics-aware safety.** safe-control-gym ships CBF and model-predictive safety filters that
-   use a dynamics model to keep the system inside a safe set. LOKAHI checks the chunk it was handed
+   use a dynamics model to keep the system inside a safe set. Lokahi checks the chunk it was handed
    and nothing beyond it: no dynamics model, no invariant set, no forward prediction. On a fast robot with a slow policy, a
    per-step filter can be correct about every step and still be too late, which is exactly the gap
    CBF-style shielding is designed to close.
 5. **Motion-mesh collision checking.** MoveIt checks mesh geometry of the robot against a planning
-   scene with FCL, and can check continuous motion with Bullet's CCD. LOKAHI checks a swept point
+   scene with FCL, and can check continuous motion with Bullet's CCD. Lokahi checks a swept point
    with one scalar tool radius against boxes and four analytic primitives; a mesh keep-out is the
    only mesh path and it needs an optional extra (`pip install "lokahi[vla-geometry]"`), and a mesh
    the gate cannot load is a hard error. For "do not hit the fixture", MoveIt is the more capable
    checker today.
 6. **Integration and operations.** ros2_control is where commands are actually enforced on real
-   hardware; MoveIt and Isaac have real ecosystems next to them. LOKAHI's hold driver is planned
+   hardware; MoveIt and Isaac have real ecosystems next to them. Lokahi's hold driver is planned
    (`v1.5.0`, see [STANDARDS_MATRIX.md](STANDARDS_MATRIX.md) §C), its receipts and verify CLI are
    planned (`v1.4.0`), its ledger is in memory, and there is no OPC UA or Modbus write in the tree.
 
-What LOKAHI covers that no other row does — stated as scope, not as superiority: a **policy-agnostic
+What Lokahi covers that no other row does — stated as scope, not as superiority: a **policy-agnostic
 per-chunk decision** (D1 with D2) combined with **temporal integrity of the chunk** (D3), **a
 signed, closed configuration that refuses rather than defaults** (D7), and **a hash-chained record
 of the refusal** (D8), all at the same decision point. MoveIt has geometry without chunk semantics;
@@ -281,13 +281,13 @@ paragraph.
 
 ## 4. What a buyer still has to obtain from elsewhere
 
-Nothing below can be supplied by LOKAHI, by MoveIt, by ros2_control, by a simulator or by an LLM
+Nothing below can be supplied by Lokahi, by MoveIt, by ros2_control, by a simulator or by an LLM
 guardrail. Each is a separate purchase, a separate signature or a separate test in the cell.
 
 **A risk assessment.** ISO 12100:2010 is the general-principles standard for risk assessment and
 risk reduction (<https://www.iso.org/standard/51528.html>); its output — the hazards, the required
 performance level or SIL per safety function — is the input every other item on this list needs and
-none of them can produce. LOKAHI's manifest holds limits; it does not decide what the limits should
+none of them can produce. Lokahi's manifest holds limits; it does not decide what the limits should
 be, and [STANDARDS_MATRIX.md](STANDARDS_MATRIX.md) says the same in every "Gap" cell.
 
 **A protective stop on independent hardware.** Stop category 0, 1 or 2 as the application requires
@@ -295,26 +295,26 @@ be, and [STANDARDS_MATRIX.md](STANDARDS_MATRIX.md) says the same in every "Gap" 
 <https://www.se.com/us/en/faqs/FA122781/>), implemented by a safety-rated device and safety
 controller that remove drive power on their own path, with a measured stopping time and distance.
 The SICK microScan3 plus Flexi Soft and the Pilz PNOZmulti 2 are examples of the class; either one
-is what actually stops the machine, and LOKAHI's `E_STOP` is a latch that asks the consumer to
+is what actually stops the machine, and Lokahi's `E_STOP` is a latch that asks the consumer to
 hold.
 
 **Validation in the cell.** ISO 10218-2:2025 is the robot-system integration standard
 (<https://www.austrian-standards.at/en/shop/iso-10218-2-2025-2025-02-05~p4050538>); the validation
 it and ISO/TS 15066 require — measured forces and pressures at the contact points, stopping
-performance, the actual workcell geometry — is physical measurement in the actual cell. LOKAHI's
+performance, the actual workcell geometry — is physical measurement in the actual cell. Lokahi's
 benchmarks are simulation on a synthetic arm and cannot be substituted for it.
 
 **CE marking and the declaration of conformity.** The manufacturer placing the machine on the
 market performs the conformity assessment and issues the declaration under the machinery
 legislation — Directive 2006/42/EC today, replaced by Regulation (EU) 2023/1230 as of 20 January
 2027, which also covers safety components
-(<https://eur-lex.europa.eu/EN/legal-content/summary/machinery-safety-requirements.html>). LOKAHI
+(<https://eur-lex.europa.eu/EN/legal-content/summary/machinery-safety-requirements.html>). Lokahi
 is a component supplier; it produces no assessment and no mark, and no row in this document
 implies one.
 
 **In short:** the safety controller, the scanner or light curtain, the stopping-time measurement,
 the risk assessment, the cell validation and the CE mark are the buyer's, and they are the majority
-of the work. LOKAHI's contribution is that a specific class of bad command — a stale, malformed,
+of the work. Lokahi's contribution is that a specific class of bad command — a stale, malformed,
 out-of-envelope, wall-crossing action chunk from a learned policy — gets refused and recorded
 before it reaches the actuator, and that the refusal can be shown to an auditor afterwards.
 
@@ -354,7 +354,7 @@ asserted above.
    this document, because I did not fetch a source for one.
 9. **SICK and Pilz configuration verification.** Both vendors document a software configuration
    workflow; neither page I read states whether the downloaded configuration is checksummed or
-   verified by the device in a way comparable to LOKAHI's manifest digest. The D7† cells rest on
+   verified by the device in a way comparable to Lokahi's manifest digest. The D7† cells rest on
    that gap.
 10. **SICK and Pilz restart interlock.** I did not fetch a page stating the reset/restart-interlock
     function for these devices. The D9† cells are marked as standard device-class behaviour, not as

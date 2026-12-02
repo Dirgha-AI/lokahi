@@ -1,6 +1,6 @@
-# LOKAHI External Review Checklist
+# Lokahi External Review Checklist
 
-Items for independent security and cryptographic review before production deployment of LOKAHI v1.0.0.
+Items for independent security and cryptographic review before production deployment of Lokahi v1.0.0.
 
 ## 1. Cryptographic Review
 
@@ -118,7 +118,7 @@ Items for independent security and cryptographic review before production deploy
 
 ### 5.3 Stricter-Only Guarantee
 - [ ] SLM can turn ALLOW → ESCALATE / REFUSE, never the reverse.
-- [ ] LOKAHI REFUSE / ESCALATE cannot be overridden by SLM.
+- [ ] Lokahi REFUSE / ESCALATE cannot be overridden by SLM.
 - [ ] Charter rules can only make decisions stricter.
 
 ## 6. Known Limitations (Documented)

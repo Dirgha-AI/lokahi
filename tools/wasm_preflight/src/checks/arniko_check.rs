@@ -1,14 +1,14 @@
 //! Arniko scanner findings ingestion.
 //!
-//! Maps arniko (Dirgha-AI/arniko) security scanner findings into LOKAHI
+//! Maps arniko (Dirgha-AI/arniko) security scanner findings into Lokahi
 //! Layer 1 reason codes. Arniko fans out across 36 scanners (DeepTeam, Garak,
 //! Promptfoo, LlmGuard, Semgrep, Trivy, Gitleaks, etc.) and returns a
-//! normalized finding stream. LOKAHI consumes findings relevant to pre-flight
+//! normalized finding stream. Lokahi consumes findings relevant to pre-flight
 //! tool-call gating.
 
 use serde_json::Value;
 
-/// Map arniko findings to a LOKAHI Layer 1 refuse reason, if any finding is
+/// Map arniko findings to a Lokahi Layer 1 refuse reason, if any finding is
 /// relevant to this tool call.
 ///
 /// Returns `Some(reason)` if the call should be refused based on arniko

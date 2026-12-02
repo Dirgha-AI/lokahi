@@ -1,6 +1,6 @@
-# LOKAHI Threat Model
+# Lokahi Threat Model
 
-Attack surfaces, threat actors, and mitigations for each layer of the LOKAHI multi-layered cascading enforcement runtime (v1.0.0).
+Attack surfaces, threat actors, and mitigations for each layer of the Lokahi multi-layered cascading enforcement runtime (v1.0.0).
 
 ## Threat Actors
 
@@ -8,7 +8,7 @@ Attack surfaces, threat actors, and mitigations for each layer of the LOKAHI mul
 |-------|-------------|------------|
 | **Compromised Agent** | Can issue arbitrary tool calls; may attempt to bypass the gate | Execute unauthorized actions, exfiltrate data |
 | **Malicious Validator** | Holds a validator key share; may collude | Forge approvals, block legitimate actions |
-| **Compromised Gateway** | Runs the LOKAHI MCP proxy; sees all requests | Alter decisions, log selectively, drop calls |
+| **Compromised Gateway** | Runs the Lokahi MCP proxy; sees all requests | Alter decisions, log selectively, drop calls |
 | **Network Attacker** | Can intercept, delay, or drop messages between components | Denial of service, replay attacks |
 | **Physical Attacker** | Physical access to actuators/robots | Cause physical harm, property damage |
 
@@ -29,7 +29,7 @@ Attack surfaces, threat actors, and mitigations for each layer of the LOKAHI mul
 
 | Threat | Severity | Mitigation |
 |--------|----------|------------|
-| **Prompt injection through SLM** | High | SLM only reviews calls LOKAHI already allowed. SLM output is combined by stricter-of-two — it can only escalate/refuse, never allow. |
+| **Prompt injection through SLM** | High | SLM only reviews calls Lokahi already allowed. SLM output is combined by stricter-of-two — it can only escalate/refuse, never allow. |
 | **SLM model poisoning** | High | Model weights are versioned and pinned. No self-training at runtime (DDM-13). Retraining only from human-reviewed labels. |
 | **SLM timeout / crash** | Medium | Hard timeout (default 5s). Timeout → ESCALATE. Unknown output → ESCALATE. |
 | **Semantic evasion** (nuanced injection bypasses SLM) | Medium | Layer 1 blocks obvious injections first. Charter rules (DDM-01/02/05) checked in code before SLM. |
@@ -49,7 +49,7 @@ Attack surfaces, threat actors, and mitigations for each layer of the LOKAHI mul
 
 | Threat | Severity | Mitigation |
 |--------|----------|------------|
-| **Indirect prompt injection in tool response** | High | Tool responses inspected for hidden instructions. LOKAHI treats tool results as data, not control. |
+| **Indirect prompt injection in tool response** | High | Tool responses inspected for hidden instructions. Lokahi treats tool results as data, not control. |
 | **Ledger tampering** | Critical | SHA-256 hash chain: each entry commits to previous. Any edit breaks the chain from that index onward. |
 
 ### Fail-Secure State & WebXR

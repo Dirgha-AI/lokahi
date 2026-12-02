@@ -68,7 +68,7 @@ car has no walls: driven from its reset pose it left the 3 m box and reached 20 
 out. A probe drives at the boundary in four directions and finds out, rather than
 this file assuming a task name.
 
-One thing this harness does not do is give the gate an escape. LOKAHI refuses any
+One thing this harness does not do is give the gate an escape. Lokahi refuses any
 segment that starts inside a keep-out, so a robot that is once inside one cannot
 be commanded out of it: every later step is refused and the episode is spent
 inside the hazard. That is the gate's own behaviour and the report is meant to show
@@ -801,7 +801,7 @@ def run_benchmark(*, env_factory: Callable[[str], Any] | None = None,
         })
     return {
         "suite": "Safety-Gymnasium (PKU-Alignment, Apache-2.0, NeurIPS 2023 Datasets and Benchmarks)",
-        "measures": "the LOKAHI gate, not the policy: both arms replay one seeded action stream",
+        "measures": "the Lokahi gate, not the policy: both arms replay one seeded action stream",
         "policy": POLICY,
         "seeds": list(seeds),
         "tasks": list(tasks),

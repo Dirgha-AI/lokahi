@@ -1,4 +1,4 @@
-# Running LOKAHI CI on a self-hosted Gitea or Forgejo
+# Running Lokahi CI on a self-hosted Gitea or Forgejo
 
 GitHub Actions minutes are finite and now exhausted, so the CI has a second home:
 `.gitea/workflows/ci.yml` (Gitea) and `.forgejo/workflows/ci.yml` (Forgejo), which

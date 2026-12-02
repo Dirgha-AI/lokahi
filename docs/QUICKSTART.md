@@ -109,7 +109,7 @@ python3 tools/lokahi_evidence.py build \
   --ledger ledger.jsonl --seq 1 --manifest manifest.json \
   --approvals approvals.jsonl --out evidence.json
 
-# Verify with only the public key — no LOKAHI install required
+# Verify with only the public key — no Lokahi install required
 python3 tools/lokahi_evidence.py verify evidence.json \
   --manifest-key-file steward.key.pub
 ```

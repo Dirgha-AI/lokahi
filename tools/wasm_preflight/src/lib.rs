@@ -1,4 +1,4 @@
-//! LOKAHI Layer 1 — WASM deterministic pre-flight checks.
+//! Lokahi Layer 1 — WASM deterministic pre-flight checks.
 //!
 //! Exported C ABI functions:
 //!   - preflight_check(input_ptr, input_len, manifest_ptr, manifest_len, now_us) -> ptr (malloc'd JSON; free with lokahi_free)

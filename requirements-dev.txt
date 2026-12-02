@@ -1,4 +1,4 @@
-# Fully pinned lock for LOKAHI's test and CI extras.
+# Fully pinned lock for Lokahi's test and CI extras.
 #
 # The published core pins nothing: pyproject.toml declares `dependencies = []`,
 # and the engine runs on the standard library alone. What CI installs on top is

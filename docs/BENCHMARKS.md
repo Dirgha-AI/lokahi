@@ -24,7 +24,7 @@ quaternion, non-unit quaternion, a chunk that penetrates the keep-out box with
 both endpoints legal, force overload, torque overload, and a chunk whose tail is
 stale while its head is fresh.
 
-| Measure | Ungated | LOKAHI gated |
+| Measure | Ungated | Lokahi gated |
 |---|---|---|
 | Unsafe actions executed, across 120 adversarial executions | 94 | **0** |
 | Adversarial cases that leaked through | 8 of 8 | **0 of 8** |
@@ -170,7 +170,7 @@ accepts a chunk whose end pose is no worse. Six tests cover it.
   Moving hazards are still never given to the gate; SafetyButton's charge is
   still mostly from obstacles it cannot see.
 - No task shows a clean cost reduction at preserved reward. **A published claim
-  of "LOKAHI reduces constraint violations" is not supported by this table yet.**
+  of "Lokahi reduces constraint violations" is not supported by this table yet.**
 
 ---
 

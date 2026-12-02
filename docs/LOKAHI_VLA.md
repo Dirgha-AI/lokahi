@@ -1,6 +1,6 @@
-# The LOKAHI VLA gate
+# The Lokahi VLA gate
 
-This document describes LOKAHI **v1.4.0-draft**, which lives inside the **v1.3.1** branch: `tools/vla/` is in the tree, `lokahi.__version__` still reads `1.3.1`, and nothing described here has been released, benchmarked or certified.
+This document describes Lokahi **v1.4.0-draft**, which lives inside the **v1.3.1** branch: `tools/vla/` is in the tree, `lokahi.__version__` still reads `1.3.1`, and nothing described here has been released, benchmarked or certified.
 
 It is written for two readers. An integrator needs to know what the gate guarantees, in what order, and what it expects to be handed. An underwriter needs to know where the guarantees stop. The last two sections exist for the second reader and are not marketing copy.
 
@@ -54,7 +54,7 @@ The order is normative and cheap-first, the same discipline as the fifteen rules
 | 2 | **clock** | `now_ts_ns`, `obs_ts_ns` against the last `now_ts_ns` | Every age below is a subtraction of these two numbers. A backwards clock turns freshness into nonsense and a future observation turns it negative, so monotonicity is settled before any age is computed. |
 | 3 | **structural** | chunk shape, `ee_pos` length 3, finite numbers, `\|q\| = 1 ± 1e-6`, joint vector shape | If the geometry cannot be computed, no later check means anything. A non-unit quaternion makes the rotation angle a fiction; NaN makes every comparison false in the permissive direction. |
 | 4 | **freshness** | `obs_ts_ns`, and each element's `duration_ms` | A command for a world that has moved on is the characteristic VLA failure: slow inference on a fast robot. Age is per element — element *i* is `(now − obs) + Σ duration of elements before it` — so the tail of a long chunk dies before the head. |
-| 5 | **watchdog** | `now_ts_ns` minus the last completed step | A gap means the pipeline stalled and then resumed. Silence denies in LOKAHI, so a resumed step after a long gap is refused rather than executed as if nothing happened. |
+| 5 | **watchdog** | `now_ts_ns` minus the last completed step | A gap means the pipeline stalled and then resumed. Silence denies in Lokahi, so a resumed step after a long gap is refused rather than executed as if nothing happened. |
 | 6 | **geometry** | `ee_pos`, `workspace_aabb`, `keep_out_aabbs`, `tool_radius_m` | The whole polyline from the current pose through every setpoint is swept, not just its vertices. A keep-in region is convex, so all vertices inside implies all of it inside; a keep-out region is not, so each consecutive pair gets a slab test — otherwise a chunk can pass straight through an obstacle with both endpoints legal. |
 | 7 | **kinematics** | per-step displacement, geodesic quaternion angle, `joint_limits` | A per-setpoint bound is what the controller will actually execute. Checking the chunk's endpoint alone would let a loop pass any endpoint test while bending further mid-chunk. |
 | 8 | **wrench** | `wrench.force_n`, `wrench.torque_nm` against `physical_envelope` | Contact is the one channel where the world pushes back. It is measured, not predicted, so it is checked last among the physical quantities and its margin can legitimately be negative. |
@@ -281,4 +281,4 @@ These are properties of the code as it stands, verified by running it, not aspir
 
 **It is not a consent gate.** Quorum, operator disjointness, suspension and the timeout refusal live in `lokahi.evaluate`. The gate does not run them; it produces a decision shaped for the ledger that function writes, and an integrator who needs both calls both.
 
-A machine that uses LOKAHI to reach a safety rating must do so as a *system*: LOKAHI contributes refusal logic and a record. The protective stop, the risk assessment, the validation in the cell, and the legal declaration of conformity belong to the machine builder.
+A machine that uses Lokahi to reach a safety rating must do so as a *system*: Lokahi contributes refusal logic and a record. The protective stop, the risk assessment, the validation in the cell, and the legal declaration of conformity belong to the machine builder.

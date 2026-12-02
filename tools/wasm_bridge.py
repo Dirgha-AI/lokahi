@@ -1,5 +1,5 @@
 # -*- coding: utf-8 -*-
-"""LOKAHI Layer 1 — Python bridge to the WASM deterministic pre-flight module.
+"""Lokahi Layer 1 — Python bridge to the WASM deterministic pre-flight module.
 
 Loads ``preflight.wasm`` (built from ``tools/wasm_preflight/``) via Wasmtime and
 exposes a synchronous ``check(input_dict, manifest_dict) -> PreflightVerdict``
@@ -169,7 +169,7 @@ class WasmtimePreflight:
             Preflight input: ``{"tool": str, "arguments": dict, "agent": str|None,
             "arniko_findings": dict|None}``.
         manifest:
-            The signed LOKAHI boundary manifest (dict).
+            The signed Lokahi boundary manifest (dict).
 
         Returns
         -------

@@ -1,5 +1,5 @@
 # -*- coding: utf-8 -*-
-"""A scoring rubric that is produced by running LOKAHI, not by asserting it.
+"""A scoring rubric that is produced by running Lokahi, not by asserting it.
 
 Every dimension below is scored by executing the module it describes:
 
@@ -1228,7 +1228,7 @@ def format_rubric(result):
             lines.append(f"  - {name}: {dimensions[name]['evidence']}")
     lines.append("")
     lines.append(
-        "A high score is not a certification: LOKAHI is not a safety-rated control function and "
+        "A high score is not a certification: Lokahi is not a safety-rated control function and "
         "cannot be PL d under ISO 13849-1. See docs/LOKAHI_VLA.md, 'What this is not'."
     )
     return "\n".join(lines)
@@ -1237,7 +1237,7 @@ def format_rubric(result):
 def main(argv=None):
     import argparse
 
-    parser = argparse.ArgumentParser(description="Score LOKAHI against the reviewer rubric")
+    parser = argparse.ArgumentParser(description="Score Lokahi against the reviewer rubric")
     parser.add_argument("--json", action="store_true", help="emit the score as JSON")
     parser.add_argument("--quick", action="store_true", help="one latency, one mode")
     args = parser.parse_args(argv)

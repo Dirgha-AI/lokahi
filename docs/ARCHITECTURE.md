@@ -1,6 +1,6 @@
-# LOKAHI Production Architecture: Multi-Layered Cascading Enforcement Runtime
+# Lokahi Production Architecture: Multi-Layered Cascading Enforcement Runtime
 
-LOKAHI provides boundary-enforcement and disjoint-consent infrastructure for autonomous agentic collectives. This document details the technical architecture of the multi-layered cascading runtime (v1.0.0), which re-architects LOKAHI from a single Python decision filter into a cascaded enforcement pipeline where lightweight deterministic checks run first in a WebAssembly sandbox, escalating to SLM semantic judges only when needed, gated by multi-party threshold consent, and failing securely to human WebXR teleoperation.
+Lokahi provides boundary-enforcement and disjoint-consent infrastructure for autonomous agentic collectives. This document details the technical architecture of the multi-layered cascading runtime (v1.0.0), which re-architects Lokahi from a single Python decision filter into a cascaded enforcement pipeline where lightweight deterministic checks run first in a WebAssembly sandbox, escalating to SLM semantic judges only when needed, gated by multi-party threshold consent, and failing securely to human WebXR teleoperation.
 
 ## Architectural Foundation
 
@@ -13,7 +13,7 @@ The reference implementation (`tools/lokahi.py`) provides an executable specific
 
 ## Cascading Architecture
 
-LOKAHI v1.0.0 enforces a four-layer cascade plus a fail-secure fallback:
+Lokahi v1.0.0 enforces a four-layer cascade plus a fail-secure fallback:
 
 ```
 ┌─────────────────────────────────────────────────────────────────────────────┐
@@ -44,10 +44,10 @@ LOKAHI v1.0.0 enforces a four-layer cascade plus a fail-secure fallback:
                                ▼
 ┌─────────────────────────────────────────────────────────────────────────────┐
 │  LAYER 2 — SLM SEMANTIC JUDGES (intent / nuance / injection)                 │
-│  • Small language model runs only when Layer 1 + LOKAHI 15 rules pass       │
+│  • Small language model runs only when Layer 1 + Lokahi 15 rules pass       │
 │  • Input: tool name, class (from signed manifest — never agent), args        │
 │  • Output: ALLOW / ESCALATE / REFUSE + charter reason code + rationale      │
-│  • Combination: stricter of LOKAHI verdict and SLM verdict wins              │
+│  • Combination: stricter of Lokahi verdict and SLM verdict wins              │
 │  • SLM failure/unknown → ESCALATE (fail closed)                              │
 └──────────────────────────────┬──────────────────────────────────────────────┘
                                │ needs consent →
@@ -117,10 +117,10 @@ LOKAHI v1.0.0 enforces a four-layer cascade plus a fail-secure fallback:
 - Small language model (0.5B–1B params, quantized, CPU/edge) — much lighter than a frontier LLM.
 - Input: tool name, tool class (read/write/irreversible) from the *signed manifest* (never from the agent), argument values, action digest.
 - Output: `ALLOW` / `ESCALATE` / `REFUSE` + reason code (from `docs/decisions/CHARTER.md`) + one-line rationale.
-- **Combination rule:** The stricter of LOKAHI's deterministic decision and the SLM's verdict wins. SLM can turn ALLOW into ESCALATE or REFUSE, but never the reverse.
+- **Combination rule:** The stricter of Lokahi's deterministic decision and the SLM's verdict wins. SLM can turn ALLOW into ESCALATE or REFUSE, but never the reverse.
 
 **Order of operations (fixed):**
-1. LOKAHI 15-rule engine decides first. If REFUSE or ESCALATE, stands — SLM not asked.
+1. Lokahi 15-rule engine decides first. If REFUSE or ESCALATE, stands — SLM not asked.
 2. Charter rules in plain code (timed-out approval → REFUSE; data residency violation → REFUSE; irreversible → needs people).
 3. SLM judge runs last; its answer is combined by taking the stricter verdict.
 4. If SLM fails or returns unknown → ESCALATE (fail closed).

@@ -76,7 +76,7 @@ Counts: **Met 24 · Partial 14 · Not met 14 · Planned 8** (as of v1.1.0).
 | E2 | Tamper-evident hash chain | Met | `Ledger.verify` |
 | E3 | Entry links to its predecessor | Met | `prev` field |
 | E4 | Offline-verifiable evidence pack | Met | `lokahi_evidence.py` |
-| E5 | Standalone verifier (no LOKAHI install) | Met | `lokahi_evidence.py verify` |
+| E5 | Standalone verifier (no Lokahi install) | Met | `lokahi_evidence.py verify` |
 | E6 | Merkle inclusion proofs | Not met | R2 |
 | E7 | Witness cosigning / transparency log | Not met | R2 |
 | E8 | SIEM export (Splunk, Elastic, webhook, OTLP) | Met | `lokahi_telemetry.py` |

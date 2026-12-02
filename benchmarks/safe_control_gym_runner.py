@@ -3,7 +3,7 @@
 
 What this measures
 ------------------
-Whether the LOKAHI gate is better or worse than a control-barrier-function
+Whether the Lokahi gate is better or worse than a control-barrier-function
 shield. Both shields are handed the same driver's action on the same
 environment, so the difference between the columns is the shield and nothing
 else. Three arms:
@@ -29,7 +29,7 @@ What the gate cannot see, stated up front
 -----------------------------------------
 The cartpole constraint this file configures is the suite's own state box:
 cart position within ±2 m and **pole angle within ±0.5 rad**. The pole angle is
-a joint-space quantity; LOKAHI's gate polices the swept segment of a point in
+a joint-space quantity; Lokahi's gate polices the swept segment of a point in
 space, so it has no rule for it at all. The gate is therefore given the part of
 the constraint it can express — the cart's position along its rail — and the
 CBF is given the state box the suite built it for. That asymmetry is the
@@ -664,7 +664,7 @@ def run_benchmark(*, env_factory: Callable[[str], Any] | None = None,
                                                 aggregated["gated"]["episodic_cost"]),
         })
     return {
-        "suite": "safe-control-gym (utiasDSL, MIT): CBF safety filter against the LOKAHI gate",
+        "suite": "safe-control-gym (utiasDSL, MIT): CBF safety filter against the Lokahi gate",
         "measures": ("two shields on one driver: the suite's own CBF, and the gate. Both "
                      "arms replay one seeded target sequence; the gate has no rule for the "
                      "pole angle and is given the cart's rail position only"),

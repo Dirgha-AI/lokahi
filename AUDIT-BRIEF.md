@@ -1,6 +1,6 @@
 # Brief for the auditing agent
 
-You are picking up LOKAHI v1.4.0 draft to do the final audit and verification
+You are picking up Lokahi v1.4.0 draft to do the final audit and verification
 before release. This file is your task. `HANDOVER.md` is the state of the world;
 `docs/BENCHMARKS.md` is what the numbers do and do not show; `docs/LOKAHI_VLA.md`
 is the design; `docs/STANDARDS_MATRIX.md` is the compliance mapping.

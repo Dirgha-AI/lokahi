@@ -1,4 +1,4 @@
-name: LOKAHI CI
+name: Lokahi CI
 
 # Every branch, every pull request. The VLA gate is the only thing between a
 # learned policy and an actuator, and no change anywhere in this tree may reach

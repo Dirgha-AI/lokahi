@@ -1,10 +1,10 @@
-# LOKAHI WebXR Teleoperation Fallback Runbook
+# Lokahi WebXR Teleoperation Fallback Runbook
 
-When the LOKAHI cascade cannot reach a secure automated decision (timeout, exception, or explicit human-escalation trigger), the system enters **fail-secure state** and triggers a **WebXR teleoperation session**. A human operator dons a WebXR headset and takes manual control of the actuator/agent through an audited telepresence stream. All teleoperation actions are logged to the same tamper-evident hash-chained ledger.
+When the Lokahi cascade cannot reach a secure automated decision (timeout, exception, or explicit human-escalation trigger), the system enters **fail-secure state** and triggers a **WebXR teleoperation session**. A human operator dons a WebXR headset and takes manual control of the actuator/agent through an audited telepresence stream. All teleoperation actions are logged to the same tamper-evident hash-chained ledger.
 
 ## Overview
 
-The WebXR fallback is the final safety net in the LOKAHI cascade:
+The WebXR fallback is the final safety net in the Lokahi cascade:
 
 ```
 Exception / Timeout / No Quorum
@@ -106,7 +106,7 @@ When teleoperation is complete, `release_session()` ends the session, records th
 - **Cryptographic re-arm:** Re-arm requires a signature that is recorded to the ledger.
 - **Audited telepresence:** Every teleop action is ledgered with operator identity, timestamp, and signature.
 - **Privilege revocation:** On entering secure state, the execution privilege token is revoked immediately; no tool calls can proceed until re-arm.
-- **Ledger integrity:** All WebXR events are recorded in the same hash-chained ledger as all other LOKAHI decisions, making the entire decision trail tamper-evident.
+- **Ledger integrity:** All WebXR events are recorded in the same hash-chained ledger as all other Lokahi decisions, making the entire decision trail tamper-evident.
 
 ## Integration Points
 
