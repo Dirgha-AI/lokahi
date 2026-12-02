@@ -1,9 +1,9 @@
 <div align="center">
-  <img src="assets/banner.png" alt="Lokahi — Deterministic Fail-Closed Policy Engine for AI Agents and Robots" width="100%">
+  <img src="assets/banner.png" alt="Lokahi" width="100%">
 
-  <h1>Lokahi — Deterministic Fail-Closed Security Gate for AI Agents and Robots</h1>
+  <h1>Lokahi</h1>
 
-  <p><strong>Security, payment, and control harness for autonomous agents and robots.</strong></p>
+  <p><strong>Deterministic Fail-Closed Security Gate for AI Agents and Robots</strong></p>
 </div>
 
 Lokahi is the deterministic control layer of that harness. It sits between an AI agent (such as Claude Code, Cursor, LangChain, or a custom harness) or robot controller and the tools or actuators it invokes. Before any action executes, Lokahi checks it against a cryptographically signed JSON manifest, enforces multi-party Ed25519 human approval on irreversible actions, and appends every decision to an RFC 8785 hash-chained log that verifies offline.
