@@ -1,0 +1,43 @@
+# Normalize line endings in the repository rather than on each machine.
+#
+# Windows checkouts had files committed with CRLF while the Linux runners and the
+# server check out LF, so a one-line change could churn a whole file. `text=auto`
+# normalizes on add; `eol=lf` makes the checkout deterministic everywhere.
+#
+# Existing files already committed with CRLF are renormalized in a separate pass
+# (`git add --renormalize .`), deliberately deferred while feature branches are
+# open, so this file does not turn into a repo-wide conflict.
+* text=auto eol=lf
+
+# Windows scripts must keep CRLF to run under cmd.exe.
+*.bat text eol=crlf
+*.cmd text eol=crlf
+
+# Binary: never touch the bytes.
+*.png binary
+*.jpg binary
+*.jpeg binary
+*.gif binary
+*.ico binary
+*.pdf binary
+*.zip binary
+*.gz binary
+*.tgz binary
+*.tar binary
+*.wasm binary
+*.node binary
+*.so binary
+*.dll binary
+*.dylib binary
+*.woff binary
+*.woff2 binary
+*.ttf binary
+*.otf binary
+*.sqlite binary
+*.db binary
+
+# Generated lockfiles: a diff on these is never read by a human.
+package-lock.json -diff
+pnpm-lock.yaml -diff
+yarn.lock -diff
+Cargo.lock -diff
