@@ -95,6 +95,67 @@ class DecideResult:
             "approval_status": self.approval_status,
         }
 
+    def data(self) -> dict[str, Any]:
+        """The gateway's full decision record for this call."""
+        response = self.response
+        if response.get("passthrough"):
+            return {}
+        if response.get("allowed"):
+            receipt = response.get("lokahi_receipt")
+        else:
+            receipt = (response.get("error") or {}).get("data")
+        return receipt if isinstance(receipt, dict) else {}
+
+
+def refusal_text(result: DecideResult) -> str:
+    """The one human-readable marker every surface puts in tool-result content."""
+    detail = ",".join(result.reasons) if result.reasons else "no_reason"
+    return f"LOKAHI_{result.verdict.upper()}: {detail}"
+
+
+def tool_result(result: DecideResult) -> dict[str, Any]:
+    """Render one decision as an MCP `tools/call` result.
+
+    T-150: a refusal is a *tool-execution error* - `isError` true, the reason
+    in `content`, and **no** `structuredContent` - never a JSON-RPC `error`
+    object. A JSON-RPC error is how a model reads a policy refusal as a
+    crashed server. A compliant call carries the receipt as
+    `structuredContent`, which is where MCP clients look for success data.
+
+    The full decision record (ledger link, digest, approval status) travels
+    in `_meta.lokahi`, so a client can still act on an escalation without
+    re-parsing the human-readable marker.
+    """
+    data = result.data()
+    if result.allowed:
+        digest = result.action_digest or ""
+        return {
+            "content": [{"type": "text", "text": f"LOKAHI_COMPLIANT: action_digest={digest}"}],
+            "structuredContent": data,
+            "_meta": {"lokahi": data},
+        }
+    return {
+        "content": [{"type": "text", "text": refusal_text(result)}],
+        "isError": True,
+        "_meta": {"lokahi": data},
+    }
+
+
+def jsonrpc_response(result: DecideResult) -> dict[str, Any]:
+    """Render a decision as the JSON-RPC envelope a stdio/HTTP surface writes.
+
+    Only `tools/call` results are converted; other methods keep the legacy
+    passthrough envelope, and a parse error remains a genuine JSON-RPC error
+    (it is a protocol failure, not a policy answer).
+    """
+    if result.verdict == PASSTHROUGH:
+        return result.response
+    return {
+        "jsonrpc": "2.0",
+        "id": result.response.get("id"),
+        "result": tool_result(result),
+    }
+
 
 def decide(gateway: "LokahiMCPGateway", request: DecideRequest) -> DecideResult:
     """Evaluate one call through the configured gateway.

@@ -161,8 +161,9 @@ class TestApproveEndpoint(unittest.TestCase):
     def _escalate(self):
         status, body = self._post("/mcp", _call())
         payload = json.loads(body)
-        self.assertFalse(payload["allowed"])
-        return payload["error"]["data"]["action_digest"]
+        result = payload["result"]
+        self.assertTrue(result["isError"], payload)
+        return result["_meta"]["lokahi"]["action_digest"]
 
     def _signed(self, operator, digest, decision="yes"):
         signer = Ed25519Signer.from_private_bytes(bytes.fromhex(self.seeds[operator]))
@@ -181,8 +182,9 @@ class TestApproveEndpoint(unittest.TestCase):
             self.assertEqual(status, 200, body)
         status, body = self._post("/mcp", _call(2))
         payload = json.loads(body)
-        self.assertTrue(payload["allowed"], payload)
-        self.assertEqual(payload["lokahi_receipt"]["quorum_met"], 2)
+        result = payload["result"]
+        self.assertFalse(result.get("isError", False), payload)
+        self.assertEqual(result["structuredContent"]["quorum_met"], 2)
 
     def test_operator_mismatch_rejected(self):
         digest = self._escalate()

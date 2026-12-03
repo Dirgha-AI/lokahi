@@ -197,8 +197,8 @@ def test_stdio_surface_calls_the_operation_function_not_a_copy(tmp_path, monkeyp
     assert len(calls) == 1
     assert calls[0].tool == "read_meter"
     response = json.loads(out.getvalue())
-    assert response["allowed"] is True
-    assert response["lokahi_receipt"]["verdict"] == "compliant"
+    assert response["result"]["structuredContent"]["verdict"] == "compliant"
+    assert not response["result"].get("isError", False)
 
 
 if __name__ == "__main__":

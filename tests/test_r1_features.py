@@ -380,17 +380,22 @@ class TestHttpTransport(unittest.TestCase):
     def test_allowed_call_over_http(self):
         status, body = self._post(_call("read_meter", {"meter_id": "M-1"}))
         self.assertEqual(status, 200)
-        self.assertTrue(json.loads(body)["allowed"])
+        result = json.loads(body)["result"]
+        self.assertFalse(result.get("isError", False))
+        self.assertEqual(result["structuredContent"]["verdict"], "compliant")
 
-    def test_refusal_is_a_decision_not_a_transport_error(self):
+    def test_refusal_is_a_tool_result_not_a_transport_error(self):
         status, body = self._post(
             _call("read_meter", {"meter_id": "M-1", "protest_history": True})
         )
         self.assertEqual(status, 200)
         payload = json.loads(body)
-        self.assertFalse(payload["allowed"])
-        reasons = payload["error"]["data"]["reasons"]
-        self.assertTrue(any("protest_history" in r for r in reasons), reasons)
+        # T-150: no JSON-RPC error member; the refusal is a tool result.
+        self.assertNotIn("error", payload)
+        result = payload["result"]
+        self.assertTrue(result["isError"])
+        self.assertNotIn("structuredContent", result)
+        self.assertIn("protest_history", result["content"][0]["text"])
 
     def test_bearer_auth_required(self):
         self.assertEqual(self._post(_call("read_meter", {"meter_id": "M-1"}), token=None)[0], 401)
@@ -452,9 +457,12 @@ class TestHttpFailSecure(unittest.TestCase):
             response = conn.getresponse()
             payload = json.loads(response.read().decode())
             conn.close()
-            self.assertFalse(payload["allowed"])
+            self.assertTrue(payload["result"]["isError"])
             self.assertTrue(
-                any(r.startswith("secure_state_active") for r in payload["error"]["data"]["reasons"])
+                any(
+                    r.startswith("secure_state_active")
+                    for r in payload["result"]["_meta"]["lokahi"]["reasons"]
+                )
             )
 
             conn = http.client.HTTPConnection("127.0.0.1", port, timeout=5)
@@ -678,7 +686,7 @@ class TestOAuthOverHttp(unittest.TestCase):
         token = _make_jwt(self._claims(), key=self.rsa_key)
         status, body, _ = self._post(_call("read_meter", {"meter_id": "M-1"}), token=token)
         self.assertEqual(status, 200)
-        self.assertTrue(json.loads(body)["allowed"])
+        self.assertFalse(json.loads(body)["result"].get("isError", False))
 
     def test_expired_token_rejected(self):
         token = _make_jwt(self._claims(exp=self.now - 60), key=self.rsa_key)

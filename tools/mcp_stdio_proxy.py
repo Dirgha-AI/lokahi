@@ -1508,9 +1508,10 @@ def main(argv: list[str] | None = None) -> int:
         except ValueError:
             out: dict[str, Any] = {"jsonrpc": "2.0", "id": None, "allowed": False, "error": {"code": JSONRPC_ERR_PARSE, "message": "parse error"}}
         else:
-            out = lokahi_ops.decide(
+            decision = lokahi_ops.decide(
                 gw, lokahi_ops.DecideRequest.from_rpc(msg)
-            ).response
+            )
+            out = lokahi_ops.jsonrpc_response(decision)
         sys.stdout.write(json.dumps(out) + "\n")
         sys.stdout.flush()
     return 0

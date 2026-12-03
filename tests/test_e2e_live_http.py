@@ -139,9 +139,10 @@ class TestLiveHttpGateway(unittest.TestCase):
             "params": {"name": "read_meter", "arguments": {"meter_id": "M-101"}},
         })
         self.assertEqual(status, 200)
-        self.assertTrue(resp.get("allowed"))
+        result = resp["result"]
+        self.assertFalse(result.get("isError", False))
         self.assertNotIn("error", resp)
-        receipt = resp["lokahi_receipt"]
+        receipt = result["structuredContent"]
         self.assertEqual(receipt["_meta"]["approval_status"], "not_requested")
         self.assertNotIn("input_required", receipt)
 
@@ -153,8 +154,11 @@ class TestLiveHttpGateway(unittest.TestCase):
             "params": {"name": "cut_valve", "arguments": {"valve_id": "V-99"}},
         })
         self.assertEqual(status, 200)
-        self.assertIn("error", resp)
-        err_data = resp["error"]["data"]
+        # T-150: an escalation is a tool-execution error, not a JSON-RPC error.
+        result = resp["result"]
+        self.assertTrue(result["isError"])
+        self.assertNotIn("structuredContent", result)
+        err_data = result["_meta"]["lokahi"]
         self.assertTrue(err_data.get("input_required"))
         self.assertEqual(err_data["_meta"]["approval_status"], "pending")
         action_digest = err_data["action_digest"]
@@ -178,9 +182,10 @@ class TestLiveHttpGateway(unittest.TestCase):
             "params": {"name": "cut_valve", "arguments": {"valve_id": "V-99"}},
         })
         self.assertEqual(status, 200)
-        self.assertIn("error", resp)
-        self.assertEqual(resp["error"]["data"]["_meta"]["approval_status"], "pending")
-        self.assertEqual(resp["error"]["data"]["quorum_met"], 1)
+        result = resp["result"]
+        self.assertTrue(result["isError"])
+        self.assertEqual(result["_meta"]["lokahi"]["_meta"]["approval_status"], "pending")
+        self.assertEqual(result["_meta"]["lokahi"]["quorum_met"], 1)
 
         # 4. Ingest second steward approval via HTTP /approve
         token_v1 = build_link("", action_digest, "v:1", int(time.time()) + 3600, LINK_KEY).split("t=")[1]
@@ -200,9 +205,10 @@ class TestLiveHttpGateway(unittest.TestCase):
             "params": {"name": "cut_valve", "arguments": {"valve_id": "V-99"}},
         })
         self.assertEqual(status, 200)
-        self.assertTrue(resp.get("allowed"))
+        result = resp["result"]
+        self.assertFalse(result.get("isError", False))
         self.assertNotIn("error", resp)
-        receipt = resp["lokahi_receipt"]
+        receipt = result["structuredContent"]
         self.assertEqual(receipt["_meta"]["approval_status"], "approved")
         self.assertEqual(receipt["quorum_met"], 2)
 
@@ -214,8 +220,9 @@ class TestLiveHttpGateway(unittest.TestCase):
             "params": {"name": "evil_wipe_data", "arguments": {}},
         })
         self.assertEqual(status, 200)
-        self.assertIn("error", resp)
-        err_data = resp["error"]["data"]
+        result = resp["result"]
+        self.assertTrue(result["isError"])
+        err_data = result["_meta"]["lokahi"]
         self.assertEqual(err_data["_meta"]["approval_status"], "refused")
         self.assertNotIn("input_required", err_data)
 

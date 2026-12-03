@@ -454,7 +454,8 @@ class TestOffByDefault(unittest.TestCase):
                 return json.loads(out.getvalue().splitlines()[0])
 
             default, off, on = run([]), run(["--decisions", "off"]), run(["--decisions", "experimental"])
-        self.assertTrue(default["allowed"])
+        default_result = default["result"]
+        self.assertFalse(default_result.get("isError", False))
 
         # Two CLI runs that straddle a second boundary differ in the ledger
         # timestamp and in the hash sealed over it: `ledger_hash` is the digest of
@@ -469,10 +470,15 @@ class TestOffByDefault(unittest.TestCase):
                 return [without_volatile(v) for v in value]
             return value
 
-        self.assertEqual(without_volatile(default), without_volatile(off))
-        self.assertNotIn("decisions", default["lokahi_receipt"])
-        self.assertFalse(on["allowed"])
-        self.assertTrue(on["error"]["data"]["reasons"][0].startswith("decisions_tier:"))
+        self.assertEqual(
+            without_volatile(default_result["structuredContent"]),
+            without_volatile(off["result"]["structuredContent"]),
+        )
+        self.assertNotIn("decisions", default_result["structuredContent"])
+        self.assertTrue(on["result"]["isError"])
+        self.assertTrue(
+            on["result"]["_meta"]["lokahi"]["reasons"][0].startswith("decisions_tier:")
+        )
 
 
 class TestCorrections(unittest.TestCase):

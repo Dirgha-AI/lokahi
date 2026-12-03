@@ -392,7 +392,8 @@ class TestC3CLIFlows(unittest.TestCase):
             self.assertEqual(r.returncode, 0, r.stderr)
             self.assertNotIn("refusing to start", r.stderr)
             out = json.loads(r.stdout.strip())
-            self.assertTrue(out.get("allowed"), out)
+            self.assertNotIn("error", out)
+            self.assertFalse(out["result"].get("isError", False), out)
 
     def test_hmac_cli_still_works(self):
         with tempfile.TemporaryDirectory() as d:
@@ -414,7 +415,8 @@ class TestC3CLIFlows(unittest.TestCase):
             r = self._gate_one_call(d, key_file)
             self.assertEqual(r.returncode, 0, r.stderr)
             out = json.loads(r.stdout.strip())
-            self.assertTrue(out.get("allowed"), out)
+            self.assertNotIn("error", out)
+            self.assertFalse(out["result"].get("isError", False), out)
 
 
 # ---------------------------------------------------------------------------

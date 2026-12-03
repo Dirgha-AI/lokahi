@@ -319,16 +319,17 @@ def make_handler(
 
             try:
                 with decision_lock:
-                    result = lokahi_ops.decide(
+                    decision = lokahi_ops.decide(
                         gateway,
                         lokahi_ops.DecideRequest.from_rpc(message, consumer=consumer),
-                    ).response
+                    )
+                    result = lokahi_ops.jsonrpc_response(decision)
             except Exception as exc:  # noqa: BLE001 - the gateway already handles its own errors
                 bump("errors")
                 self._json(500, {"error": "gateway_failure", "detail": type(exc).__name__})
                 return
 
-            if isinstance(result, dict) and result.get("allowed") is False:
+            if not decision.allowed:
                 bump("refusals")
             else:
                 bump("decisions")

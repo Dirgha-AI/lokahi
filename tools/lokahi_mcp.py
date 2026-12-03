@@ -9,17 +9,19 @@ verification, compilation, ratification or conformance logic of its own.
     python tools/mcp_stdio_proxy.py --manifest m.json --key-file m.key \
         --mcp-surface fastmcp --transport http --http-listen 127.0.0.1:8787
 
-A FORBIDDEN is raised as a FastMCP `ToolError`, which the MCP SDK renders as a
-tool-execution error (`isError: true`, text in `content`, no
-`structuredContent`). It is never a JSON-RPC protocol error: a refusal is an
-answer from the tool, not a crashed server.
+A refusal is returned as a FastMCP `ToolResult` with `is_error=True`, which
+the MCP SDK renders as a tool-execution error (`isError: true`, text in
+`content`, no `structuredContent`). It is never a JSON-RPC protocol error: a
+refusal is an answer from the tool, not a crashed server. The same
+`lokahi_ops.tool_result` renderer produces the bytes for the legacy stdio and
+HTTP surfaces, so the convention cannot drift between transports.
 """
 from __future__ import annotations
 
 from typing import Any, Optional
 
 from fastmcp import FastMCP
-from fastmcp.exceptions import ToolError
+from fastmcp.tools import ToolResult
 
 import lokahi_ops as ops
 
@@ -56,7 +58,7 @@ def build_server(gateway, name: str = "lokahi") -> FastMCP:
         arguments: Optional[dict[str, Any]] = None,
         consumer: Optional[str] = None,
         now: Optional[float] = None,
-    ) -> dict[str, Any]:
+    ) -> ToolResult:
         """Evaluate one tool call against the signed policy."""
         result = ops.decide(
             gateway,
@@ -67,11 +69,13 @@ def build_server(gateway, name: str = "lokahi") -> FastMCP:
                 now=now,
             ),
         )
-        if result.verdict == "forbidden":
-            raise ToolError(_refusal_message("FORBIDDEN", result.reasons))
-        if result.verdict == "escalate":
-            raise ToolError(_refusal_message("ESCALATE", result.reasons))
-        return result.to_dict()
+        wire = ops.tool_result(result)
+        return ToolResult(
+            content=wire["content"],
+            structured_content=wire.get("structuredContent"),
+            meta=wire.get("_meta"),
+            is_error=bool(wire.get("isError")),
+        )
 
     @mcp.tool(name="receipt")
     def receipt_tool(
@@ -158,11 +162,6 @@ def build_server(gateway, name: str = "lokahi") -> FastMCP:
         return ops.conformance(ops.ConformanceRequest()).to_dict()
 
     return mcp
-
-
-def _refusal_message(verdict: str, reasons: list[str]) -> str:
-    detail = ",".join(reasons) if reasons else "no_reason"
-    return f"LOKAHI_{verdict}: {detail}"
 
 
 def serve(

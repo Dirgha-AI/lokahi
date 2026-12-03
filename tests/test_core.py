@@ -781,7 +781,14 @@ class TestGateway(unittest.TestCase):
                 sys.stdin = saved_stdin
             self.assertEqual(rc, 0)
             results = [json.loads(x) for x in out.getvalue().splitlines() if x.strip()]
-            self.assertEqual([r["allowed"] for r in results], [True, False, False])
+            # T-150: `tools/call` answers are MCP results, not JSON-RPC errors.
+            self.assertNotIn("error", results[0])
+            self.assertFalse(results[0]["result"].get("isError", False))
+            self.assertEqual(results[0]["result"]["structuredContent"]["verdict"], "compliant")
+            self.assertNotIn("error", results[1])
+            self.assertTrue(results[1]["result"]["isError"])
+            self.assertIn("LOKAHI_FORBIDDEN", results[1]["result"]["content"][0]["text"])
+            # A parse error is a genuine protocol error and stays one.
             self.assertEqual(results[2]["error"]["code"], mcp_stdio_proxy.JSONRPC_ERR_PARSE)
             with open(ledger_path, encoding="utf-8") as f:
                 self.assertEqual(len(f.read().splitlines()), 2)
