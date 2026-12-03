@@ -46,16 +46,19 @@ def _gateway():
     )
 
 
+_MISSING = object()
+
+
 def _is_error(result) -> bool:
-    value = getattr(result, "is_error", None)
-    if value is None:
+    value = getattr(result, "is_error", _MISSING)
+    if value is _MISSING:
         value = getattr(result, "isError", False)
     return bool(value)
 
 
 def _structured(result):
-    value = getattr(result, "structured_content", None)
-    if value is None:
+    value = getattr(result, "structured_content", _MISSING)
+    if value is _MISSING:
         value = getattr(result, "structuredContent", None)
     return value
 
