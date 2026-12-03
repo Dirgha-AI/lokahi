@@ -1158,6 +1158,19 @@ def main(argv: list[str] | None = None) -> int:
         help="Require a tool pin set; refuse to start without one (fail closed).",
     )
     parser.add_argument(
+        "--mcp-surface",
+        choices=["legacy", "fastmcp"],
+        default="legacy",
+        help="JSON-RPC response surface: 'legacy' keeps the v1 gateway envelope, "
+             "'fastmcp' serves the six operations as MCP tools (default: legacy).",
+    )
+    parser.add_argument(
+        "--transport",
+        choices=["stdio", "http"],
+        default="stdio",
+        help="Transport for --mcp-surface fastmcp (default: stdio).",
+    )
+    parser.add_argument(
         "--http-listen",
         help="Serve MCP Streamable HTTP on HOST:PORT instead of stdio (e.g. 127.0.0.1:8787).",
     )
@@ -1404,6 +1417,31 @@ def main(argv: list[str] | None = None) -> int:
         notifier=notifier,
         operator_roles=operator_roles,
     )
+    # FastMCP surface: the same operation set over stdio or Streamable HTTP.
+    if args.mcp_surface == "fastmcp":
+        try:
+            from lokahi_mcp import serve
+        except ImportError as exc:  # pragma: no cover - fastmcp is an optional extra
+            return refuse(f"MCP surface unavailable: {exc} (install lokahi[mcp])")
+        if args.transport == "stdio":
+            return serve(gw, transport="stdio")
+        if not args.http_listen:
+            return refuse("--transport http needs --http-listen HOST:PORT")
+        try:
+            from lokahi_http import HttpTransportError, parse_listen
+        except ImportError as exc:  # pragma: no cover
+            return refuse(f"HTTP transport unavailable: {exc}")
+        try:
+            host, port = parse_listen(args.http_listen)
+        except HttpTransportError as exc:
+            return refuse(str(exc))
+        if host not in ("127.0.0.1", "localhost", "::1"):
+            return refuse(
+                "the FastMCP HTTP surface has no authentication yet; "
+                "bind it to loopback and put an authenticating proxy in front of it"
+            )
+        return serve(gw, transport="http", host=host, port=port)
+
     # Streamable HTTP transport (R1-01), when requested.
     if args.http_listen:
         try:

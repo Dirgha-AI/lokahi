@@ -34,6 +34,10 @@ dependencies = []
 [project.optional-dependencies]
 signatures = ["cryptography>=42.0"]
 wasm = ["wasmtime>=15.0"]
+# The typed operation layer is stdlib-only; FastMCP is needed only by the
+# `--mcp-surface fastmcp` server. Kept optional so the core stays installable
+# air-gapped with nothing but Python.
+mcp = ["fastmcp>=2.12"]
 # Benchmark only: the published constraint-cost suite measured by
 # benchmarks/safety_gymnasium_runner.py. Never a runtime dependency.
 safety-gymnasium = ["safety-gymnasium>=1.0"]
