@@ -32,6 +32,8 @@ import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from typing import Any, Optional
 
+import lokahi_ops
+
 DEFAULT_PATH = "/mcp"
 MAX_BODY_BYTES = 1 * 1024 * 1024
 
@@ -317,10 +319,10 @@ def make_handler(
 
             try:
                 with decision_lock:
-                    if consumer is None:
-                        result = gateway.intercept(message)
-                    else:
-                        result = gateway.intercept(message, consumer=consumer)
+                    result = lokahi_ops.decide(
+                        gateway,
+                        lokahi_ops.DecideRequest.from_rpc(message, consumer=consumer),
+                    ).response
             except Exception as exc:  # noqa: BLE001 - the gateway already handles its own errors
                 bump("errors")
                 self._json(500, {"error": "gateway_failure", "detail": type(exc).__name__})

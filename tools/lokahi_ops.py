@@ -1,0 +1,480 @@
+# -*- coding: utf-8 -*-
+"""Transport-agnostic operation layer.
+
+Every Lokahi surface - the legacy JSON-RPC stdio proxy, the Streamable HTTP
+gateway, the FastMCP server, and the CLIs - is a thin adapter over the six
+functions in this module:
+
+    decide      evaluate one tool call against the signed policy
+    receipt     build an offline evidence bundle for one ledger entry
+    verify      verify a receipt bundle offline
+    compile     validate and compile a manifest into an enforced tool policy
+    ratify      count signed approvals for one action digest
+    conformance run the published conformance suite
+
+The functions have typed inputs and typed outputs and contain no transport
+code. A surface may serialise the result however its protocol requires; it may
+not re-implement the behaviour. That is the G1 duplication this module removes.
+"""
+from __future__ import annotations
+
+import time
+from dataclasses import dataclass, field
+from typing import TYPE_CHECKING, Any, Optional
+
+if TYPE_CHECKING:  # pragma: no cover - typing only, avoids a runtime import cycle
+    from mcp_stdio_proxy import LokahiMCPGateway
+
+
+COMPLIANT = "compliant"
+FORBIDDEN = "forbidden"
+ESCALATE = "escalate"
+PASSTHROUGH = "passthrough"
+
+
+class OperationError(ValueError):
+    """The operation input was malformed or named something that does not exist."""
+
+
+# ---------------------------------------------------------------------------
+# decide
+# ---------------------------------------------------------------------------
+
+@dataclass(frozen=True)
+class DecideRequest:
+    """A semantic tool call, or a complete JSON-RPC message for passthrough.
+
+    `tool`/`arguments` are the transport-neutral form. `message` exists so the
+    legacy JSON-RPC surfaces keep their exact previous behaviour for methods
+    other than `tools/call` without a second decision path.
+    """
+
+    tool: Optional[str] = None
+    arguments: dict[str, Any] = field(default_factory=dict)
+    request_id: Any = 1
+    now: Optional[float] = None
+    consumer: Optional[str] = None
+    message: Optional[dict[str, Any]] = None
+
+    @classmethod
+    def from_rpc(cls, message: dict[str, Any], *, now: float | None = None,
+                 consumer: str | None = None) -> "DecideRequest":
+        params = message.get("params") if isinstance(message, dict) else None
+        params = params if isinstance(params, dict) else {}
+        raw_tool = params.get("name")
+        return cls(
+            tool=raw_tool if isinstance(raw_tool, str) and raw_tool else None,
+            arguments=params.get("arguments", {}) if isinstance(params.get("arguments"), dict) else {},
+            request_id=message.get("id") if isinstance(message, dict) else None,
+            now=now,
+            consumer=consumer,
+            message=message,
+        )
+
+
+@dataclass(frozen=True)
+class DecideResult:
+    allowed: bool
+    verdict: str
+    reasons: list[str]
+    action_digest: str
+    ledger_seq: Optional[int]
+    ledger_hash: str
+    approval_status: str
+    response: dict[str, Any]
+
+    def to_dict(self) -> dict[str, Any]:
+        """The semantic result, safe to serialise for a non-JSON-RPC surface."""
+        return {
+            "allowed": self.allowed,
+            "verdict": self.verdict,
+            "reasons": list(self.reasons),
+            "action_digest": self.action_digest,
+            "ledger_seq": self.ledger_seq,
+            "ledger_hash": self.ledger_hash,
+            "approval_status": self.approval_status,
+        }
+
+
+def decide(gateway: "LokahiMCPGateway", request: DecideRequest) -> DecideResult:
+    """Evaluate one call through the configured gateway.
+
+    This is deliberately a wrapper, not a second implementation: all layers
+    (fail-secure, WASM pre-flight, manifest rules, consent, decisions tier,
+    ledger) stay in `LokahiMCPGateway.intercept`.
+    """
+    if request.message is not None:
+        message = request.message
+    elif request.tool is not None:
+        message = {
+            "jsonrpc": "2.0",
+            "id": request.request_id,
+            "method": "tools/call",
+            "params": {"name": request.tool, "arguments": request.arguments},
+        }
+    else:
+        raise OperationError("decide needs a tool name or a complete JSON-RPC message")
+
+    response = gateway.intercept(message, now=request.now, consumer=request.consumer)
+
+    if response.get("passthrough"):
+        return DecideResult(
+            allowed=True,
+            verdict=PASSTHROUGH,
+            reasons=[],
+            action_digest="",
+            ledger_seq=None,
+            ledger_hash="",
+            approval_status="not_requested",
+            response=response,
+        )
+
+    if response.get("allowed"):
+        data = response.get("lokahi_receipt") or {}
+    else:
+        data = (response.get("error") or {}).get("data") or {}
+
+    verdict = str(data.get("verdict") or (COMPLIANT if response.get("allowed") else FORBIDDEN))
+    meta = data.get("_meta") or {}
+    return DecideResult(
+        allowed=bool(response.get("allowed")),
+        verdict=verdict,
+        reasons=list(data.get("reasons") or []),
+        action_digest=str(data.get("action_digest") or meta.get("action_digest") or ""),
+        ledger_seq=data.get("ledger_seq"),
+        ledger_hash=str(data.get("ledger_hash") or ""),
+        approval_status=str(meta.get("approval_status") or "not_requested"),
+        response=response,
+    )
+
+
+# ---------------------------------------------------------------------------
+# receipt
+# ---------------------------------------------------------------------------
+
+@dataclass(frozen=True)
+class ReceiptRequest:
+    entries: list[dict[str, Any]]
+    seq: int
+    manifest: dict[str, Any]
+    approvals: list[dict[str, Any]] = field(default_factory=list)
+    action_digest: Optional[str] = None
+    pack_key: Optional[str] = None
+    created_at: Optional[float] = None
+
+
+@dataclass(frozen=True)
+class ReceiptResult:
+    format: str
+    seq: int
+    bundle: dict[str, Any]
+
+    def to_dict(self) -> dict[str, Any]:
+        return {"format": self.format, "seq": self.seq, "bundle": self.bundle}
+
+
+def receipt(request: ReceiptRequest) -> ReceiptResult:
+    """Build an offline evidence bundle for one ledger entry."""
+    from lokahi import Manifest, Signer
+    from lokahi_evidence import EVIDENCE_FORMAT, build_evidence
+
+    manifest = Manifest.from_dict(request.manifest)
+    pack_signer = Signer(request.pack_key.encode("utf-8")) if request.pack_key else None
+    bundle = build_evidence(
+        request.entries,
+        request.seq,
+        manifest,
+        approvals=request.approvals,
+        action_digest=request.action_digest,
+        pack_signer=pack_signer,
+        created_at=request.created_at,
+    )
+    return ReceiptResult(format=EVIDENCE_FORMAT, seq=request.seq, bundle=bundle)
+
+
+# ---------------------------------------------------------------------------
+# verify
+# ---------------------------------------------------------------------------
+
+@dataclass(frozen=True)
+class VerifyRequest:
+    bundle: dict[str, Any]
+    manifest_key: Optional[str] = None
+    validators: Optional[dict[str, str]] = None
+    pack_key: Optional[str] = None
+
+
+#: Checks that prove the record's internal integrity and its chain link.
+_CHAIN_CHECKS = frozenset({"decision hash", "chain link", "field consistency"})
+#: Checks that prove a signature over the record or its approvals.
+_SIGNATURE_CHECKS = frozenset({"manifest signature", "approval signatures", "pack signature"})
+#: A failed check here is evidence that the bundle was changed, not merely
+#: that the caller did not supply a key.
+_TAMPER_CHECKS = frozenset(
+    {"decision hash", "chain link", "field consistency", "approval binding", "approval signatures", "pack signature"}
+)
+
+
+@dataclass(frozen=True)
+class VerifyResult:
+    ok: bool
+    chain_valid: bool
+    signature_valid: bool
+    verdict: str
+    tampered: bool
+    checks: list[dict[str, Any]]
+
+    def to_dict(self) -> dict[str, Any]:
+        return {
+            "ok": self.ok,
+            "chain_valid": self.chain_valid,
+            "signature_valid": self.signature_valid,
+            "verdict": self.verdict,
+            "tampered": self.tampered,
+            "checks": list(self.checks),
+        }
+
+
+def verify(request: VerifyRequest) -> VerifyResult:
+    """Verify a receipt bundle offline and expose the four headline answers."""
+    from lokahi_evidence import verify_evidence
+
+    report = verify_evidence(
+        request.bundle,
+        manifest_key=request.manifest_key,
+        validators=request.validators,
+        pack_key=request.pack_key,
+    )
+    checks = list(report.checks)
+    by_name = {c["check"]: bool(c["passed"]) for c in checks}
+
+    chain_seen = [by_name[name] for name in _CHAIN_CHECKS if name in by_name]
+    signature_seen = [by_name[name] for name in _SIGNATURE_CHECKS if name in by_name]
+    tamper_seen = [by_name[name] for name in _TAMPER_CHECKS if name in by_name]
+
+    decision = request.bundle.get("decision") if isinstance(request.bundle, dict) else None
+    verdict = decision.get("verdict") if isinstance(decision, dict) else None
+
+    return VerifyResult(
+        ok=bool(report.ok),
+        chain_valid=bool(chain_seen) and all(chain_seen),
+        signature_valid=bool(signature_seen) and all(signature_seen),
+        verdict=str(verdict) if verdict else "unknown",
+        tampered=bool(tamper_seen) and not all(tamper_seen),
+        checks=checks,
+    )
+
+
+# ---------------------------------------------------------------------------
+# compile
+# ---------------------------------------------------------------------------
+
+@dataclass(frozen=True)
+class CompileRequest:
+    document: dict[str, Any]
+    manifest_key: Optional[str] = None
+    now: Optional[float] = None
+
+
+@dataclass(frozen=True)
+class CompileResult:
+    ok: bool
+    manifest: dict[str, Any]
+    tools: dict[str, Any]
+    tool_count: int
+    policy_digest: str
+    signed: bool
+    signature_valid: Optional[bool]
+    errors: list[str]
+
+    def to_dict(self) -> dict[str, Any]:
+        return {
+            "ok": self.ok,
+            "manifest": self.manifest,
+            "tools": self.tools,
+            "tool_count": self.tool_count,
+            "policy_digest": self.policy_digest,
+            "signed": self.signed,
+            "signature_valid": self.signature_valid,
+            "errors": list(self.errors),
+        }
+
+
+def compile(request: CompileRequest) -> CompileResult:
+    """Validate a manifest document and compile its enforced tool policy.
+
+    The returned `tools` table is what the gateway will actually enforce: the
+    normalised per-tool classes, argument mapping, stores/jurisdiction and
+    physical flags. `policy_digest` binds that table so a caller can pin it.
+    """
+    from lokahi import Manifest, digest, validate_tool_policy
+
+    errors: list[str] = []
+    try:
+        manifest = Manifest.from_dict(request.document)
+    except (TypeError, ValueError) as exc:
+        return CompileResult(False, {}, {}, 0, "", False, None, [str(exc)])
+
+    document = manifest.to_dict()
+    if manifest.signature:
+        document["signature"] = manifest.signature
+
+    if manifest.tools is None:
+        errors.append("no_tool_policy")
+        tools: dict[str, Any] = {}
+    else:
+        try:
+            validate_tool_policy(manifest.tools)
+            tools = manifest.tools
+        except ValueError as exc:
+            errors.append(f"invalid_tool_policy: {exc}")
+            tools = manifest.tools
+
+    signature_valid: Optional[bool] = None
+    if request.manifest_key is not None:
+        from lokahi_evidence import _load_manifest_verifier
+
+        try:
+            verifier = _load_manifest_verifier(request.manifest_key)
+            signature_valid = bool(manifest.verify(verifier))
+        except Exception as exc:  # noqa: BLE001 - an unreadable key is a failed check
+            errors.append(f"manifest_key: {type(exc).__name__}: {exc}")
+            signature_valid = False
+
+    policy_digest = digest(1, {"tools": tools})
+    return CompileResult(
+        ok=not errors,
+        manifest=document,
+        tools=tools,
+        tool_count=len(tools),
+        policy_digest=policy_digest,
+        signed=bool(manifest.signature),
+        signature_valid=signature_valid,
+        errors=errors,
+    )
+
+
+# ---------------------------------------------------------------------------
+# ratify
+# ---------------------------------------------------------------------------
+
+@dataclass(frozen=True)
+class RatifyRequest:
+    approvals: list[dict[str, Any]]
+    action_digest: str
+    approvers: dict[str, str]
+    required: int = 1
+    now: Optional[float] = None
+
+
+@dataclass(frozen=True)
+class RatifyResult:
+    ratified: bool
+    accepted: list[str]
+    rejected: list[dict[str, str]]
+    yes: int
+    no: int
+    required: int
+
+    def to_dict(self) -> dict[str, Any]:
+        return {
+            "ratified": self.ratified,
+            "accepted": list(self.accepted),
+            "rejected": list(self.rejected),
+            "yes": self.yes,
+            "no": self.no,
+            "required": self.required,
+        }
+
+
+def ratify(request: RatifyRequest) -> RatifyResult:
+    """Count signed approvals for one action digest using the engine's rules.
+
+    Signature checks, expiry, digest binding and nonce de-duplication are the
+    same code the gateway uses (`accept_approvals`); this operation only parses
+    transport-shaped records and reports accepted/rejected identities.
+    """
+    from lokahi import Approval, accept_approvals
+    from lokahi_evidence import _load_manifest_verifier
+
+    now = request.now if request.now is not None else time.time()
+    keyed: dict[str, Any] = {}
+    for operator, key in request.approvers.items():
+        try:
+            keyed[operator] = _load_manifest_verifier(key)
+        except Exception as exc:  # noqa: BLE001 - a bad key rejects that approver
+            keyed[operator] = None
+
+    records: list[Any] = []
+    rejected: list[dict[str, str]] = []
+    for raw in request.approvals:
+        try:
+            approval = Approval.from_dict(raw)
+        except (TypeError, ValueError) as exc:
+            rejected.append({"operator": str(raw.get("operator", "?")), "reason": f"malformed: {exc}"})
+            continue
+        if keyed.get(approval.operator) is None:
+            rejected.append({"operator": approval.operator, "reason": "no_verification_key"})
+            continue
+        records.append(approval)
+
+    consents = accept_approvals(records, keyed, request.action_digest, now)
+    accepted = [c.operator for c in consents]
+    accepted_set = set(accepted)
+    for approval in records:
+        if approval.operator not in accepted_set:
+            rejected.append({"operator": approval.operator, "reason": "not_accepted"})
+
+    yes = sum(1 for c in consents if c.decision == "yes")
+    no = sum(1 for c in consents if c.decision == "no")
+    return RatifyResult(
+        ratified=len(accepted) >= int(request.required),
+        accepted=accepted,
+        rejected=rejected,
+        yes=yes,
+        no=no,
+        required=int(request.required),
+    )
+
+
+# ---------------------------------------------------------------------------
+# conformance
+# ---------------------------------------------------------------------------
+
+@dataclass(frozen=True)
+class ConformanceRequest:
+    pass
+
+
+@dataclass(frozen=True)
+class ConformanceResult:
+    ok: bool
+    passed: int
+    total: int
+    results: list[dict[str, Any]]
+
+    def to_dict(self) -> dict[str, Any]:
+        return {
+            "ok": self.ok,
+            "passed": self.passed,
+            "total": self.total,
+            "results": list(self.results),
+        }
+
+
+def conformance(request: ConformanceRequest | None = None) -> ConformanceResult:
+    """Run the published in-process conformance suite."""
+    from conformance import Suite, run_in_process
+
+    suite = Suite()
+    run_in_process(suite)
+    results = [
+        {"name": item.name, "passed": bool(item.passed), "detail": item.detail}
+        for item in suite.results
+    ]
+    return ConformanceResult(
+        ok=suite.passed == len(suite.results),
+        passed=suite.passed,
+        total=len(suite.results),
+        results=results,
+    )

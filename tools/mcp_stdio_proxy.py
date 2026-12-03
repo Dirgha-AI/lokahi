@@ -66,6 +66,7 @@ from lokahi import (  # noqa: E402
     manifest_status,
     validate_tool_policy,
 )
+import lokahi_ops  # noqa: E402 - the transport-agnostic operation layer
 
 # Engine verdicts that arise purely from its fixed three-vote quorum. When a
 # manifest declares its own threshold, the consent framework owns the quorum
@@ -1469,7 +1470,9 @@ def main(argv: list[str] | None = None) -> int:
         except ValueError:
             out: dict[str, Any] = {"jsonrpc": "2.0", "id": None, "allowed": False, "error": {"code": JSONRPC_ERR_PARSE, "message": "parse error"}}
         else:
-            out = gw.intercept(msg)
+            out = lokahi_ops.decide(
+                gw, lokahi_ops.DecideRequest.from_rpc(msg)
+            ).response
         sys.stdout.write(json.dumps(out) + "\n")
         sys.stdout.flush()
     return 0
