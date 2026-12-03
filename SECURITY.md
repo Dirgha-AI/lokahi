@@ -46,7 +46,8 @@ These are documented boundaries, stated here so a report does not repeat them:
 - **The gate is not OS sandboxing.** It decides on tool requests and can proxy
   MCP traffic; it does not inspect arbitrary downstream side effects.
 - **The learned decisions tier and the VLA gate are experimental** and excluded
-  from the safety claim. See the "Current limits" section of [`README.md`](README.md).
+  from the safety claim. See [`BUGS.md`](BUGS.md) for the open limits and the
+  defects that have been fixed.
 
 ## Supported versions
 

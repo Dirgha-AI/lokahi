@@ -25,17 +25,19 @@ rustup target add wasm32-unknown-unknown
 
 ## Run the tests
 
-CI installs `pytest`, `cryptography`, `wasmtime` and `numpy`, then runs:
+CI installs `pytest`, `cryptography`, `wasmtime`, `numpy` and `hypothesis`, then runs:
 
 ```bash
 python -m pytest tests -q
 ```
 
-A green run in this tree is **815 collected: 806 passed, 9 skipped, 0 failed**.
-CI asserts at least 757 tests are collected before it runs them, so a test file
-that disappears fails the job. The 9 skips are conditional on optional modules
-(`cryptography`, `lokahi_consent`, `lokahi_failsecure`/`lokahi_webxr`) or the
-compiled WASM module.
+A green run has no failures; the exact collected/passed/skipped counts live in
+the generated [`STATUS.md`](STATUS.md), because they change with the tree and
+with what the box has installed. CI asserts a minimum collected count before it
+runs the suite, so a test file that disappears fails the job. Skips are
+conditional on optional modules (`cryptography`, `lokahi_consent`,
+`lokahi_failsecure`/`lokahi_webxr`) or the compiled WASM module, and each one
+names its reason.
 
 ## What a change needs
 
