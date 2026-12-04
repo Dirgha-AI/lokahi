@@ -264,6 +264,19 @@ def _normalize_tools(tools: dict) -> dict:
     return out
 
 
+def _normalize_sequence(sequence: dict) -> dict:
+    """Canonical form for the signed sequence budget.
+
+    Top-level keys sort; the `tools` list sorts by name so two manifests that
+    mean the same thing hash to the same bytes. Nested numbers are left as
+    written; they are already JSON scalars and the canonicaliser handles them.
+    """
+    out = dict(sorted(sequence.items()))
+    if isinstance(out.get("tools"), (list, tuple)):
+        out["tools"] = sorted(str(tool) for tool in out["tools"])
+    return out
+
+
 @dataclass
 class Manifest:
     node: str
@@ -280,6 +293,7 @@ class Manifest:
     approval_window_seconds: int | None = None  # v0.1.3: how long an approval round stays open
     consent_threshold: dict | None = None  # v1.0: {"m": 2, "n": 3} per-manifest consent threshold
     physical_vla: dict | None = None  # v1.4: VLA gate bounds (see lokahi.vla.physical_manifest)
+    sequence: dict | None = None       # v1.4: signed sliding-window budget (see lokahi_temporal)
 
     REQUIRED = (
         "node",
@@ -320,6 +334,12 @@ class Manifest:
         # makes a signed manifest a suggestion rather than a bound.
         if self.physical_vla is not None:
             d["physical_vla"] = dict(sorted(self.physical_vla.items()))
+        # v1.4: the stateful sequence budget is signed with the manifest for the
+        # same reason as the VLA bounds: a limit the signature never covered is
+        # a suggestion, not a bound. Only present when set, so older manifests
+        # keep their exact canonical bytes.
+        if self.sequence is not None:
+            d["sequence"] = _normalize_sequence(self.sequence)
         return d
 
     def sign(self, signer: Signer) -> "Manifest":
@@ -361,6 +381,9 @@ class Manifest:
             physical_vla=(
                 dict(data["physical_vla"]) if data.get("physical_vla") is not None else None
             ),
+            sequence=(
+                dict(data["sequence"]) if data.get("sequence") is not None else None
+            ),
         )
 
 
@@ -391,6 +414,7 @@ class Consent:
     agents: int = 1                    # how many agents that operator runs
     decision: str = "pending"          # yes | no | pending
     bound_action_digest: str = ""      # optional SHA-256 digest binding vote to (manifest, action)
+    approval_nonce: str = ""           # v1.4: approval nonce, for ledger-level single use
 
 
 def compute_action_digest(manifest: Manifest, action: Action, round_nonce: str = "") -> str:
@@ -497,7 +521,15 @@ def accept_approvals(
         if signer is None or not ap.verify(signer) or ap.expired(now):
             continue
         seen_nonces.add(ap.nonce)
-        accepted.append(Consent(ap.operator, ap.node, decision=ap.decision, bound_action_digest=action_digest))
+        accepted.append(
+            Consent(
+                ap.operator,
+                ap.node,
+                decision=ap.decision,
+                bound_action_digest=action_digest,
+                approval_nonce=ap.nonce,
+            )
+        )
     return accepted
 
 

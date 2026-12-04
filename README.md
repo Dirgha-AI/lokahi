@@ -28,7 +28,8 @@ The name comes from the Hawaiian word *lōkahi*, meaning unity or agreement: irr
                  │  • Signed Manifest Capability Check          │
                  │  • Data Boundary & Residency Enforcement     │
                  │  • Ed25519 Multi-Party Consent Quorum        │
-                 │  • Sliding-Window Emergency Exception Budget │
+                 │  • Sliding-Window Sequence Ledger            │
+                 │    (velocity, approval-once, replay)         │
                  └──────────────────────┬───────────────────────┘
                                         │
                         ┌───────────────┴───────────────┐

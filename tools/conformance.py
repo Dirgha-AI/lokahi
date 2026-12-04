@@ -107,6 +107,23 @@ def base_manifest(**over) -> Manifest:
                 "physical": True,
                 "args": {"contact_force_n": None, "cartesian_velocity_ms": None, "waypoint_m": None},
             },
+            "pay_invoice": {
+                "class": "write",
+                "args": {"meter_id": "meter_id", "amount_usd": ""},
+            },
+            "wire_transfer": {
+                "class": "irreversible",
+                "args": {"meter_id": "meter_id", "amount_usd": ""},
+            },
+        },
+        sequence={
+            "window_seconds": 86400,
+            "tools": ["pay_invoice", "wire_transfer"],
+            "amount_arg": "amount_usd",
+            "amount_cap": 5000,
+            "max_calls": 10,
+            "on_exceed": "clamp",
+            "approval_once": True,
         },
     )
     for k, v in over.items():
@@ -245,7 +262,9 @@ def run_in_process(suite: Suite) -> None:
     observed = [{"name": "read_meter", "description": "read", "inputSchema": {"type": "object"}},
                 {"name": "cutoff_water_valve", "description": "cut", "inputSchema": {"type": "object"}},
                 {"name": "send_to_cloud", "description": "send", "inputSchema": {"type": "object"}},
-                {"name": "move_robot", "description": "move", "inputSchema": {"type": "object"}}]
+                {"name": "move_robot", "description": "move", "inputSchema": {"type": "object"}},
+                {"name": "pay_invoice", "description": "pay", "inputSchema": {"type": "object"}},
+                {"name": "wire_transfer", "description": "wire", "inputSchema": {"type": "object"}}]
     pins = build_pin_set(observed, manifest, "conformance", signer, now=NOW)
     gw_pins = LokahiMCPGateway(manifest, signer, approvers={}, approval_store=ApprovalStore(),
                                tool_pins=pins)
@@ -304,6 +323,78 @@ def run_in_process(suite: Suite) -> None:
     bundle = build_evidence(gw_ledger.ledger.entries, 0, manifest)
     suite.check("evidence pack verifies offline", lambda: verify_evidence(
         bundle, manifest_key=MANIFEST_KEY.decode()).ok)
+
+    # --- stateful sequence dimension (M2-temporal) ------------------------
+    from lokahi_temporal import TemporalLedger
+
+    g_seq = gw()
+    seq_responses = []
+    for index in range(3):
+        seq_responses.append(g_seq.intercept(
+            call("pay_invoice", {"meter_id": "M-1", "amount_usd": 2000}, 100 + index),
+            now=NOW,
+        ))
+    suite.check("three $2k calls cannot exceed a $5k window cap", lambda: (
+        all(response.get("allowed") for response in seq_responses)
+        and seq_responses[2]["lokahi_receipt"]["sequence_verdict"] == "CLAMPED"
+        and seq_responses[2]["forwarded_request"]["params"]["arguments"]["amount_usd"] == 1000.0
+        and sum(
+            entry["sequence"]["executed"]["amount_usd"]
+            for entry in g_seq.ledger.entries
+            if entry.get("verdict") == "compliant" and isinstance(entry.get("sequence"), dict)
+        ) == 5000.0
+    ))
+
+    replay_report = TemporalLedger.from_manifest(manifest).replay(
+        g_seq.ledger.entries, manifest.node
+    )
+    suite.check("the sequence replays to the same verdicts and total", lambda: (
+        replay_report.ok
+        and replay_report.verdicts == ["ALLOW", "ALLOW", "CLAMPED"]
+        and replay_report.total_executed == 5000.0
+    ))
+
+    exhausted = g_seq.intercept(
+        call("pay_invoice", {"meter_id": "M-1", "amount_usd": 1}, 104), now=NOW
+    )
+    suite.check("an exhausted window refuses the next call", lambda: (
+        not exhausted.get("allowed")
+        and "sequence_cap_exceeded:amount_usd" in reasons_of(exhausted)
+    ))
+
+    g_unmeasured = gw()
+    unmeasured = g_unmeasured.intercept(
+        call("pay_invoice", {"meter_id": "M-1", "amount_usd": "2000"}), now=NOW
+    )
+    suite.check("an unmeasurable amount is refused, not treated as zero", lambda: (
+        not unmeasured.get("allowed")
+        and "sequence_amount_unmeasurable:amount_usd" in reasons_of(unmeasured)
+    ))
+
+    replay_store = ApprovalStore()
+    replay_approvers = {f"replay:{index}": Signer(key) for index, key in enumerate((b"replay-approver-0-000000000000", b"replay-approver-1-000000000000", b"replay-approver-2-000000000000"))}
+    g_replay = LokahiMCPGateway(
+        manifest, signer, approvers=replay_approvers, approval_store=replay_store
+    )
+    replay_request = call("wire_transfer", {"meter_id": "M-1", "amount_usd": 2000}, 200)
+    pending = g_replay.intercept(replay_request, now=NOW)
+    replay_digest = digest_of(pending)
+    for index, (operator, approver) in enumerate(sorted(replay_approvers.items())):
+        replay_store.add(Approval(
+            operator, f"replay-node-{index}", "yes", replay_digest,
+            "2030-01-01T00:00:00Z", f"replay-nonce-{index}",
+        ).sign(approver))
+    approved = g_replay.intercept(replay_request, now=NOW + 1)
+    suite.check("an irreversible call with fresh approvals is allowed",
+                lambda: approved.get("allowed"))
+    replayed = g_replay.intercept(replay_request, now=NOW + 2)
+    suite.check("a consumed decision or approval cannot replay", lambda: (
+        not replayed.get("allowed")
+        and any(
+            reason.startswith("decision_replayed") or reason.startswith("approval_replayed")
+            for reason in reasons_of(replayed)
+        )
+    ))
 
     # --- canonical compatibility ------------------------------------------
     legacy = Manifest(

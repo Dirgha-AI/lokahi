@@ -67,6 +67,11 @@ from lokahi import (  # noqa: E402
     validate_tool_policy,
 )
 import lokahi_ops  # noqa: E402 - the transport-agnostic operation layer
+from lokahi_temporal import (  # noqa: E402 - stateful sequence dimension
+    CLAMPED as TEMPORAL_CLAMPED,
+    FORBIDDEN as TEMPORAL_FORBIDDEN,
+    TemporalLedger,
+)
 
 # Engine verdicts that arise purely from its fixed three-vote quorum. When a
 # manifest declares its own threshold, the consent framework owns the quorum
@@ -489,6 +494,14 @@ class LokahiMCPGateway:
                 validate_tool_policy(manifest.tools)
             except ValueError:
                 self._policy_error = "invalid_tool_policy"
+        # Stateful sequence dimension. A malformed signed budget refuses every
+        # call rather than silently behaving as if no budget was declared.
+        try:
+            self.temporal = TemporalLedger.from_manifest(manifest)
+            self._sequence_error: str | None = None
+        except Exception as exc:  # noqa: BLE001 - an unreadable budget refuses, never defaults
+            self.temporal = None
+            self._sequence_error = f"{type(exc).__name__}: {exc}"
 
     def authorize_approval(self, operator: str) -> tuple[bool, str]:
         """Apply configured role authorization before accepting an approval."""
@@ -511,9 +524,12 @@ class LokahiMCPGateway:
         extra: dict[str, Any] | None = None,
     ) -> dict[str, Any]:
         msg_id = rpc_msg.get("id") if isinstance(rpc_msg, dict) else None
+        extra = dict(extra or {})
+        forwarded = extra.pop("forwarded_request", rpc_msg)
         evidence_extra = {}
-        if extra and isinstance(extra.get("action_digest"), str):
-            evidence_extra["action_digest"] = extra["action_digest"]
+        for key in ("action_digest", "sequence", "approval_fingerprints"):
+            if extra.get(key) is not None:
+                evidence_extra[key] = extra[key]
         entry = self.ledger.append(decision, action, self.manifest, ts=now, extra=evidence_extra)
         if self.ledger_path:
             append_ledger_line(self.ledger_path, entry)
@@ -599,7 +615,7 @@ class LokahiMCPGateway:
                 "id": msg_id,
                 "allowed": True,
                 "lokahi_receipt": data,
-                "forwarded_request": rpc_msg,
+                "forwarded_request": forwarded,
             }
         err_code = JSONRPC_ERR_FORBIDDEN if decision.verdict == FORBIDDEN else JSONRPC_ERR_ESCALATE
         return {
@@ -794,6 +810,8 @@ class LokahiMCPGateway:
 
         if self._policy_error:
             return self._deny(rpc_msg, base, now, [self._policy_error])
+        if self._sequence_error:
+            return self._deny(rpc_msg, base, now, [f"invalid_sequence_policy:{self._sequence_error}"])
         policy = self.manifest.tools.get(tool_name)
         if policy is None:
             return self._deny(rpc_msg, base, now, [f"tool_not_in_manifest:{tool_name}"])
@@ -823,6 +841,45 @@ class LokahiMCPGateway:
             stores_in=list(policy.get("stores_in", [])),
             physical_params=physical_params,
         )
+
+        # --------------------------------------------------------------
+        # Stateful sequence dimension. It reads the ledger's allowed entries
+        # before the current decision, so three $2k calls cannot pass a $5k
+        # window just because each one is individually under the cap. It runs
+        # before approvals open: a call that cannot fit should not ask a human
+        # to approve it. A CLAMPED result rewrites only the forwarded call;
+        # the approval digest stays bound to what the human reviewed.
+        # --------------------------------------------------------------
+        temporal = None
+        sequence_active = (
+            self.temporal is not None
+            and self.temporal.config is not None
+            and self.temporal.config.in_scope(tool_name)
+        )
+        forwarded_arguments = arguments
+        if sequence_active:
+            temporal = self.temporal.admit(
+                self.ledger.entries, tool_name, arguments, now, self.manifest.node
+            )
+            if temporal.verdict == TEMPORAL_FORBIDDEN:
+                return self._record(
+                    rpc_msg,
+                    Decision(
+                        FORBIDDEN,
+                        list(temporal.reasons),
+                        actuator_interlock=self._hold,
+                    ),
+                    action,
+                    now,
+                    extra={
+                        "sequence": temporal.ledger_record(),
+                        "sequence_verdict": temporal.verdict,
+                    },
+                )
+            if temporal.verdict == TEMPORAL_CLAMPED and temporal.amount_arg:
+                forwarded_arguments = dict(arguments)
+                forwarded_arguments[temporal.amount_arg] = temporal.executed[temporal.amount_arg]
+
         nonce = call_nonce(tool_name, arguments)
         digest = compute_action_digest(self.manifest, action, nonce)
 
@@ -859,6 +916,33 @@ class LokahiMCPGateway:
                     self.approval_store.load(), self.approvers, digest, now
                 )
 
+        approval_fingerprints = self._approval_fingerprints(digest, consents, consent_result)
+        if temporal is not None:
+            replay_reasons = self.temporal.check_replay(
+                self.ledger.entries,
+                self.manifest.node,
+                digest,
+                approval_fingerprints,
+                require_quorum=(not action.reversible) or action.population_affecting,
+            )
+            if replay_reasons:
+                return self._record(
+                    rpc_msg,
+                    Decision(
+                        FORBIDDEN,
+                        replay_reasons,
+                        actuator_interlock=self._hold,
+                    ),
+                    action,
+                    now,
+                    extra={
+                        "action_digest": digest,
+                        "sequence": temporal.ledger_record(),
+                        "sequence_verdict": temporal.verdict,
+                        "approval_fingerprints": list(approval_fingerprints),
+                    },
+                )
+
         # The 15-rule engine ALWAYS runs. Consent cannot bypass a safety rule;
         # merge_threshold_consent() enforces the precedence.
         decision = evaluate(
@@ -877,6 +961,14 @@ class LokahiMCPGateway:
             self.pending.pop(digest, None)  # a refusal or approval closes this round
 
         extra: dict[str, Any] = {"action_digest": digest}
+        if temporal is not None:
+            extra["sequence"] = temporal.ledger_record()
+            extra["sequence_verdict"] = temporal.verdict
+            if temporal.verdict == TEMPORAL_CLAMPED:
+                forwarded = json.loads(json.dumps(rpc_msg))
+                if isinstance(forwarded.get("params"), dict):
+                    forwarded["params"]["arguments"] = forwarded_arguments
+                extra["forwarded_request"] = forwarded
         if decision.verdict == ESCALATE and closes is not None:
             extra["approval_window_closes"] = closes
         if consent_result is not None:
@@ -887,9 +979,34 @@ class LokahiMCPGateway:
                 "yes_operators": consent_result.yes_operators,
                 "no_operators": consent_result.no_operators,
             }
+        if decision.verdict == COMPLIANT and approval_fingerprints:
+            extra["approval_fingerprints"] = list(approval_fingerprints)
         if self.decision_tier is not None and decision.verdict == COMPLIANT:
             decision, extra["decisions"] = self._apply_decision_tier(decision, tool_name, arguments, policy, action)
         return self._record(rpc_msg, decision, action, now, extra)
+
+    def _approval_fingerprints(
+        self, digest: str, consents: list[Consent], consent_result: Any
+    ) -> list[str]:
+        """Identify the approvals that this decision would consume.
+
+        The fingerprint is `operator:nonce`, which is stable across retries and
+        unique per signed approval. Threshold consent reports only operators,
+        so the approvals themselves are read from the store the agent cannot
+        write. A nonce recorded on an earlier *allowed* entry is spent.
+        """
+        fingerprints: set[str] = set()
+        for consent in consents:
+            nonce = getattr(consent, "approval_nonce", "")
+            if nonce:
+                fingerprints.add(f"{consent.operator}:{nonce}")
+        for approval in self.approval_store.load():
+            if approval.action_digest != digest:
+                continue
+            if consent_result is not None and approval.operator not in consent_result.yes_operators:
+                continue
+            fingerprints.add(f"{approval.operator}:{approval.nonce}")
+        return sorted(fingerprints)
 
     def _apply_decision_tier(
         self, decision: Decision, tool_name: str, arguments: dict, policy: dict, action: Action

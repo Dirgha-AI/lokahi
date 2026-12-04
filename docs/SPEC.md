@@ -20,6 +20,7 @@ A node publishes one signed JSON document. The fields below are required unless 
 | `physical_envelope` | object (optional) | Embodied robotics bounds (`max_contact_force_n`, `max_joint_torque_nm`, `max_tendon_tension_n`, `max_cartesian_velocity_ms`, `workspace_bounds_m`, `timeout_interlock_mode`) |
 | `tools` | object (optional, v0.1.3) | Per-tool policy, required by the MCP filter. Each entry has `class` (`read`, `write`, `irreversible`) and `args` (argument name → the `informational` feature it reveals, or `null`). Optional keys are `stores_in`, `jurisdiction`, `population_affecting`, and `physical` |
 | `approval_window_seconds` | integer (optional, v0.1.3) | How long an approval round stays open before Rule 14 refuses the call (default 900) |
+| `sequence` | object (optional, v1.4) | Signed sliding-window budget enforced across decisions: `window_seconds`, `tools`, `amount_arg`, `amount_cap`, `max_calls`, `on_exceed` (`refuse` or `clamp`), `approval_once`. See [TEMPORAL_LEDGER.md](TEMPORAL_LEDGER.md) |
 
 Canonical JSON (RFC 8785 JCS subset) requires sorted keys, whitespace stripping (separators `(",", ":")`), and UTF-8 encoding. Any manifest that fails to parse, fails verification, or carries an unreadable or timezone-naive expiry is treated as expired.
 
@@ -117,6 +118,33 @@ An optional learned layer after the filter. It is inactive unless the caller pas
 
 A tier escalation doesn't open an approval window, so signed approvals can't clear it. A person has to act outside the gate. The model is plain JSON (`tools/decisions/model.json`) read by standard-library code.
 
+## 3c. Stateful sequence dimension (v1.4, `sequence`)
+
+The 15 rules decide one action at a time. The signed `sequence` section closes
+the gap where an agent splits a refused $5,000 action into three allowed
+$2,000 actions:
+
+1. **The window is read from the ledger.** Before a decision, the gate sums the
+   `executed` amount of every `compliant` entry for the same node and tool
+   inside `window_seconds`, and counts those calls. Refusals and escalations
+   spend nothing.
+2. **The three verdicts.** `ALLOW` fits; `CLAMPED` executes a reduced amount
+   and returns the rewritten `forwarded_request`; `FORBIDDEN`
+   (`sequence_cap_exceeded`, `sequence_calls_exceeded`) refuses. `on_exceed:
+   "refuse"` disables clamping.
+3. **Unmeasurable is a refusal.** A missing, non-numeric, non-finite, boolean
+   or negative amount is `sequence_amount_unmeasurable:<arg>`. An in-scope
+   allowed entry whose amount was never recorded is
+   `sequence_history_unmeasurable:<tool>`. Neither is treated as zero.
+4. **Approval-once and replay.** An executed irreversible digest is
+   `decision_replayed`; an approval `operator:nonce` already on an allowed
+   entry is `approval_replayed`.
+5. **Replay is an audit claim.** `TemporalLedger.replay()` recomputes the
+   verdict sequence and totals from the ordered chain. The hash chain catches
+   edits; the replay catches a budget disagreement.
+6. **The budget is signed.** Editing `sequence` invalidates the manifest, and
+   an unreadable section refuses every call with `invalid_sequence_policy`.
+
 ## 4. Hash-Chained Audit Ledger
 
 Each decision commits to the previous entry's SHA-256 hash:
@@ -125,6 +153,11 @@ seq, ts, node, requester, tool, verdict, reasons,
 quorum_required, quorum_met, prev, hash
 ```
 `hash = sha256(canonical(entry without hash))`. Any retroactive edit, deletion, or reordering breaks the chain from that index onward.
+
+v1.4 entries may also carry `action_digest`, `sequence` (the measured
+`requested`/`executed`/`used_before` record) and `approval_fingerprints`
+(`operator:nonce`). These fields are absent on older entries, which keep their
+original canonical bytes and still verify.
 
 ## 5. Open Questions
 
