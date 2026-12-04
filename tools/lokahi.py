@@ -44,7 +44,7 @@ from dataclasses import dataclass, field, replace
 from decimal import Decimal
 from typing import Any, Callable, Iterable, Mapping, Sequence
 
-__version__ = "1.3.1"
+__version__ = "1.3.2"
 
 COMPLIANT = "compliant"
 ESCALATE = "escalate"

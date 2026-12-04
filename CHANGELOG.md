@@ -1,5 +1,18 @@
 # Changelog
 
+## v1.3.2 (2026-12-04): documentation and verification release
+
+Documentation and verification release. The README is now stable marketing and
+architecture copy; volatile facts live in generated `STATUS.md`, a dedicated
+`BUGS.md` bugs changelog, and `CHANGELOG.md`.
+
+### Changed
+- README no longer carries versions, test counts or bug lists; it links to the
+  generated status report and bugs changelog.
+- Version-consistency test inverted: README must state no version, while
+  `pyproject.toml`, `lokahi.__version__` and the newest dated changelog entry
+  still agree.
+
 Newest first. Version numbers are monotonic, so a gap in this list means nothing
 was ever tagged with that number. Every entry states what the release does
 **not** do, because that is the part an auditor reads first.
