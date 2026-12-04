@@ -52,22 +52,15 @@ jobs:
         test "$total" -ge 757 || { echo "only $total tests collected, expected at least 757"; exit 1; }
         test "$vla" -ge 353 || { echo "only $vla VLA tests collected, expected at least 353"; exit 1; }
 
-    # The suite is 884 tests COLLECTED. The pass/skip split moves with what the
-    # box can do, which is why two honest runs report different numbers:
+    # The collected count and the pass/skip split move with the tree and with what
+    # the box can do, so no number is repeated here: STATUS.md is generated from a
+    # real run by tools/status_report.py, and the floors asserted above are the
+    # only counts CI promises. Quote those floors, not a remembered total.
     #
-    #   this runner                              872 passed, 12 skipped
-    #   a box with the compiled WASM pre-flight  879 passed,  5 skipped
-    #
-    # Measured 2026-12-03 at 892b94d. The 12 skips here are 7 for the compiled WASM
-    # module - cargo is not on the runner, so tools/wasm_preflight is never built (4
-    # in test_audit_regressions, 3 in test_wasm_bridge_fuzz) - and 5 for optional
-    # extras the box does not have (2 safe-control-gym, which has no PyPI
-    # distribution, and 3 safety-gymnasium). Neither group is a failure; both name
-    # their reason.
-    #
-    # Quote "884 collected, 872 passing on a clean Linux checkout without cargo or
-    # the optional gym extras" rather than a bare 872, so the number is
-    # reproducible. Reproduce exactly with:
+    # A skip is not a failure: the conditional skips are either the compiled WASM
+    # module (cargo is not on this runner, so tools/wasm_preflight is never built)
+    # or optional extras (safe-control-gym has no PyPI distribution, and
+    # safety-gymnasium is not installed). Each skip names its reason. Reproduce:
     #   cd lokahi && python3 -m pytest tests -q -p no:cacheprovider
     # -p no:cacheprovider keeps the run from writing .pytest_cache into the tree.
     - name: Run the suite

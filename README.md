@@ -10,7 +10,9 @@ Lokahi is the deterministic control layer of that harness. It sits between an AI
 
 If a manifest is unsigned, a key is missing, or an approval window expires without human consent, **the action is refused**.
 
-**Status:** v1.3.1 (Apache-2.0; the core rule engine has zero runtime dependencies, the Ed25519 and consent paths need `pip install "lokahi[signatures]"`; `python -m pytest tests -q` collects 815 tests — 806 passed, 9 skipped, 0 failed — and CI asserts at least 757 collected). Ships the four-layer deterministic cascade (WASM pre-flight, 15-rule policy engine, m-of-n Ed25519 consent with local RBAC, and fail-secure handoff), RFC 8785 canonical JSON v2 digests, and the Vision-Language-Action (`lokahi.vla`) physical-envelope gate. Part of the [Dirgha Suite](https://github.com/Dirgha-AI) alongside [`Dirgha`](https://github.com/Dirgha-AI/dirgha), [`Arniko`](https://github.com/Dirgha-AI/arniko), and [`Abundance`](https://github.com/Dirgha-AI/abundance). Contact: [`hello@dirgha.ai`](mailto:hello@dirgha.ai). See [`docs/QUICKSTART.md`](docs/QUICKSTART.md) to get running in five minutes.
+**Status:** Apache-2.0. The core rule engine has zero runtime dependencies; the Ed25519 and consent paths need `pip install "lokahi[signatures]"`. Test counts and the commit they were measured at are in the generated [`STATUS.md`](STATUS.md); known limits and fixed defects are in [`BUGS.md`](BUGS.md); releases are in [`CHANGELOG.md`](CHANGELOG.md).
+
+Ships the four-layer deterministic cascade (WASM pre-flight, policy engine, m-of-n Ed25519 consent with local RBAC, and fail-secure handoff), RFC 8785 canonical JSON v2 digests, and the Vision-Language-Action (`lokahi.vla`) physical-envelope gate. Part of the [Dirgha Suite](https://github.com/Dirgha-AI) alongside [`Dirgha`](https://github.com/Dirgha-AI/dirgha), [`Arniko`](https://github.com/Dirgha-AI/arniko), and [`Abundance`](https://github.com/Dirgha-AI/abundance). Contact: [`hello@dirgha.ai`](mailto:hello@dirgha.ai). See [`docs/QUICKSTART.md`](docs/QUICKSTART.md) to get running in five minutes.
 
 The learned decisions tier is **experimental and excluded from the safety guarantee** (see [`docs/decisions/CHARTER.md`](docs/decisions/CHARTER.md)); enforcement comes from the deterministic rules and the Ed25519 consent framework.
 
@@ -51,7 +53,7 @@ Lokahi enforces **deterministic object capabilities outside the model context**:
 | Security Dimension | Prompt-Based Guardrails (NeMo, Llama Guard) | Traditional API Gateways / RBAC | Lokahi MCP Runtime Gate |
 |---|---|---|---|
 | **Defense Mechanism** | Probabilistic prompt inspection | Static user/token permissions | Cryptographic boundary manifests |
-| **Bypass Resistance** | Susceptible to jailbreaks & prompt injection | Incapable of reasoning about tool arguments | Deterministic out-of-band rules — **not immune** to evasion or to a defect in the gate (see [Current limits](#current-limits)) |
+| **Bypass Resistance** | Susceptible to jailbreaks & prompt injection | Incapable of reasoning about tool arguments | Deterministic out-of-band rules — **not immune** to evasion or to a defect in the gate (see [known limits](BUGS.md)) |
 | **Irreversible Actions** | Often auto-executed or binary allow/deny | Static rules with no quorum | **Ed25519 m-of-n disjoint human quorum** |
 | **Fail Mode** | Often fails open or leaks partial output | Fails open on timeout | **Strictly fail-closed: silence means no** |
 | **Audit Trail** | Ephemeral application logs | Centralized database logs | **Tamper-evident hash-chained cryptographic ledger** |
@@ -78,19 +80,6 @@ Lokahi enforces **deterministic object capabilities outside the model context**:
 
 The same status is published in the [DPA](https://dirgha.ai/dpa) and on the [security page](https://dirgha.ai/security).
 
-## Current limits
-
-1. **No independent security review.** The audit at [`AUDIT_REPORT.md`](AUDIT_REPORT.md) is internal. No external cryptographic or safety review has been completed. That internal audit found a consent-bypass defect (C1: a single colluding validator could authorize a crush force 164× the signed envelope). It is **fixed** in v1.0.1 — `evaluate()` now always runs, and consent can only promote an `ESCALATE` — and it is covered by `tests/test_audit_regressions.py::TestC1ConsentCannotBypassRules` (9 tests). The gate remains a rule-and-pattern check, not a proof; treat it as one layer, not a guarantee.
-2. **Ed25519 is not threshold signing.** Each validator signs independently and the gate counts distinct valid signatures. There is no key splitting and no FROST group key (FROST threshold signing, RFC 9591, is roadmap); a compromised gate operator can see every signature.
-3. **It decides on tool requests.** Lokahi returns a decision and can proxy stdio or Streamable HTTP MCP traffic with tool-schema pinning, but does not replace OS-level sandboxing or inspect arbitrary downstream side effects.
-4. **Remote auth scope.** Streamable HTTP and bearer/OAuth 2.1 checks are implemented for local and in-VPC gateways; federated multi-tenant SaaS OIDC/SCIM is not shipped in the open-source core.
-5. **Approval windows reset on restart.** A restart opens a new window; it never approves anything, but in-progress windows are lost.
-6. **Distinct people are assumed, not proven.** Two different approver IDs are trusted to be two different people. Disjointness attestation is roadmap item R3.
-7. **The ledger is a local JSONL file** written by one process. It is hash-chained but not Merkle-proved, not witness-cosigned, and not remotely immutable.
-8. **The learned decisions tier is experimental.** It was trained on synthetic data, its labels have not been human-reviewed, and it has never seen real agent traffic. It is excluded from the safety claim.
-9. **Performance.** The WASM checks run in microseconds inside the module; the Python bridge adds roughly 9 ms per call. A Rust host is roadmap item R1-12.
-10. **Certifications and external audits are roadmap items, not yet obtained.** Enterprise operational controls are tracked as R2.
-
 ## Quick Install
 
 The core rule engine has no runtime dependencies:
@@ -113,7 +102,7 @@ Steps 2 to 4 sign keys, manifests and approvals with Ed25519 and need that extra
 pip install lokahi                          # zero-dependency core
 pip install "lokahi[signatures]"            # add Ed25519 signing + consent
 
-python -m pytest tests -q                    # 815 collected: 806 passed, 9 skipped, 0 failed
+python -m pytest tests -q                    # counts are in STATUS.md
 python examples/editorial_desk_demo.py       # pilot example, end to end
 python tools/mcp_stdio_proxy.py --self-test  # gate scenarios, including attacks
 python tools/run_evals.py                    # 50 red-team scenarios and 200 benign tasks
@@ -212,10 +201,19 @@ compliant True ['within_manifest']
 One command runs the whole suite:
 
 ```bash
-python -m pytest tests -q       # 884 collected: 872 passed, 12 skipped, 0 failed (879/5 with the compiled WASM pre-flight)
+python -m pytest tests -q
 ```
 
-CI installs exactly `pytest`, `cryptography`, `wasmtime` and `numpy`, then asserts that at least 757 tests are collected before running them, so a test file that disappears fails the job rather than reporting green.
+The collected, passed, failed and skipped counts are not published here: they
+change whenever a test is added, and the skip count depends on whether the box
+has the compiled WASM pre-flight and the optional extras. [`STATUS.md`](STATUS.md)
+is generated by [`tools/status_report.py`](tools/status_report.py) from a real
+run and records the counts, the commit they were measured at, and the collection
+floor CI enforces.
+
+CI installs `pytest`, `cryptography`, `wasmtime`, `numpy` and `hypothesis`, then
+asserts a minimum collected count before running the suite, so a test file that
+disappears fails the job rather than reporting green.
 
 ```bash
 # Other checks the project ships
@@ -224,20 +222,25 @@ python tools/run_evals.py                    # 50 red-team scenarios and 200 ben
 lokahi-conformance                           # CLI conformance contract
 ```
 
-The 9 skips are conditional (`unittest.skipUnless`): they cover paths that need an optional module (`cryptography`, `lokahi_consent`, `lokahi_failsecure`/`lokahi_webxr`) or the compiled WASM pre-flight module, none of which is guaranteed in a bare checkout.
+Skips are conditional (`unittest.skipUnless`): they cover paths that need an
+optional module (`cryptography`, `lokahi_consent`, `lokahi_failsecure`/`lokahi_webxr`)
+or the compiled WASM pre-flight module, none of which is guaranteed in a bare
+checkout.
 
 ---
 
 ## Multi-Runtime Ecosystem
 
-Lokahi is designed to be runtime-agnostic. Only the Python reference and the WebAssembly gate ship in this repository. The Rust kernel and the SSE interceptor live in the [Dirgha](https://github.com/Dirgha-AI/dirgha) repository, and their figures below are quoted from there, not measured in this tree:
+Lokahi is designed to be runtime-agnostic. Only the Python reference and the WebAssembly gate ship in this repository. The Rust kernel and the SSE interceptor live in the [Dirgha](https://github.com/Dirgha-AI/dirgha) repository, not in this tree:
 
-| Implementation | Package / Path | Performance | Intended Environment |
-|---|---|---|---|
-| **Python Core Reference** | `pip install lokahi` (this repo, `tools/`) | ~5–9 ms | Python MCP agents, LangChain, LlamaIndex, CLI tools |
-| **Rust Native Kernel** *(external — Dirgha repo)* | `crates/lokahi-gate` ([Dirgha](https://github.com/Dirgha-AI/dirgha)) | 0.2 ms (p95) — quoted from Dirgha, not measured here | High-throughput agent runtimes, robotics, native binaries |
-| **WebAssembly Gate** | `lokahi_gate.wasm` (104.8 KB, built from `tools/wasm_preflight/`) | <1 ms | Browser extensions, edge workers, Node.js runtimes |
-| **SSE Streaming Interceptor** *(external — Dirgha repo)* | `src/gateway/` ([Dirgha 2.0.3](https://github.com/Dirgha-AI/dirgha)) | Zero latency on text | Reverse proxy intercepting Claude Code & OpenAI streaming APIs |
+| Implementation | Package / Path | Intended Environment |
+|---|---|---|
+| **Python Core Reference** | `pip install lokahi` (this repo, `tools/`) | Python MCP agents, LangChain, LlamaIndex, CLI tools |
+| **Rust Native Kernel** *(external — Dirgha repo)* | `crates/lokahi-gate` ([Dirgha](https://github.com/Dirgha-AI/dirgha)) | High-throughput agent runtimes, robotics, native binaries |
+| **WebAssembly Gate** | `lokahi_gate.wasm` (built from `tools/wasm_preflight/`) | Browser extensions, edge workers, Node.js runtimes |
+| **SSE Streaming Interceptor** *(external — Dirgha repo)* | `src/gateway/` ([Dirgha](https://github.com/Dirgha-AI/dirgha)) | Reverse proxy intercepting Claude Code & OpenAI streaming APIs |
+
+Latency is deliberately not quoted in this table: it depends on the host and the workload, and the benchmark page shows why a number measured on one box does not travel. Measure on your own hardware; methodology and results are in [`docs/BENCHMARKS.md`](docs/BENCHMARKS.md).
 
 ---
 
@@ -286,7 +289,7 @@ print(result.verdict, result.state, result.interlock, result.allowed)
 COMPLIANT ARMED pass True
 ```
 
-The verifier is the point of the example: it hashes the raw document, `physical_vla` included, because a `lokahi.Manifest` round trip omits that section and would leave the gate's limits unsigned. The full contract — the nine checks in order, the state machine, the ledger projection, and the limits of what this version knows — is in [`docs/LOKAHI_VLA.md`](docs/LOKAHI_VLA.md).
+The verifier is the point of the example: it hashes the raw document, `physical_vla` included, because a `lokahi.Manifest` round trip omits that section and would leave the gate's limits unsigned. The full contract — the checks in order, the state machine, the ledger projection, and the limits of what this version knows — is in [`docs/LOKAHI_VLA.md`](docs/LOKAHI_VLA.md).
 
 ### Optional extras
 
@@ -307,11 +310,9 @@ py -3 benchmarks/vla_lag_and_safety_bench.py          # human table
 py -3 benchmarks/vla_lag_and_safety_bench.py --json   # machine-readable
 ```
 
-Of 120 adversarial executions, 0 reach the actuator with the gate in line, against 94 of 120 ungated. The false-clamp rate on benign chunks is 0%. The latency columns in that table are only meaningful on a quiet machine — the figures quoted here are the safety counts, and timing on a loaded box is noise, so none of it is published as a latency claim.
+With the gate in line, none of the adversarial chunks reaches the actuator; ungated, most of them do, and every adversarial case class leaks. The per-run tables — including the latency columns, the false-clamp rate, and the Safety-Gymnasium results where the gate over-refuses and some tasks regress — are in [`docs/BENCHMARKS.md`](docs/BENCHMARKS.md). That page states plainly that a claim of "Lokahi reduces constraint violations" is not yet supported by the table, and why a latency number from one machine does not travel.
 
-The Safety-Gymnasium runner (`benchmarks/safety_gymnasium_runner.py`) is in the tree and its results are published in [`docs/BENCHMARKS.md`](docs/BENCHMARKS.md) — including the part that does not flatter us: one task improves 51% on constraint cost at a cost in task progress and 467 over-refusals, and two tasks regress. The cause of the over-refusal is named there, and the document states plainly that a claim of "Lokahi reduces constraint violations" is not yet supported by the table.
-
-These numbers are simulation only: no hardware, no cell, no certification. The ["What this is not"](docs/LOKAHI_VLA.md#what-this-is-not) section of the gate document says what they do not prove.
+These results are simulation only: no hardware, no cell, no certification. The ["What this is not"](docs/LOKAHI_VLA.md#what-this-is-not) section of the gate document says what they do not prove.
 
 ---
 
@@ -319,18 +320,19 @@ These numbers are simulation only: no hardware, no cell, no certification. The [
 
 | Path | Description |
 |---|---|
-| [`tools/lokahi.py`](tools/lokahi.py) | Decision engine: manifests, tool policies, 15 rules, vote binding, ledger |
+| [`tools/lokahi.py`](tools/lokahi.py) | Decision engine: manifests, tool policies, the rule set, vote binding, ledger |
 | [`tools/mcp_stdio_proxy.py`](tools/mcp_stdio_proxy.py) | Model Context Protocol (MCP) JSON-RPC proxy gate & self-test |
 | [`tools/lokahi_sign.py`](tools/lokahi_sign.py) | Cryptographic key generation & manifest signing CLI |
 | [`tools/lokahi_approve.py`](tools/lokahi_approve.py) | Out-of-band Ed25519 action consent signing CLI |
+| [`tools/status_report.py`](tools/status_report.py) | Generates [`STATUS.md`](STATUS.md) from a real test run |
 | [`tools/vla/`](tools/vla/) | VLA gate for chunked robot policies: freshness, watchdog, swept keep-in/keep-out geometry, kinematics, wrench |
 | [`examples/`](examples/) | Complete boundary manifests, approvers lists, and editorial desk demo |
-| [`tests/test_core.py`](tests/test_core.py) | 70 core security tests and adversarial attacks |
-| [`tests/test_decisions.py`](tests/test_decisions.py) | 32 tests for learned decisions monotonicity |
-| [`data/`](data/) | Canonical 50-scenario Red-Team evaluation corpus (CC BY 4.0) |
+| [`tests/test_core.py`](tests/test_core.py) | Core security tests and adversarial attacks |
+| [`tests/test_decisions.py`](tests/test_decisions.py) | Tests for learned decisions monotonicity |
+| [`data/`](data/) | Canonical Red-Team evaluation corpus (CC BY 4.0) |
 | [`benchmarks/vla_lag_and_safety_bench.py`](benchmarks/vla_lag_and_safety_bench.py) | Latency-injection and adversarial benchmark, gated vs ungated |
 | [`docs/SPEC.md`](docs/SPEC.md) | Full technical specification: manifest fields, rule ordering, vote binding |
-| [`docs/LOKAHI_VLA.md`](docs/LOKAHI_VLA.md) | VLA gate contract: the nine checks in order, state machine, ledger projection, non-claims |
+| [`docs/LOKAHI_VLA.md`](docs/LOKAHI_VLA.md) | VLA gate contract: the checks in order, state machine, ledger projection, non-claims |
 | [`CHANGELOG.md`](CHANGELOG.md) | Release history and version notes |
 
 ---
