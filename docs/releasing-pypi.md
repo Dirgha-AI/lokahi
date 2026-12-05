@@ -91,6 +91,23 @@ risk. Replacement: `.github/workflows/publish-pypi.yml` alone (same
 trusted-publishing path, action pinned by full commit SHA). The
 workflows directory now contains only `ci.yml` and `publish-pypi.yml`.
 
+## Release sequence — the exact order
+
+1. **Push the release line (coordinator, after audit).** Push branch
+   `release/2026-12-04/lokahi` only — no tag and no GitHub Release are
+   created in this step. The push puts `.github/workflows/publish-pypi.yml`
+   on the repository (the prerequisite in "Triggering the upload" below).
+2. **Salik configures the PyPI pending publisher** for the existing
+   `lokahi` project: `Dirgha-AI` / `lokahi` / `publish-pypi.yml` / `pypi`
+   (the four values in "One-time setup" below, matching the workflow
+   header byte-for-byte), plus the GitHub environment `pypi`.
+3. **Create the GitHub Release `v1.3.3`** — or dispatch the workflow with
+   `dry_run=false`. A default `dry_run=true` dispatch first is the
+   recommended no-upload rehearsal (see "Triggering the upload").
+4. **Verify the upload:** `pip install lokahi==1.3.3` in a clean venv and
+   confirm `importlib.metadata.version('lokahi')` prints `1.3.3` — not
+   `lokahi --version`, which exits 2 (see "Post-upload verification").
+
 ## One-time setup (Salik only — nothing here was done in M4)
 
 The four values below must match `.github/workflows/publish-pypi.yml`
