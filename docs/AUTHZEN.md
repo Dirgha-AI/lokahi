@@ -44,6 +44,12 @@ The final specification is <https://openid.net/specs/authorization-api-1_0.html>
 
 The adapter calls `lokahi_ops.decide`, the same operation layer used by the Python API, MCP stdio, MCP Streamable HTTP and the CLIs. It does not implement a second policy path.
 
+## Trust model (read this before deploying)
+
+Transport authentication (static bearer token or OAuth) authenticates the **PEP** calling this endpoint. The principal evaluated by policy is always `subject.id` asserted by that PEP — with OAuth configured, the token's `client_id` is **never** substituted for `subject.id` (T-177 review F1, fixed). Every decision context echoes `consumer` (the evaluated principal) so the evaluated identity is auditable in the response itself. With a static shared bearer token, any token holder can assert any subject, so token distribution and PEP hardening are the trust boundary; prefer OAuth with a dedicated PEP client where subjects matter.
+
+This matches the AuthZEN model: the PEP constructs the request, the PDP evaluates the asserted subject, and separate PEP-on-behalf-of restrictions (if wanted) belong in PEP policy, not in a silent identity rewrite here. PEP-on-behalf-of the transport credential itself is not supported on this endpoint.
+
 ## Response
 
 Allowed:
@@ -52,6 +58,7 @@ Allowed:
 {
   "decision": true,
   "context": {
+    "consumer": "agent:support-bot",
     "reasons": [],
     "action_digest": "...",
     "ledger_seq": 0,
@@ -87,14 +94,14 @@ A valid evaluation returns HTTP **200** even when the decision is `false`. Refus
 | Condition | HTTP status |
 |---|---:|
 | Valid evaluation | 200 |
-| Malformed JSON or AuthZEN object | 400 |
+| Malformed JSON or AuthZEN object (incl. empty body, excessive nesting) | 400 |
 | Missing/invalid bearer token | 401 |
 | Missing `Content-Length` | 411 |
 | Body over 1 MiB | 413 |
 | `Content-Type` is not `application/json` | 415 |
 | Gateway exception | 500 with `decision:false` |
 
-When supplied, `X-Request-ID` is echoed in the response header and decision context. It is correlation data, not authentication or replay protection.
+When supplied and valid, `X-Request-ID` is echoed in the response header on decision responses (200/500) and post-authentication errors (400/411/413/415), and in the decision context. It is not echoed on unauthenticated (401) responses, where it is not yet validated. It is correlation data, not authentication or replay protection.
 
 ## Security boundary
 

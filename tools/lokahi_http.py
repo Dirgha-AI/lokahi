@@ -280,9 +280,15 @@ def make_handler(
             self._json(404, {"error": "not_found"})
 
         def _handle_authzen(self) -> None:
-            """Serve AuthZEN Access Evaluation through the existing operation layer."""
+            """Serve AuthZEN Access Evaluation through the existing operation layer.
+
+            Trust model (T-177 F1): transport authentication (static bearer or
+            OAuth) authenticates the *PEP*; the evaluated principal is always
+            ``subject.id`` from the request body. The authenticated transport
+            identity is intentionally not forwarded as the ACL consumer.
+            """
             bump("requests")
-            consumer, auth_headers, auth_error, auth_status = self._auth_consumer()
+            _pep_consumer, auth_headers, auth_error, auth_status = self._auth_consumer()
             if auth_status is not None:
                 self._json(auth_status, auth_error or {"error": "unauthorized"}, extra_headers=auth_headers)
                 return
@@ -292,41 +298,49 @@ def make_handler(
             except lokahi_authzen.AuthZENError as exc:
                 self._json(400, {"error": "invalid_request", "detail": str(exc)})
                 return
+            # Post-auth errors echo the validated correlation id (T-177 F3).
+            rid_headers = {"X-Request-ID": request_id} if request_id is not None else None
 
             content_type = self.headers.get("Content-Type", "").split(";", 1)[0].strip().lower()
             if content_type != "application/json":
-                self._json(415, {"error": "unsupported_media_type", "detail": "application/json required"})
+                self._json(415, {"error": "unsupported_media_type", "detail": "application/json required"},
+                           extra_headers=rid_headers)
                 return
 
             length_header = self.headers.get("Content-Length")
             if length_header is None:
-                self._json(411, {"error": "length_required"})
+                self._json(411, {"error": "length_required"}, extra_headers=rid_headers)
                 return
             try:
                 length = int(length_header)
             except ValueError:
-                self._json(400, {"error": "bad_length"})
+                self._json(400, {"error": "bad_length"}, extra_headers=rid_headers)
                 return
-            if length <= 0 or length > MAX_BODY_BYTES:
-                self._json(413, {"error": "body_too_large", "limit": MAX_BODY_BYTES})
+            if length <= 0:
+                self._json(400, {"error": "empty_body"}, extra_headers=rid_headers)
+                return
+            if length > MAX_BODY_BYTES:
+                self._json(413, {"error": "body_too_large", "limit": MAX_BODY_BYTES},
+                           extra_headers=rid_headers)
                 return
 
             raw = self.rfile.read(length)
             try:
                 payload = json.loads(raw.decode("utf-8"))
-            except (UnicodeDecodeError, ValueError):
-                self._json(400, {"error": "invalid_json"})
+            except (UnicodeDecodeError, ValueError, RecursionError):
+                self._json(400, {"error": "invalid_json"}, extra_headers=rid_headers)
                 return
 
             try:
                 request = lokahi_authzen.parse_request(payload)
             except lokahi_authzen.AuthZENError as exc:
-                self._json(400, {"error": "invalid_request", "detail": str(exc)})
+                self._json(400, {"error": "invalid_request", "detail": str(exc)},
+                           extra_headers=rid_headers)
                 return
 
             try:
                 with decision_lock:
-                    result = lokahi_authzen.evaluate(gateway, request, consumer=consumer)
+                    result = lokahi_authzen.evaluate(gateway, request)
                 response = lokahi_authzen.decision_response(result, request, request_id=request_id)
             except Exception:  # noqa: BLE001 - AuthZEN errors fail closed
                 bump("errors")

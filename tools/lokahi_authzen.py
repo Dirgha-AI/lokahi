@@ -9,6 +9,14 @@ fail-closed AuthZEN Decision.
 Supported endpoint: ``POST /access/v1/evaluation``.
 Not implemented here: batch evaluations, search APIs, PDP metadata discovery or
 the draft COAZ-MCP/approval/obligation profiles.
+
+Trust model (explicit, T-177 review F1): the caller is a trusted PEP. Bearer or
+OAuth authentication proves the *PEP's* credentials; ``subject.id`` is the
+principal the PEP asserts and is always the ACL principal evaluated - it is
+never replaced by the transport credential's client id. With a static shared
+bearer token, any token holder can assert any subject, so token distribution
+is the trust boundary. Every decision context echoes ``consumer`` (the
+evaluated principal) so a substitution can never be silent.
 """
 from __future__ import annotations
 
@@ -123,20 +131,16 @@ def evaluate(
     gateway: Any,
     request: AuthZENRequest,
     *,
-    consumer: Optional[str] = None,
     now: Optional[float] = None,
 ) -> lokahi_ops.DecideResult:
-    """Call the one existing operation layer; never re-implement policy."""
+    """Call the one existing operation layer; never re-implement policy.
+
+    The evaluated principal is always ``request.subject_id`` (see the module
+    trust model). There is deliberately no ``consumer`` override parameter:
+    transport credentials authenticate the PEP, they do not re-name the subject.
+    """
     decide_request = request.decide_request()
-    if consumer:
-        decide_request = lokahi_ops.DecideRequest(
-            tool=decide_request.tool,
-            arguments=decide_request.arguments,
-            request_id=decide_request.request_id,
-            now=now,
-            consumer=consumer,
-        )
-    elif now is not None:
+    if now is not None:
         decide_request = lokahi_ops.DecideRequest(
             tool=decide_request.tool,
             arguments=decide_request.arguments,
@@ -156,6 +160,7 @@ def decision_response(
     """Render an AuthZEN Decision, failing closed on every non-compliant path."""
     allowed = bool(result.allowed and result.verdict in {lokahi_ops.COMPLIANT, "allow"})
     context: dict[str, Any] = {
+        "consumer": request.subject_id,
         "reasons": list(result.reasons),
         "action_digest": result.action_digest,
         "ledger_seq": result.ledger_seq,

@@ -187,6 +187,7 @@ class TestAuthZENLiveHTTP(unittest.TestCase):
         self.assertEqual(body["context"]["approval_status"], "not_requested")
         self.assertEqual(body["context"]["resource_id"], "read_meter")
         self.assertEqual(body["context"]["request_id"], "req-allow")
+        self.assertEqual(body["context"]["consumer"], "agent:authzen-test")
         self.assertTrue(body["context"]["action_digest"])
 
     def test_forbidden_tool_is_a_200_deny_not_a_protocol_error(self):
@@ -250,6 +251,110 @@ class TestAuthZENLiveHTTP(unittest.TestCase):
             response = b"".join(chunks)
         self.assertIn(b" 413 ", response.split(b"\r\n", 1)[0])
         self.assertIn(b"body_too_large", response)
+
+    def _raw_post(self, request_bytes, port=None):
+        with socket.create_connection(("127.0.0.1", port or self.port), timeout=5) as sock:
+            sock.sendall(request_bytes)
+            chunks = []
+            while True:
+                chunk = sock.recv(4096)
+                if not chunk:
+                    break
+                chunks.append(chunk)
+        return b"".join(chunks)
+
+    def test_empty_body_is_400_not_413(self):
+        # T-177 F2: Content-Length: 0 is malformed, not oversized.
+        request = (
+            f"POST {authzen.AUTHZEN_PATH} HTTP/1.1\r\n"
+            f"Host: 127.0.0.1:{self.port}\r\n"
+            f"Authorization: Bearer {TOKEN}\r\n"
+            "Content-Type: application/json\r\n"
+            "Content-Length: 0\r\n"
+            "Connection: close\r\n\r\n"
+        ).encode("ascii")
+        response = self._raw_post(request)
+        self.assertIn(b" 400 ", response.split(b"\r\n", 1)[0])
+        self.assertIn(b"empty_body", response)
+
+    def test_deeply_nested_json_is_400_not_dropped(self):
+        # T-177 F4: RecursionError from json.loads must become a 400.
+        raw = ("[" * 5000 + "]" * 5000).encode("ascii")
+        status, body, _ = self._post(raw=raw)
+        self.assertEqual(status, 400)
+        self.assertEqual(body["error"], "invalid_json")
+
+    def test_request_id_echoed_on_post_auth_400(self):
+        # T-177 F3: validated X-Request-ID echoes on post-auth errors too.
+        status, body, headers = self._post({"subject": {"type": "user", "id": "u"}}, request_id="corr-400")
+        self.assertEqual(status, 400)
+        self.assertEqual(headers.get("X-Request-ID"), "corr-400")
+
+    def test_oauth_subject_is_acl_principal_not_client_id(self):
+        # T-177 F1 (blocker): with OAuth configured, subject.id - asserted by
+        # the trusted PEP - is the ACL principal. The OAuth client_id must
+        # never silently replace it, and the evaluated consumer is echoed.
+        import base64 as _b64
+        import hashlib as _hashlib
+        import hmac as _hmac
+
+        from lokahi_oauth import JWTVerifier
+
+        def _b64url(chunk: bytes) -> str:
+            return _b64.urlsafe_b64encode(chunk).rstrip(b"=").decode("ascii")
+
+        secret = b"authzen-oauth-test-secret-0000"
+        now = int(time.time())
+        claims = {
+            "iss": "https://idp.example/realms/water",
+            "aud": "https://lokahi.example/mcp",
+            "sub": "user:alice",
+            "client_id": "team:water-ops",
+            "exp": now + 300,
+            "nbf": now - 5,
+        }
+        head = _b64url(json.dumps({"alg": "HS256", "typ": "JWT"}).encode())
+        payload = _b64url(json.dumps(claims).encode())
+        sig = _hmac.new(secret, f"{head}.{payload}".encode(), _hashlib.sha256).digest()
+        token = f"{head}.{payload}.{_b64url(sig)}"
+
+        verifier = JWTVerifier(
+            issuers=["https://idp.example/realms/water"],
+            audience="https://lokahi.example/mcp",
+            algorithms=["HS256"],
+            hs256_secret=secret,
+        )
+        acl = _ACL()
+        handler = make_handler(_gateway(tool_acl=acl), oauth_verifier=verifier)
+        port = self._free_port()
+        server = ThreadingHTTPServer(("127.0.0.1", port), handler)
+        thread = threading.Thread(target=server.serve_forever, daemon=True)
+        thread.start()
+        try:
+            # Denied subject under an allowed OAuth client: ACL must see the subject.
+            status, body, _ = self._post(
+                _payload(subject_id="agent:denied", arguments={"meter_id": "M-1"}),
+                token=token, port=port,
+            )
+            self.assertEqual(status, 200)
+            self.assertFalse(body["decision"])
+            self.assertIn(("agent:denied", "read_meter"), acl.seen)
+            self.assertNotIn(("team:water-ops", "read_meter"), acl.seen)
+            self.assertEqual(body["context"]["consumer"], "agent:denied")
+            # Allowed subject under the same token: allowed, consumer echoed.
+            acl.seen.clear()
+            status, body, _ = self._post(
+                _payload(subject_id="agent:authzen-test", arguments={"meter_id": "M-1"}),
+                token=token, port=port,
+            )
+            self.assertEqual(status, 200)
+            self.assertTrue(body["decision"])
+            self.assertEqual(body["context"]["consumer"], "agent:authzen-test")
+            self.assertIn(("agent:authzen-test", "read_meter"), acl.seen)
+        finally:
+            server.shutdown()
+            server.server_close()
+            thread.join(timeout=2)
 
     def test_gateway_exception_is_500_and_fail_closed(self):
         class BrokenGateway:
