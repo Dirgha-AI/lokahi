@@ -1,5 +1,33 @@
 # Changelog
 
+## v1.3.3 (2026-12-05): first trusted-publishing release preparation
+
+Preparation for the first upload through PyPI Trusted Publishing (OIDC);
+**not yet uploaded to PyPI as of this entry's commit** — the upload remains
+Salik's step after the pending publisher is configured (see
+`docs/releasing-pypi.md`). PyPI still serves 1.3.0 as its latest release;
+1.3.1 and 1.3.2 were tagged in this repository but never uploaded, so 1.3.3
+is the first version that can carry both the 1.3.2 tree and the
+receipt-compat changes that landed on top of it. No adoption/download
+numbers are stated anywhere: PyPI does not publish them via API.
+
+### Added
+- `.github/workflows/publish-pypi.yml` — release/manual-dispatch publishing
+  workflow using `pypa/gh-action-pypi-publish` pinned by full commit SHA.
+  It cannot run on push or pull request, and a manual dispatch defaults to
+  `dry_run: true` (build + `twine check` only, no upload).
+- `docs/releasing-pypi.md` — the one-time PyPI pending-publisher runbook
+  (owner/repo/workflow/environment names matching the workflow), the
+  trigger steps, post-upload verification, and the rollback rule (PyPI
+  versions are immutable: a bad upload means a new patch, never
+  delete-and-retry).
+
+### Changed
+- Version 1.3.2 → 1.3.3 in `pyproject.toml` and `lokahi.__version__`
+  (the two declarations `tests/test_version_consistency.py` holds equal,
+  with this entry as the third).
+- `project.urls` gains `Issues` pointing at the GitHub issues page.
+
 ## v1.3.2 (2026-12-04): documentation and verification release
 
 Documentation and verification release. The README is now stable marketing and
