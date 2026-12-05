@@ -1,0 +1,178 @@
+# -*- coding: utf-8 -*-
+"""OpenID AuthZEN Authorization API 1.0 adapter for Lokahi.
+
+This module is deliberately thin: AuthZEN is the public wire contract, while
+``lokahi_ops.decide`` remains the only decision path. The adapter validates the
+AuthZEN information model, maps it to a Lokahi tool call, and renders a
+fail-closed AuthZEN Decision.
+
+Supported endpoint: ``POST /access/v1/evaluation``.
+Not implemented here: batch evaluations, search APIs, PDP metadata discovery or
+the draft COAZ-MCP/approval/obligation profiles.
+"""
+from __future__ import annotations
+
+from dataclasses import dataclass
+from typing import Any, Mapping, Optional
+
+import lokahi_ops
+
+AUTHZEN_PATH = "/access/v1/evaluation"
+AUTHZEN_SPEC = "https://openid.net/specs/authorization-api-1_0.html"
+MAX_REQUEST_ID_CHARS = 128
+
+
+class AuthZENError(ValueError):
+    """The AuthZEN request is malformed or cannot be mapped safely."""
+
+
+@dataclass(frozen=True)
+class AuthZENRequest:
+    subject_type: str
+    subject_id: str
+    subject_properties: Mapping[str, Any]
+    action_name: str
+    action_properties: Mapping[str, Any]
+    resource_type: str
+    resource_id: str
+    resource_properties: Mapping[str, Any]
+    context: Mapping[str, Any]
+
+    def decide_request(self) -> lokahi_ops.DecideRequest:
+        """Map to the existing transport-neutral operation contract.
+
+        ``action.properties`` is the exact tool-arguments object. Resource and
+        context data are correlation metadata, not policy input; silently
+        merging them into tool arguments would let a PEP change the meaning of
+        a call without going through the manifest's argument schema.
+        """
+        return lokahi_ops.DecideRequest(
+            tool=self.action_name,
+            arguments=dict(self.action_properties),
+            consumer=self.subject_id,
+        )
+
+
+def _object(value: Any, name: str, *, required: bool = True) -> Mapping[str, Any]:
+    if value is None and not required:
+        return {}
+    if not isinstance(value, Mapping):
+        raise AuthZENError(f"{name} must be an object")
+    return value
+
+
+def _entity(value: Any, name: str) -> tuple[str, str, Mapping[str, Any]]:
+    obj = _object(value, name)
+    unknown = sorted(set(obj) - {"type", "id", "properties"})
+    if unknown:
+        raise AuthZENError(f"{name} has unsupported fields: {', '.join(unknown)}")
+    entity_type = obj.get("type")
+    entity_id = obj.get("id")
+    if not isinstance(entity_type, str) or not entity_type.strip():
+        raise AuthZENError(f"{name}.type must be a non-empty string")
+    if not isinstance(entity_id, str) or not entity_id.strip():
+        raise AuthZENError(f"{name}.id must be a non-empty string")
+    properties = _object(obj.get("properties"), f"{name}.properties", required=False)
+    return entity_type.strip(), entity_id.strip(), properties
+
+
+def parse_request(payload: Any) -> AuthZENRequest:
+    """Validate an AuthZEN Access Evaluation request and freeze its values."""
+    root = _object(payload, "request")
+    subject_type, subject_id, subject_properties = _entity(root.get("subject"), "subject")
+
+    action = _object(root.get("action"), "action")
+    unknown_action = sorted(set(action) - {"name", "properties"})
+    if unknown_action:
+        raise AuthZENError(f"action has unsupported fields: {', '.join(unknown_action)}")
+    action_name = action.get("name")
+    if not isinstance(action_name, str) or not action_name.strip():
+        raise AuthZENError("action.name must be a non-empty string")
+    action_properties = _object(action.get("properties"), "action.properties", required=False)
+
+    resource_type, resource_id, resource_properties = _entity(root.get("resource"), "resource")
+    context = _object(root.get("context"), "context", required=False)
+
+    return AuthZENRequest(
+        subject_type=subject_type,
+        subject_id=subject_id,
+        subject_properties=dict(subject_properties),
+        action_name=action_name.strip(),
+        action_properties=dict(action_properties),
+        resource_type=resource_type,
+        resource_id=resource_id,
+        resource_properties=dict(resource_properties),
+        context=dict(context),
+    )
+
+
+def validate_request_id(value: Optional[str]) -> Optional[str]:
+    """Return a safe correlation id or reject header injection/oversized values."""
+    if value is None:
+        return None
+    if not value.strip():
+        raise AuthZENError("X-Request-ID must be a non-empty string")
+    if len(value) > MAX_REQUEST_ID_CHARS:
+        raise AuthZENError("X-Request-ID is too long")
+    if any(ord(ch) < 0x21 or ord(ch) > 0x7E for ch in value):
+        raise AuthZENError("X-Request-ID must contain visible ASCII characters only")
+    return value
+
+
+def evaluate(
+    gateway: Any,
+    request: AuthZENRequest,
+    *,
+    consumer: Optional[str] = None,
+    now: Optional[float] = None,
+) -> lokahi_ops.DecideResult:
+    """Call the one existing operation layer; never re-implement policy."""
+    decide_request = request.decide_request()
+    if consumer:
+        decide_request = lokahi_ops.DecideRequest(
+            tool=decide_request.tool,
+            arguments=decide_request.arguments,
+            request_id=decide_request.request_id,
+            now=now,
+            consumer=consumer,
+        )
+    elif now is not None:
+        decide_request = lokahi_ops.DecideRequest(
+            tool=decide_request.tool,
+            arguments=decide_request.arguments,
+            request_id=decide_request.request_id,
+            now=now,
+            consumer=decide_request.consumer,
+        )
+    return lokahi_ops.decide(gateway, decide_request)
+
+
+def decision_response(
+    result: lokahi_ops.DecideResult,
+    request: AuthZENRequest,
+    *,
+    request_id: Optional[str] = None,
+) -> dict[str, Any]:
+    """Render an AuthZEN Decision, failing closed on every non-compliant path."""
+    allowed = bool(result.allowed and result.verdict in {lokahi_ops.COMPLIANT, "allow"})
+    context: dict[str, Any] = {
+        "reasons": list(result.reasons),
+        "action_digest": result.action_digest,
+        "ledger_seq": result.ledger_seq,
+        "ledger_hash": result.ledger_hash,
+        "approval_status": result.approval_status,
+        "resource_type": request.resource_type,
+        "resource_id": request.resource_id,
+        "context_keys": sorted(request.context),
+    }
+    if request_id is not None:
+        context["request_id"] = request_id
+    return {"decision": allowed, "context": context}
+
+
+def error_response(error: str, *, request_id: Optional[str] = None) -> dict[str, Any]:
+    """A fail-closed AuthZEN-shaped error for transport/gateway failures."""
+    context: dict[str, Any] = {"error": error}
+    if request_id is not None:
+        context["request_id"] = request_id
+    return {"decision": False, "context": context}
