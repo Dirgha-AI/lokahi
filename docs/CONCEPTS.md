@@ -28,6 +28,7 @@ A signed JSON document. It states:
 | `consent_threshold` | `{m, n}` — how many distinct people must sign |
 | `approval_window_seconds` | how long a consent round stays open |
 | `physical_envelope` | force, torque, velocity, workspace bounds |
+| `sequence` | signed sliding-window amount/call budget; `ALLOW` / `CLAMPED` / `FORBIDDEN` across decisions |
 
 It is signed with HMAC-SHA256 (legacy) or Ed25519. An unsigned, unverifiable, or
 expired manifest refuses everything. That is Rule 1–3 and it is not negotiable.
@@ -53,6 +54,9 @@ Layer 1: WASM pre-flight ──────────► blocklists, schema, r
         │
         ▼
 manifest rules (1–3) ──────────────► signed, verifiable, unexpired
+        │
+        ▼
+sequence dimension ────────────────► sliding-window amount/call cap; may clamp
         │
         ▼
 15-rule engine ────────────────────► targets, features, residency, conflicts

@@ -55,6 +55,15 @@ pass straight through an obstacle with both of its endpoints legal.
 
 ### Added
 
+- **Stateful sequence dimension** — `tools/lokahi_temporal.py`, reading the
+  signed `sequence` manifest section. The 15 rules are per-request; this closes
+  the gap where three $2,000 calls defeat a $5,000 cap. The sliding window sums
+  measured amounts and call counts from the existing hash chain, returns
+  `ALLOW` / `CLAMPED` / `FORBIDDEN`, rewrites the forwarded call on a clamp, and
+  refuses any amount it cannot measure. Executed irreversible digests and
+  approval nonces are single-use, and `TemporalLedger.replay()` recomputes the
+  verdict sequence and total from the ledger. See
+  [docs/TEMPORAL_LEDGER.md](docs/TEMPORAL_LEDGER.md).
 - **`lokahi.vla`** — `physical_manifest` extends a signed manifest with only what
   `physical_envelope` lacks: `max_action_age_ms`, `watchdog_timeout_ms`,
   `execution_mode`, `keep_out_aabbs`, `tool_radius_m`, per-violation

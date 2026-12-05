@@ -19,6 +19,16 @@ manifest is loud; a silently skipped check would not be.
 | [Ruckig](https://github.com/pantor/ruckig) (`pantor/ruckig`) | MIT | `lokahi[vla-replan]` | Time-optimal, jerk-limited online trajectory generation, used to re-plan a stop after a clamp instead of truncating the chunk. The analytic stop profile in the same module is the dependency-free fallback. | `tools/vla/replanning.py` |
 | [Pinocchio](https://github.com/stack-of-tasks/pinocchio) (`stack-of-tasks/pinocchio`) | BSD-2-Clause | `lokahi[vla-kinematics]` | Forward kinematics for models beyond a serial URDF chain, so a ROS 2 `JointTrajectory` can be gated in Cartesian space. The built-in URDF evaluator covers serial chains with no dependency. | `tools/vla/kinematics.py` |
 
+## Evaluated but not adopted (sequence limits, v1.4)
+
+These are recorded because POLICY.md requires an integration decision, not
+because they are linked into the build. Neither is a runtime dependency.
+
+| Project | Licence | Why not adopted |
+|---|---|---|
+| [`cedar-policy`](https://github.com/cedar-policy/cedar) | Apache-2.0 | The right per-request policy engine and already tracked for export under R1-23, but stateless by design: it cannot express "the last 24 hours sum to under $5,000". It is the problem statement for `docs/TEMPORAL_LEDGER.md`, not its fix. |
+| [`limits`](https://github.com/alisaifee/limits) | MIT | A maintained moving-window counter, but its storage is not tamper-evident and adopting it would add a runtime dependency to a core that is deliberately standard-library-only. The window read is a few dozen lines over the existing hash-chained ledger. |
+
 ## Benchmarks (never a runtime dependency)
 
 | Project | Licence | Extra | Contributes | Where |
