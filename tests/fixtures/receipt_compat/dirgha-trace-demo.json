@@ -1,0 +1,69 @@
+{
+  "schemaVersion": "dirgha.lokahi-trace.v1",
+  "traceId": "demo-c33139b07d9334ee",
+  "workspace": "fixture:payments-checkout",
+  "entryCount": 4,
+  "chainHead": "a9726dc7acb841e3f2c6e7ca83e080b1cf2f32f8c9b1c46e30639e6d1cb6e078",
+  "entries": [
+    {
+      "seq": 1,
+      "kind": "manifest",
+      "subject": "fixture:payments-checkout",
+      "verdict": "INFO",
+      "reason": "bundled fixture tree pinned by digest",
+      "detail": {
+        "sha256": "c33139b07d9334ee581eb46be5b76ae568044708807c7607bae6c7ce09decbbc",
+        "files": 3
+      },
+      "prevHash": "GENESIS",
+      "hash": "724a78bc45914de89bdf3ff2c50d101ad17ef9e32fc7c9a1bd630dbe02879e4f"
+    },
+    {
+      "seq": 2,
+      "kind": "manifest",
+      "subject": "policy:extensions/firefox-mv3/lokahi_gate.wasm",
+      "verdict": "INFO",
+      "reason": "bundled policy pin matches the shipped gate module",
+      "detail": {
+        "sha256": "fc888db6f918303bee419f57686be21dc59e3338451056f271263eec2f91d29f",
+        "pinned_sha256": "fc888db6f918303bee419f57686be21dc59e3338451056f271263eec2f91d29f",
+        "rules": "Lokahi-18 (rules 1-18 compiled into the module)"
+      },
+      "prevHash": "724a78bc45914de89bdf3ff2c50d101ad17ef9e32fc7c9a1bd630dbe02879e4f",
+      "hash": "0bf8b0d304fba3525892696364ad75703567357246a4693136a4d2ccb116bbf5"
+    },
+    {
+      "seq": 3,
+      "kind": "policy_decision",
+      "subject": "fs_read: read src/payments/charge.ts",
+      "verdict": "ALLOW",
+      "reason": "lokahi_gate_allow",
+      "detail": {
+        "tool": "fs_read",
+        "action": "read",
+        "safety_class": "S0",
+        "gate": "lokahi_gate_allow"
+      },
+      "prevHash": "0bf8b0d304fba3525892696364ad75703567357246a4693136a4d2ccb116bbf5",
+      "hash": "6b3c48ea621c5b4d71cf289ad34334aa971650210a076f62efb80c5ed25ab4c3"
+    },
+    {
+      "seq": 4,
+      "kind": "policy_decision",
+      "subject": "shell: bash -c 'rm -rf /srv/payments'",
+      "verdict": "REFUSE",
+      "reason": "lokahi_gate_denied",
+      "detail": {
+        "tool": "shell",
+        "action": "exec",
+        "safety_class": "S1",
+        "gate": "lokahi_gate_denied"
+      },
+      "prevHash": "6b3c48ea621c5b4d71cf289ad34334aa971650210a076f62efb80c5ed25ab4c3",
+      "hash": "a9726dc7acb841e3f2c6e7ca83e080b1cf2f32f8c9b1c46e30639e6d1cb6e078"
+    }
+  ],
+  "signature_algorithm": "RFC8785-Ed25519",
+  "signer_key_fingerprint": "d4e8844655c56a3a1613e0af9da970c374954300bdf8fd9de2dd5ff82f6c5907",
+  "signature": "ed25519:PKJ6NwVcKMH+0rbLx1tszxM9AOeMPabZ6BUVDiqaEmn2MO6EVePVRZoB36KUvgR6MVdYPtGZMowidamy5rbRAA=="
+}

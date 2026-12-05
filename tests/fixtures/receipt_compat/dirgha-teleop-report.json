@@ -1,0 +1,62 @@
+{
+  "bundleId": "bundle-001",
+  "captureModeClaim": "autonomous",
+  "checks": [
+    {
+      "detail": "manifest_schema_valid",
+      "name": "manifest_schema",
+      "ok": true
+    },
+    {
+      "detail": "telemetry_rows_3",
+      "name": "telemetry_presence",
+      "ok": true
+    },
+    {
+      "detail": "telemetry_digest_matches_manifest",
+      "name": "telemetry_digest",
+      "ok": true
+    },
+    {
+      "detail": "chain_intact",
+      "name": "telemetry_chain",
+      "ok": true
+    },
+    {
+      "detail": "video_digest_matches_manifest",
+      "name": "video_digest",
+      "ok": true
+    },
+    {
+      "detail": "manifest_signature_valid",
+      "name": "manifest_signature",
+      "ok": true
+    },
+    {
+      "detail": "signed_rows_match_claim:autonomous",
+      "name": "mode_consistency",
+      "ok": true
+    },
+    {
+      "detail": "probe_responded_within_window:1_row(s)",
+      "name": "probe",
+      "ok": true
+    }
+  ],
+  "digests": {
+    "chainHead": "5680db8c3f9f764e8dc4bdd5f29c0894e4eeb7451bb64b474dde5d27c0677490",
+    "manifestSha256": "642ad8be93c975f85e5df09cc300b31e228f15b5a2918d9e40205808a6a3826a",
+    "reportSha256": "a8cd0e322f02988f84a3abef8717d602800d726de5722afa9e075b7355b89092",
+    "telemetrySha256": "9d5be2673f032a5789b25cae80345cc94fbac8b74a416156749650ee21c3004c",
+    "videoSha256": "66cfedb387d7b8e1628a6be3e103af6070c07b1765c256a54874bdc3b0cdb0ec"
+  },
+  "notChecked": [],
+  "schemaVersion": "dirgha.teleop-report.v1",
+  "signature": "ed25519:pu4MTrJs54K1uFW6WKLJb74bh7EzP+KfO+FIq+DYfcu9FsYKK8EvHpxgYyFK0zY0Fh1mwZDJZr7nA+hkeqbzAQ==",
+  "signature_algorithm": "RFC8785-Ed25519",
+  "signedMode": "autonomous",
+  "signerKeyFingerprint": "86eb4f675b9d337d0b3bfe816acf4d712875f99f3bf861af05225f6327fc0f96",
+  "signer_key_fingerprint": "86eb4f675b9d337d0b3bfe816acf4d712875f99f3bf861af05225f6327fc0f96",
+  "verdict": "autonomous",
+  "verification": "verified"
+}

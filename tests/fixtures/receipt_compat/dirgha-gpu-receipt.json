@@ -1,0 +1,34 @@
+{
+  "benchmarkDigest": "a820d449c5997e4203b772f78ef161509b48a4bf5816fbc112c2920ef0a06475",
+  "completion": {
+    "completedUnits": [
+      "batch-0001"
+    ],
+    "lostUnits": [],
+    "partial": false
+  },
+  "cost": {
+    "actualUsd": 0.79,
+    "currency": "USD",
+    "quotedUsd": 0.79
+  },
+  "endedAt": "2026-12-05T09:00:00.000Z",
+  "hash": "2fbc1acc959faf6f0a276ae00e10cdd7a0f309a1633841066ddb2fef855b58ae",
+  "jobId": "gpu-job-0001",
+  "metering": {
+    "billableGpuSeconds": 3600.0,
+    "gpuSeconds": 3600.0,
+    "tokensProcessed": 540000,
+    "unit": "gpu-seconds"
+  },
+  "offerId": "offer-in-1",
+  "outcome": "completed",
+  "providerId": "sovereign-in",
+  "receiptId": "gpu-receipt-1171193179cbadbe9b863b69",
+  "schemaVersion": "dirgha.gpu-receipt.v1",
+  "signature": "ed25519:wsIp7sTFBMyF/3LEukvH3lnwW8A0DYJfmI6CpGNoxsbYnMS9GHo2GGd6ZQtAkd7j4WcQbM72rg+TcWuxr12ZBQ==",
+  "signature_algorithm": "RFC8785-Ed25519",
+  "signer_key_fingerprint": "46df1735a5dee8b7ba653c8bcdea337e34d932047ea0f1d9dd4355d5ecbd56f6",
+  "specDigest": "d05e33eeeef307ca3a1ca14dbad055015b5c042ee953d8078468a1270c79b04e",
+  "startedAt": "2026-12-05T08:00:00.000Z"
+}
