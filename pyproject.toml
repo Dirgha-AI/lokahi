@@ -18,16 +18,17 @@ maintainers = [
 ]
 keywords = [
   "ai-safety",
+  "mcp-security",
+  "policy-engine",
+  "agent-governance",
+  "llm-security",
+  "robotics-safety",
+  "wasm",
   "multi-agent",
+  "consent",
+  "governance",
   "boundaries",
   "mcp-gateway",
-  "cooperative-ai",
-  "ahimsa",
-  "astra",
-  "governance",
-  "wasm",
-  "consent",
-  "webxr",
 ]
 dependencies = []
 

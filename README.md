@@ -6,7 +6,7 @@
   <p><strong>Deterministic Fail-Closed Security Gate for AI Agents and Robots</strong></p>
 </div>
 
-Lokahi is the deterministic control layer of that harness. It sits between an AI agent (such as Claude Code, Cursor, LangChain, or a custom harness) or robot controller and the tools or actuators it invokes. Before any action executes, Lokahi checks it against a cryptographically signed JSON manifest, enforces multi-party Ed25519 human approval on irreversible actions, and appends every decision to an RFC 8785 hash-chained log that verifies offline.
+Lokahi is the deterministic control layer of the Dirgha harness. It sits between an AI agent (such as Claude Code, Cursor, LangChain, or a custom harness) or robot controller and the tools or actuators it invokes. Before any action executes, Lokahi checks it against a cryptographically signed JSON manifest, enforces multi-party Ed25519 human approval on irreversible actions, and appends every decision to an RFC 8785 hash-chained log that verifies offline.
 
 If a manifest is unsigned, a key is missing, or an approval window expires without human consent, **the action is refused**.
 
