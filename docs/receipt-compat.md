@@ -195,12 +195,17 @@ cd /root/dirgha-test/lokahi-m3-receipt-compat
 # 28/28 checks passed
 ```
 
-The "temporal conformance was 34/34 at last audit" figure belongs to the
-M2-temporal branch (`tests/test_temporal.py` + six extra conformance checks,
-28 → 34), which is **not** merged into this milestone's base
-(`release/2026-12-04/lokahi`, present, so no fallback to `main` was needed).
-On this base `tools/conformance.py` is 28/28 before and after — stated
-plainly rather than borrowing M2's number.
+The temporal suite has since landed: `lokahi-M5-temporal-merge` merged
+`mlai/lokahi-M2-temporal` (`d4cce4680c11f129f77d8dfa50cb44e9c5918c34`, one
+commit on merge-base `4d637b9fe7efa4434d7ff3bdf5cf2fafcd49686f`) into the
+M4 base in merge commit `c64e0f96875b636d9b93c26ecdb82ff8175f5d4f`, with no
+conflicts and no test deleted, skipped, or weakened (the test diff against
+the M4 parent is the additive `tests/test_temporal.py` only). Verified on
+`dirgha-server` on 2026-12-05 at that merge commit: full suite **914 passed,
+15 skipped, 12 subtests passed** (M4 baseline 899 passed — growth of exactly
+the 15 temporal tests), conformance **34/34** (the six temporal checks are
+now on this base, not borrowed from the branch), and the legacy gates rerun
+green (`tests/test_core.py` 74 tests OK, `tests/test_decisions.py` 32 tests OK).
 
 New compat tests prove, in both verifiers and both directions: Dirgha
 fixtures verify in Lokahi; Lokahi envelopes verify under the Dirgha-rules

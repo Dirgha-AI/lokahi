@@ -21,6 +21,13 @@ numbers are stated anywhere: PyPI does not publish them via API.
   trigger steps, post-upload verification, and the rollback rule (PyPI
   versions are immutable: a bad upload means a new patch, never
   delete-and-retry).
+- Stateful sequence ledger (`tools/lokahi_temporal.py`), merged from
+  `mlai/lokahi-M2-temporal` in lokahi-M5: signed sliding-window budget,
+  single-use irreversible digests/approval nonces, replay. The temporal
+  branch declared no version of its own, so it ships in this single 1.3.3
+  story; version declarations stay `1.3.3` in `pyproject.toml`,
+  `lokahi.__version__`, and this entry. See `docs/TEMPORAL_LEDGER.md`; its
+  detailed entry remains under the v1.4.0-draft section below.
 
 ### Changed
 - Version 1.3.2 → 1.3.3 in `pyproject.toml` and `lokahi.__version__`
