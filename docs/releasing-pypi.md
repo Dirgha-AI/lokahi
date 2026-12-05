@@ -78,17 +78,18 @@ Fix only what is verifiably wrong; everything else is reported unchanged.
   | `actions/upload-artifact` | `ea165f8d65b6e75b540449e92b4886f43607fa02` | v4 | `GET https://api.github.com/repos/actions/upload-artifact/commits/v4` |
   | `actions/download-artifact` | `d3f86a106a0bac45b974a628896c90dbdf5c8093` | v4 | `GET https://api.github.com/repos/actions/download-artifact/commits/v4` |
 
-### Before the first release: retire the old publish workflow
+### Retired: the old publish workflow (2026-12-05)
 
-`.github/workflows/publish.yml` already exists, also triggers on
-`release: [published]`, and uses the unpinned moving ref
-`pypa/gh-action-pypi-publish@release/v1`. If both files are live when a
-release is published, both will try to upload the same immutable version
-and one will fail. This milestone did not modify that file (its scope is
-the new workflow); **remove `.github/workflows/publish.yml` in the change
-that merges this workflow to the default branch, before tagging 1.3.3.**
-This is a Salik decision to execute at release time, recorded here so it
-is not rediscovered by a failed upload.
+`.github/workflows/publish.yml` was retired on 2026-12-05, in the final
+commit of `mlai/lokahi-M5-temporal-merge`, so the deletion lands on the
+default branch in the same push as `publish-pypi.yml` — before any
+release or upload. Reason: it also triggered on `release: [published]`
+(a dual-trigger race — both workflows would attempt the same immutable
+upload) and used the floating pin
+`pypa/gh-action-pypi-publish@release/v1`, a mutable-ref supply-chain
+risk. Replacement: `.github/workflows/publish-pypi.yml` alone (same
+trusted-publishing path, action pinned by full commit SHA). The
+workflows directory now contains only `ci.yml` and `publish-pypi.yml`.
 
 ## One-time setup (Salik only — nothing here was done in M4)
 
