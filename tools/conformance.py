@@ -306,6 +306,40 @@ def run_in_process(suite: Suite) -> None:
     suite.check("re-armed gateway allows again",
                 lambda: gw_fs.intercept(call("read_meter", {"meter_id": "M-1"}, 2), now=NOW).get("allowed"))
 
+    # --- kill switch and durable budgets (T-313/T-315) ---------------------
+    gw_ks = gw()
+    gw_ks.pause_tool("read_meter", operator="conformance", reason="check", now=NOW)
+    suite.check("kill-switched tool is refused", lambda: "kill_switch_tool_paused:read_meter"
+                in reasons_of(gw_ks.intercept(call("read_meter", {"meter_id": "M-1"}), now=NOW)))
+    suite.check("kill-switched tool is hidden from the tool list", lambda: (
+        "read_meter" not in gw_ks.visible_tools()
+        and gw_ks.filter_tools_list({"tools": [{"name": "read_meter"}, {"name": "pay_invoice"}]})["tools"]
+        == [{"name": "pay_invoice"}]
+    ))
+    gw_ks.resume_tool("read_meter", operator="conformance", reason="check done", now=NOW)
+    suite.check("resumed tool is allowed again", lambda: gw_ks.intercept(
+        call("read_meter", {"meter_id": "M-1"}, 3), now=NOW).get("allowed"))
+    suite.check("pause and resume are in the ledger", lambda: (
+        [e.get("verdict") for e in gw_ks.ledger.entries
+         if str(e.get("verdict", "")).startswith("kill_switch_")]
+        == ["kill_switch_tool_paused", "kill_switch_tool_resumed"]
+        and gw_ks.ledger.verify()[0]
+    ))
+
+    g_restart = gw()
+    for index in range(3):
+        g_restart.intercept(call("pay_invoice", {"meter_id": "M-1", "amount_usd": 2000}, 300 + index), now=NOW)
+    gw_restarted = LokahiMCPGateway(
+        manifest, signer, approvers={}, approval_store=ApprovalStore(), ledger=g_restart.ledger
+    )
+    restarted_response = gw_restarted.intercept(
+        call("pay_invoice", {"meter_id": "M-1", "amount_usd": 1}, 304), now=NOW
+    )
+    suite.check("sequence budget survives a restart over the same ledger", lambda: (
+        not restarted_response.get("allowed")
+        and "sequence_cap_exceeded:amount_usd" in reasons_of(restarted_response)
+    ))
+
     # --- ledger and evidence ---------------------------------------------
     chain_ok, _ = signer and (True, 0)
     gw_ledger = LokahiMCPGateway(manifest, signer, approvers={}, approval_store=ApprovalStore())

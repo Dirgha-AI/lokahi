@@ -1,5 +1,27 @@
 # Changelog
 
+## Unreleased
+
+Pilot-gap work (T-313/T-315); the tree carries no new version declaration.
+These entries remove no refusal: both changes only refuse more.
+
+### Added
+- Durable sequence budgets (T-313): `Ledger.from_entries`/`from_jsonl`
+  rebuild a chain-verified ledger at gateway startup — from a supplied
+  `Ledger` or the `--ledger` file — instead of starting empty, so a restart
+  cannot reset sliding-window spend, exception windows or replay protection.
+  A ledger that fails verification refuses startup rather than truncating.
+  Prefix truncation of the file is still undetectable without an external
+  anchor (tracked separately as signed checkpoint anchoring).
+- Explicit kill switch (T-315): per-agent and per-tool operator pauses
+  (`LokahiMCPGateway.pause_agent`/`pause_tool` and resumes) checked
+  pre-forward in the one gateway decision path all transports share,
+  ledgered as events, rebuilt from the ledger after a restart, and hidden
+  from tool lists (`visible_tools`/`filter_tools_list`; FastMCP operation
+  tools are removed from the catalogue at server build). There is no HTTP
+  pause endpoint and no caller authentication on the operator methods yet:
+  they are trusted embedding/operator APIs, like fail-secure re-arm.
+
 ## v1.3.3 (2026-12-05): first trusted-publishing release preparation
 
 Preparation for the first upload through PyPI Trusted Publishing (OIDC);

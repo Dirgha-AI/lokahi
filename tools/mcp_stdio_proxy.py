@@ -72,6 +72,7 @@ from lokahi_temporal import (  # noqa: E402 - stateful sequence dimension
     FORBIDDEN as TEMPORAL_FORBIDDEN,
     TemporalLedger,
 )
+from lokahi_killswitch import KillSwitch  # noqa: E402 - per-agent/per-tool operator pause (T-315)
 
 # Engine verdicts that arise purely from its fixed three-vote quorum. When a
 # manifest declares its own threshold, the consent framework owns the quorum
@@ -372,6 +373,7 @@ class LokahiMCPGateway:
         default_requester: str = "agent:mcp-client",
         default_operator: str = "org:local-operator",
         ledger_path: str | None = None,
+        ledger: Ledger | None = None,
         approval_window_seconds: int | None = None,
         experimental_decisions: Any = None,
         preflight: Optional[WasmtimePreflight] = None,
@@ -385,6 +387,7 @@ class LokahiMCPGateway:
         telemetry: Any = None,
         notifier: Any = None,
         operator_roles: dict[str, str] | None = None,
+        kill_switch: Any = None,
     ) -> None:
         if signer is None:
             raise GatewayConfigError("a manifest verification key is required; refusing to start without one")
@@ -458,8 +461,39 @@ class LokahiMCPGateway:
         tier_model = slm_judge if slm_judge is not None else None
         self.decision_tier = _make_decision_tier(experimental_decisions, tier_model=tier_model)
         # Ledger is created here so fail-secure + WebXR can share it.
-        self.ledger = Ledger()
+        # T-313: when a ledger already exists — a supplied Ledger object or
+        # the JSONL file at `ledger_path` — it is rehydrated and
+        # chain-verified instead of starting empty. Sequence budgets,
+        # exception windows, replay protection and kill-switch pauses are
+        # all derived from these entries, so starting over an empty ledger
+        # would silently reset spend and unpause paused agents/tools. A
+        # ledger that cannot be verified refuses startup rather than being
+        # truncated to a friendlier length.
         self.ledger_path = ledger_path
+        if ledger is not None and ledger_path is not None:
+            raise GatewayConfigError(
+                "pass ledger or ledger_path, not both; refusing to guess which history is authoritative"
+            )
+        if ledger is not None:
+            try:
+                chain_ok, bad = ledger.verify()
+            except Exception as exc:  # noqa: BLE001 - a malformed ledger must not be trusted
+                raise GatewayConfigError(f"supplied ledger cannot be verified: {exc}") from exc
+            if not chain_ok:
+                raise GatewayConfigError(
+                    f"supplied ledger fails hash-chain verification at entry {bad}"
+                )
+            self.ledger = ledger
+        elif ledger_path is not None and os.path.exists(ledger_path):
+            try:
+                self.ledger = Ledger.from_jsonl(ledger_path)
+            except (OSError, ValueError) as exc:
+                raise GatewayConfigError(
+                    f"cannot rebuild ledger from {ledger_path!r}: {exc}; "
+                    "refusing to start with reset budget state"
+                ) from exc
+        else:
+            self.ledger = Ledger()
         # Layer 4: Fail-secure state & WebXR teleoperation (share the ledger).
         _FailSecureManager, _WebXRTeleopBroker, _fs_available = _import_failsecure()
         if _fs_available:
@@ -476,6 +510,25 @@ class LokahiMCPGateway:
             self.failsecure = None
             self.webxr = None
         self._fs_available = _fs_available
+        # Kill switch (T-315): per-agent/per-tool operator pauses, rebuilt
+        # from ledger events so a restart cannot unpause. An injected switch
+        # must share this gateway's ledger or its state would silently
+        # diverge from the audit chain.
+        if kill_switch is not None:
+            shared = getattr(kill_switch, "ledger", None)
+            if shared is not None and shared is not self.ledger:
+                raise GatewayConfigError(
+                    "kill_switch must be built over the gateway's ledger; "
+                    "refusing a switch whose pauses would not be in the audit chain"
+                )
+            self.kill_switch = kill_switch
+        else:
+            try:
+                self.kill_switch = KillSwitch(self.ledger, manifest.node)
+            except (ValueError, TypeError, AttributeError) as exc:
+                raise GatewayConfigError(
+                    f"cannot rebuild kill-switch state from the ledger: {exc}; refusing to start"
+                ) from exc
         self.manifest = manifest
         self.signer = signer
         self.approvers = dict(approvers or {})
@@ -513,6 +566,69 @@ class LokahiMCPGateway:
         if self.tool_acl is not None and hasattr(self.tool_acl, "may_approve"):
             return self.tool_acl.may_approve(operator)
         return True, ""
+
+    # ------------------------------------------------------------------
+    # Kill switch (T-315): operator pause/resume, each action ledgered and,
+    # when a ledger file is configured, persisted so the pause survives a
+    # restart. Refusals of paused calls are ordinary ledgered decisions.
+    # ------------------------------------------------------------------
+    def _persist_new_ledger_entries(self, before: int) -> None:
+        if self.ledger_path:
+            for entry in self.ledger.entries[before:]:
+                append_ledger_line(self.ledger_path, entry)
+
+    def pause_agent(
+        self, agent: str, *, operator: str = "", reason: str = "", now: float | None = None
+    ) -> dict[str, Any]:
+        """Pause every call from `agent` until resumed. Ledgered."""
+        before = len(self.ledger.entries)
+        result = self.kill_switch.pause_agent(agent, operator=operator, reason=reason, now=now)
+        self._persist_new_ledger_entries(before)
+        return result
+
+    def resume_agent(
+        self, agent: str, *, operator: str = "", reason: str = "", now: float | None = None
+    ) -> dict[str, Any]:
+        """Lift an agent pause. Ledgered before it takes effect (fail-closed)."""
+        before = len(self.ledger.entries)
+        result = self.kill_switch.resume_agent(agent, operator=operator, reason=reason, now=now)
+        self._persist_new_ledger_entries(before)
+        return result
+
+    def pause_tool(
+        self, tool: str, *, operator: str = "", reason: str = "", now: float | None = None
+    ) -> dict[str, Any]:
+        """Pause every call to `tool` until resumed. Ledgered, hidden from lists."""
+        before = len(self.ledger.entries)
+        result = self.kill_switch.pause_tool(tool, operator=operator, reason=reason, now=now)
+        self._persist_new_ledger_entries(before)
+        return result
+
+    def resume_tool(
+        self, tool: str, *, operator: str = "", reason: str = "", now: float | None = None
+    ) -> dict[str, Any]:
+        """Lift a tool pause. Ledgered before it takes effect (fail-closed)."""
+        before = len(self.ledger.entries)
+        result = self.kill_switch.resume_tool(tool, operator=operator, reason=reason, now=now)
+        self._persist_new_ledger_entries(before)
+        return result
+
+    def kill_switch_status(self) -> dict[str, Any]:
+        return self.kill_switch.status()
+
+    def visible_tools(self, names: Any = None) -> list[str]:
+        """Manifest tool names (or `names`) minus kill-switched tools."""
+        if names is None:
+            names = sorted(self.manifest.tools or {})
+        return self.kill_switch.visible_tools(names)
+
+    def filter_tools_list(self, payload: Any) -> Any:
+        """Drop kill-switched tools from an MCP `tools/list` result payload.
+
+        Hosts that build their own tool catalogue call this on the way out;
+        the gateway itself never invents upstream tool schemas.
+        """
+        return self.kill_switch.filter_tools_list(payload)
 
     # ------------------------------------------------------------------
     def _record(
@@ -712,6 +828,17 @@ class LokahiMCPGateway:
                 base,
                 now,
             )
+
+        # ------------------------------------------------------------------
+        # Kill switch (T-315): an operator-paused agent or tool is refused
+        # here, before ACL/preflight/policy layers, so a paused target
+        # cannot probe deeper layers. Both identity spellings are checked:
+        # the authenticated consumer and the requester it maps to.
+        # ------------------------------------------------------------------
+        if self.kill_switch is not None:
+            ks_reason = self.kill_switch.reason_for((consumer, requester), tool_name)
+            if ks_reason is not None:
+                return self._deny(rpc_msg, base, now, [ks_reason])
 
         # ------------------------------------------------------------------
         # Per-consumer tool ACL: the manifest says what a tool is, the ACL says
@@ -1229,7 +1356,7 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--key-file", help="Manifest verification key file (or set LOKAHI_MANIFEST_KEY)")
     parser.add_argument("--approvers", help="JSON mapping approver ids to their key files")
     parser.add_argument("--approvals", help="JSONL file of signed approvals (written by tools/lokahi_approve.py)")
-    parser.add_argument("--ledger", help="Optional path to append JSONL ledger entries")
+    parser.add_argument("--ledger", help="Optional path to JSONL ledger entries: rebuilt and chain-verified at startup when the file exists, appended thereafter")
     parser.add_argument("--requester", default="agent:mcp-client", help="Identity of the agent being gated")
     parser.add_argument("--operator", default="org:local-operator", help="Who runs the agent (cannot approve its own calls)")
     parser.add_argument(
@@ -1521,27 +1648,32 @@ def main(argv: list[str] | None = None) -> int:
         except (OSError, ValueError) as exc:
             return refuse(f"cannot read tool pin set: {exc}")
 
-    gw = LokahiMCPGateway(
-        manifest,
-        signer,
-        approvers=approvers,
-        approval_store=ApprovalStore(args.approvals),
-        default_requester=args.requester,
-        default_operator=args.operator,
-        ledger_path=args.ledger,
-        experimental_decisions=decision_tier,
-        preflight=preflight,
-        require_preflight=args.require_preflight,
-        slm_judge=slm_judge,
-        consent_framework=consent_framework,
-        failsecure_endpoint=args.webxr_endpoint,
-        tool_pins=tool_pins,
-        require_pins=args.require_pins,
-        tool_acl=tool_acl,
-        telemetry=telemetry,
-        notifier=notifier,
-        operator_roles=operator_roles,
-    )
+    try:
+        gw = LokahiMCPGateway(
+            manifest,
+            signer,
+            approvers=approvers,
+            approval_store=ApprovalStore(args.approvals),
+            default_requester=args.requester,
+            default_operator=args.operator,
+            ledger_path=args.ledger,
+            experimental_decisions=decision_tier,
+            preflight=preflight,
+            require_preflight=args.require_preflight,
+            slm_judge=slm_judge,
+            consent_framework=consent_framework,
+            failsecure_endpoint=args.webxr_endpoint,
+            tool_pins=tool_pins,
+            require_pins=args.require_pins,
+            tool_acl=tool_acl,
+            telemetry=telemetry,
+            notifier=notifier,
+            operator_roles=operator_roles,
+        )
+    except GatewayConfigError as exc:
+        # Includes a ledger file that cannot be rebuilt/verifies broken:
+        # starting over it would reset budget state, so refuse (T-313).
+        return refuse(str(exc))
     # FastMCP surface: the same operation set over stdio or Streamable HTTP.
     if args.mcp_surface == "fastmcp":
         try:

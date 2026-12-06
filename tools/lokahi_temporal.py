@@ -45,6 +45,15 @@ adopting it would put a runtime dependency inside the zero-dependency core.
 The window arithmetic here is a few dozen lines over the ledger we already
 keep, and the ledger is the product's differentiator, so this is a case where
 building is cheaper than integrating.
+
+Durability (T-313): this dimension holds no counters of its own. Every
+admission re-derives the window usage from the ledger entries it is handed,
+so the budget survives a restart exactly as far as the ledger itself does.
+The gateway rehydrates that ledger from its JSONL file at startup
+(`Ledger.from_jsonl`, chain-verified); without that step a fresh gateway
+would see an empty history and a restarted spend. `usage()` names the
+rebuild explicitly for callers that need the counters without admitting a
+call.
 """
 from __future__ import annotations
 
@@ -403,6 +412,24 @@ class TemporalLedger:
     # ------------------------------------------------------------------
     # usage
     # ------------------------------------------------------------------
+    def usage(
+        self,
+        entries: Iterable[Mapping[str, Any]],
+        node: str,
+        now: float,
+    ) -> tuple[Decimal, int, str]:
+        """Rebuild the window counters from ledger entries (T-313).
+
+        There is no separate counter to persist: the signed ledger is the
+        budget state. A gateway that rehydrates its ledger at startup (see
+        `Ledger.from_jsonl`) therefore re-derives exactly these counters
+        after a restart, and a restart cannot reset spend. Returns
+        (executed_amount_in_window, calls_in_window, history_error); a
+        non-empty error means the history cannot be measured and callers
+        must refuse rather than treat the window as empty.
+        """
+        return self._usage(entries, node, now)
+
     def _usage(
         self,
         entries: Iterable[Mapping[str, Any]],

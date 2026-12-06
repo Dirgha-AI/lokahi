@@ -35,6 +35,52 @@ def _manifest_document(gateway) -> dict[str, Any]:
     return document
 
 
+def _paused_operation_tools(gateway) -> set[str]:
+    """Operation tools the gateway kill switch currently pauses (T-315).
+
+    A gateway without a switch has nothing paused. A switch whose state
+    cannot be read hides every operation tool: listing tools the gate
+    cannot prove are unpaused would defeat the pause.
+    """
+    switch = getattr(gateway, "kill_switch", None)
+    paused_tools = getattr(switch, "paused_tools", None)
+    if not callable(paused_tools):
+        return set()
+    try:
+        return {str(name) for name in paused_tools()}
+    except Exception:  # noqa: BLE001 - unreadable pause state hides everything
+        return set(TOOL_NAMES)
+
+
+def _ensure_open(gateway, name: str) -> None:
+    """Refuse a direct call to a kill-switched operation tool."""
+    if name in _paused_operation_tools(gateway):
+        raise RuntimeError(f"LOKAHI_FORBIDDEN: kill_switch_tool_paused:{name}")
+
+
+def _hide_tool(mcp: FastMCP, name: str) -> None:
+    """Best-effort removal of one tool from the server's catalogue.
+
+    FastMCP 2.x removes by name and can also disable a tool object; try the
+    removal first so the tool is absent from `tools/list`, not merely
+    flagged. A server build that offers neither still gets the call-time
+    guard in `_ensure_open`.
+    """
+    remove_tool = getattr(mcp, "remove_tool", None)
+    if callable(remove_tool):
+        try:
+            remove_tool(name)
+            return
+        except Exception:  # noqa: BLE001 - fall through to disable
+            pass
+    get_tool = getattr(mcp, "get_tool", None)
+    if callable(get_tool):
+        try:
+            get_tool(name).enabled = False
+        except Exception:  # noqa: BLE001 - call-time guard still applies
+            pass
+
+
 def build_server(gateway, name: str = "lokahi") -> FastMCP:
     """Build the MCP server over one configured gateway.
 
@@ -60,6 +106,7 @@ def build_server(gateway, name: str = "lokahi") -> FastMCP:
         now: Optional[float] = None,
     ) -> ToolResult:
         """Evaluate one tool call against the signed policy."""
+        _ensure_open(gateway, "decide")
         result = ops.decide(
             gateway,
             ops.DecideRequest(
@@ -87,6 +134,7 @@ def build_server(gateway, name: str = "lokahi") -> FastMCP:
         pack_key: Optional[str] = None,
     ) -> dict[str, Any]:
         """Build an offline evidence bundle for one ledger entry."""
+        _ensure_open(gateway, "receipt")
         ledger_entries = entries if entries is not None else gateway.ledger.entries
         if not ledger_entries:
             raise ToolError("LOKAHI_RECEIPT: the ledger is empty")
@@ -117,6 +165,7 @@ def build_server(gateway, name: str = "lokahi") -> FastMCP:
         whether the bundle shows tampering. Verification failure is a result,
         not a tool error: the caller asked a question and gets the answer.
         """
+        _ensure_open(gateway, "verify")
         return ops.verify(
             ops.VerifyRequest(
                 bundle=bundle,
@@ -133,6 +182,7 @@ def build_server(gateway, name: str = "lokahi") -> FastMCP:
         now: Optional[float] = None,
     ) -> dict[str, Any]:
         """Validate a manifest and compile its enforced tool policy."""
+        _ensure_open(gateway, "compile")
         return ops.compile(
             ops.CompileRequest(document=document, manifest_key=manifest_key, now=now)
         ).to_dict()
@@ -146,6 +196,7 @@ def build_server(gateway, name: str = "lokahi") -> FastMCP:
         now: Optional[float] = None,
     ) -> dict[str, Any]:
         """Count signed approvals bound to one action digest."""
+        _ensure_open(gateway, "ratify")
         return ops.ratify(
             ops.RatifyRequest(
                 approvals=approvals,
@@ -159,7 +210,15 @@ def build_server(gateway, name: str = "lokahi") -> FastMCP:
     @mcp.tool(name="conformance")
     def conformance_tool() -> dict[str, Any]:
         """Run the published in-process conformance suite."""
+        _ensure_open(gateway, "conformance")
         return ops.conformance(ops.ConformanceRequest()).to_dict()
+
+    # Kill-switched operation tools leave the catalogue entirely, so they
+    # are absent from `tools/list` as well as refused when called directly.
+    # Pauses applied after `build_server` take effect through the call-time
+    # guards above; rebuilding the server re-hides them from the list.
+    for name in sorted(_paused_operation_tools(gateway) & set(TOOL_NAMES)):
+        _hide_tool(mcp, name)
 
     return mcp
 

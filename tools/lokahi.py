@@ -934,6 +934,59 @@ class Ledger:
     def to_json(self) -> str:
         return json.dumps(self.entries, indent=2, sort_keys=True)
 
+    @classmethod
+    def from_entries(cls, entries: Iterable[Mapping[str, Any]]) -> "Ledger":
+        """Rebuild a ledger from existing entries, verifying the whole chain.
+
+        This is the restart path (T-313): sequence-budget counters, exception
+        windows, replay protection and kill-switch state are all derived from
+        these entries, so a gateway that starts over a populated ledger
+        continues the same history instead of resetting spend to zero. Any
+        entry that is not exactly the next in sequence, or a chain whose
+        hashes do not recompute, is refused with ValueError rather than being
+        silently truncated to a friendlier length.
+        """
+        loaded: list[dict] = []
+        for index, entry in enumerate(entries):
+            if not isinstance(entry, Mapping):
+                raise ValueError(f"ledger entry {index} is not an object")
+            if entry.get("seq") != index:
+                raise ValueError(
+                    f"ledger entry {index} has seq {entry.get('seq')!r}; entries must be consecutive from 0"
+                )
+            if not isinstance(entry.get("prev"), str) or not isinstance(entry.get("hash"), str):
+                raise ValueError(f"ledger entry {index} has no hash-chain link")
+            loaded.append(dict(entry))
+        canon = loaded[-1].get("canon", CANON_PY) if loaded else CANON_PY
+        if canon not in CANON_VERSIONS:
+            raise ValueError(f"ledger tail has unknown canonical version: {canon!r}")
+        ledger = cls(canon=canon)
+        ledger.entries = loaded
+        ok, bad = ledger.verify()
+        if not ok:
+            raise ValueError(f"ledger chain verification failed at entry {bad}")
+        return ledger
+
+    @classmethod
+    def from_jsonl(cls, path: str) -> "Ledger":
+        """Rebuild a ledger from a JSONL file written by the gateway.
+
+        One JSON object per line, in append order. A malformed line refuses
+        the whole load: a partially read ledger would understate spend, which
+        is exactly the failure the rebuild-from-ledger design exists to avoid.
+        """
+        entries: list[Any] = []
+        with open(path, encoding="utf-8") as f:
+            for lineno, line in enumerate(f, start=1):
+                text = line.strip()
+                if not text:
+                    continue
+                try:
+                    entries.append(json.loads(text))
+                except ValueError as exc:
+                    raise ValueError(f"malformed ledger line {lineno} in {path}: {exc}") from exc
+        return cls.from_entries(entries)
+
 
 # --------------------------------------------------------------------------
 # deterministic policy dry-run: structural diff and offline batch simulation
