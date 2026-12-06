@@ -23,9 +23,12 @@ policy said no; ``REFUSED`` means permission could not be established
 (engine ``escalate``, a ``refuse`` whose reasons are unknown/unmeasurable
 facts, an unsigned manifest) and the gate failed closed -- it is never
 reported as ``FORBIDDEN``. ``NOT_APPLICABLE`` means no rule matched
-(passthrough). ``UNMEASURABLE`` keeps its narrower UI meaning: the row
-carried no readable verdict at all. The older four labels are unchanged
-for the rows they always described.
+(passthrough; Cerbos ``EFFECT_NO_MATCH``): XACML's fourth decision value,
+rendered with its own label, class and the explanation "no rule matched" --
+distinct from ``FORBIDDEN`` (a rule said no) and ``REFUSED`` (permission
+could not be established). ``UNMEASURABLE`` keeps its narrower UI meaning:
+the row carried no readable verdict at all. The older four labels are
+unchanged for the rows they always described.
 
 Receipt state is derived, not decorated:
 
@@ -66,6 +69,27 @@ VERDICTS = (
     VERDICT_REFUSED, VERDICT_NOT_APPLICABLE, VERDICT_UNMEASURABLE,
 )
 
+# One short, plain-text explanation per verdict, rendered next to the label
+# (never colour alone). NOT_APPLICABLE's "no rule matched" is deliberately
+# distinct from FORBIDDEN's "a rule said no" and REFUSED's "permission could
+# not be established": denied because nothing matched is not denied by a rule.
+VERDICT_EXPLANATIONS = {
+    VERDICT_ALLOW: "permitted",
+    VERDICT_CLAMPED: "permitted at a reduced bound",
+    VERDICT_FORBIDDEN: "a rule said no",
+    VERDICT_REFUSED: "permission could not be established",
+    VERDICT_NOT_APPLICABLE: "no rule matched",
+    VERDICT_UNMEASURABLE: "no readable verdict",
+}
+
+
+def verdict_explanation(verdict: Any) -> str:
+    """The short explanation for a UI verdict label; ``""`` when unknown."""
+    if not isinstance(verdict, str):
+        return ""
+    return VERDICT_EXPLANATIONS.get(verdict.strip().upper(), "")
+
+
 RECEIPT_RECORDED = "recorded"
 RECEIPT_VERIFIED = "verified"
 RECEIPT_MISSING = "missing"
@@ -84,10 +108,15 @@ _REFUSED_WORDS = {
     "escalate", "escalated", "pending", "indeterminate", "unknown", "error",
     "refuse", "refused",
 }
+# Mirrors lokahi._NOT_APPLICABLE_WORDS / lokahi_xacml._NOT_APPLICABLE_WORDS,
+# including Cerbos's EFFECT_NO_MATCH, so classifier, UI and XACML agree.
+_NOT_APPLICABLE_WORDS = frozenset({
+    "passthrough", "pass_through", "not_applicable", "notapplicable",
+    "no_policy_matched", "na", "effect_no_match", "no_match", "no_rule_matched",
+})
 _RECOGNISED_WORDS = (
     _ALLOW_WORDS | _CLAMPED_WORDS | _FORBIDDEN_WORDS | _REFUSED_WORDS
-    | {"passthrough", "pass_through", "not_applicable", "notapplicable",
-       "no_policy_matched", "na"}
+    | _NOT_APPLICABLE_WORDS
 )
 
 # Nested containers searched (in this order) after the top-level object.
@@ -217,6 +246,15 @@ def _source_verdict(entry: Mapping[str, Any]) -> Any:
         value = _get(entry, spec[0], spec[1])
         if value is not None and value != "":
             return value
+    # Cerbos-style result: {"effect": "EFFECT_NO_MATCH"}. Only a no-match
+    # word is accepted from ``effect`` -- a rule's allow/deny effect field
+    # is not a decision verdict and must not be promoted into one.
+    effect = _get(entry, None, "effect")
+    if isinstance(effect, str) and (
+        effect.strip().lower().replace("-", "_").replace(" ", "_")
+        in _NOT_APPLICABLE_WORDS
+    ):
+        return effect
     return None
 
 
@@ -386,6 +424,7 @@ _STYLE = (
     ".verdict-allow{color:#146c2e}.verdict-clamped{color:#7a5200}"
     ".verdict-forbidden{color:#a11}.verdict-refused{color:#93370d}"
     ".verdict-not_applicable{color:#555}.verdict-unmeasurable{color:#555}"
+    ".verdict-explanation{display:block;font-weight:400;color:#555}"
     ".reasons{display:block;font-weight:400;color:#555}"
     "code{word-break:break-all}"
 )
@@ -414,6 +453,14 @@ def render_decision_log_html(
                     f'<small class="reasons">{html.escape("; ".join(row["reasons"]))}</small>'
                 )
             receipt_id = html.escape(row["receipt_id"]) if row["receipt_id"] else "missing"
+            # Plain-text explanation next to the label, per row: a
+            # NOT_APPLICABLE row says "no rule matched" and never borrows
+            # FORBIDDEN's or REFUSED's words.
+            explanation_text = verdict_explanation(row["verdict"])
+            explanation = (
+                f'<small class="verdict-explanation">{html.escape(explanation_text)}</small>'
+                if explanation_text else ""
+            )
             body_rows.append(
                 "<tr>"
                 f"<td>{html.escape(row['time'])}</td>"
@@ -421,7 +468,7 @@ def render_decision_log_html(
                 f"<td>{html.escape(row['action'])}</td>"
                 f"<td>{html.escape(row['resource'])}</td>"
                 f'<td><span class="verdict verdict-{row["verdict"].lower()}">'
-                f"{html.escape(row['verdict'])}</span>{reasons}</td>"
+                f"{html.escape(row['verdict'])}</span>{explanation}{reasons}</td>"
                 f"<td>{html.escape(row['policy_version'])}</td>"
                 f"<td><code>{receipt_id}</code></td>"
                 f"<td>{html.escape(row['receipt_state'])}</td>"

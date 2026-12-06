@@ -185,6 +185,17 @@ class TestEvaluateRulesStates(unittest.TestCase):
         self.assertEqual(empty.verdict, "not_applicable")
         self.assertEqual(empty.outcome, "NOT_APPLICABLE")
 
+    def test_cerbos_effect_no_match_rule_is_not_applicable_not_allow(self):
+        # T-249: an explicit EFFECT_NO_MATCH / not_applicable rule effect
+        # returns NOT_APPLICABLE (no rule matched), never ALLOW.
+        for effect in ("EFFECT_NO_MATCH", "no_match", "not_applicable"):
+            with self.subTest(effect=effect):
+                decision = evaluate_rules([{"effect": effect}], {})
+                self.assertEqual(decision.verdict, lokahi.NOT_APPLICABLE)
+                self.assertEqual(decision.outcome, "NOT_APPLICABLE")
+                self.assertFalse(decision.allowed)
+                self.assertEqual(decision.reasons, ["no_rule_matched"])
+
     def test_missing_attribute_is_indeterminate_fail_closed(self):
         by_condition = evaluate_rules(
             [{"effect": "allow", "conditions": {"amount": 5}}], {})

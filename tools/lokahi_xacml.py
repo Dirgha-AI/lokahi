@@ -46,9 +46,12 @@ decision's reasons refine it (see ``lokahi.outcome_for_verdict``):
     escalate / escalated / pending                     -> Indeterminate
                                       (status missing-attribute: the decision
                                       is held pending approval/consent)
-    passthrough / not_applicable / no_policy_matched   -> NotApplicable
+    passthrough / not_applicable / no_policy_matched /
+      EFFECT_NO_MATCH (Cerbos) / no_match / no_rule_matched
+                                      -> NotApplicable
                                       (status ok, no determining policies:
-                                      the gateway made no policy decision)
+                                      the gateway made no policy decision --
+                                      no rule matched, distinct from Deny)
     indeterminate / unmeasurable / unknown / error,
       bare refuse/refused with no deny reason,
       deny-shaped verdicts whose reasons say permission
@@ -66,7 +69,8 @@ from Deny. Lokahi's refusal vocabulary revives that distinction in its own
 words: ``lokahi_outcome`` rides next to ``decision`` on every document --
 ALLOW for Permit, FORBIDDEN for Deny (a policy said no), REFUSED for
 Indeterminate (we could not establish permission and failed closed), and
-NOT_APPLICABLE for NotApplicable (no rule matched). AuthzForce, the
+NOT_APPLICABLE for NotApplicable (no rule matched; Cerbos calls the same
+outcome ``EFFECT_NO_MATCH``). AuthzForce, the
 surviving open-source XACML implementation (GPL-3.0, interop only), keeps
 the XACML side of that vocabulary alive; this module cites the words for
 interop and implements the mapping itself. Documents issued before T-164
@@ -152,6 +156,9 @@ _ESCALATE_WORDS = frozenset({"escalate", "escalated", "pending"})
 _NOT_APPLICABLE_WORDS = frozenset({
     "notapplicable", "not_applicable", "no_policy_matched",
     "passthrough", "pass_through", "na",
+    # Cerbos's EFFECT_NO_MATCH and its shorter spellings -- kept identical
+    # to lokahi._NOT_APPLICABLE_WORDS so classifier, UI and serialiser agree.
+    "effect_no_match", "no_match", "no_rule_matched",
 })
 _INDETERMINATE_WORDS = frozenset({
     "indeterminate", "unmeasurable", "unknown", "error",
@@ -494,6 +501,7 @@ def _canonical_candidate(source: Any) -> Optional[Mapping[str, Any]]:
         decision = source.get("decision", source.get("Decision"))
         if isinstance(decision, str) and _word(decision) in (
             "permit", "deny", "indeterminate", "notapplicable", "not_applicable",
+            "effect_no_match", "no_match", "no_rule_matched",
         ) and ("status" in source or "Status" in source):
             return source
         return None
@@ -518,6 +526,8 @@ def _from_canonical(
     decision = {
         "permit": PERMIT, "deny": DENY, "indeterminate": INDETERMINATE,
         "notapplicable": NOT_APPLICABLE, "not_applicable": NOT_APPLICABLE,
+        "effect_no_match": NOT_APPLICABLE, "no_match": NOT_APPLICABLE,
+        "no_rule_matched": NOT_APPLICABLE,
     }.get(word, decision)
     fallback_status = {"code": STATUS_OK, "message": "", "detail": []}
     status = _normalise_status(
@@ -665,6 +675,14 @@ def decision_to_xacml(
             if isinstance(candidate, (str, bool)) and candidate != "":
                 raw_verdict = candidate
                 break
+        if raw_verdict is None:
+            # Cerbos-style result: {"effect": "EFFECT_NO_MATCH"}. Only a
+            # no-match word is accepted from ``effect`` -- an allow/deny
+            # rule's effect field is not a decision verdict and must not be
+            # promoted into one here.
+            effect_candidate = _get(source, None, "effect")
+            if isinstance(effect_candidate, str) and _word(effect_candidate) in _NOT_APPLICABLE_WORDS:
+                raw_verdict = effect_candidate
         if raw_verdict is None and not _is_mapping(source):
             # Bare allowed-flag objects with no verdict word: a True is a
             # permit, a False without a verdict is indeterminate (we cannot

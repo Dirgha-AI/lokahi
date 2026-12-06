@@ -110,6 +110,10 @@ _ALLOW_WORDS = frozenset({
 _NOT_APPLICABLE_WORDS = frozenset({
     "passthrough", "pass_through", "not_applicable", "notapplicable",
     "no_policy_matched", "na",
+    # Cerbos's EFFECT_NO_MATCH (and its shorter spellings): no policy rule
+    # matched the request, so no policy decision was made -- the same
+    # "denied because nothing matched" outcome as XACML's NotApplicable.
+    "effect_no_match", "no_match", "no_rule_matched",
 })
 _ESCALATE_WORDS = frozenset({"escalate", "escalated", "pending"})
 # The indeterminate family is unambiguous: whatever the reasons say, these
@@ -187,8 +191,11 @@ def outcome_for_verdict(verdict: Any, reasons: Any = ()) -> str:
       the legacy verdict keeps saying ``escalate`` so callers can still tell
       "held for approval" from "failed closed for good";
     * ``passthrough`` and friends are NOT_APPLICABLE: no policy decision was
-      made for this call. NOT_APPLICABLE is not ALLOW -- see ``lokahi_ops``
-      and the AuthZEN adapter, which both refuse to render it as permission;
+      made for this call. This includes Cerbos's ``EFFECT_NO_MATCH`` -- "no
+      rule matched", distinct from a rule that said no (FORBIDDEN) and from
+      permission that could not be established (REFUSED). NOT_APPLICABLE is
+      not ALLOW -- see ``lokahi_ops`` and the AuthZEN adapter, which both
+      refuse to render it as permission;
     * clamped verdicts are ALLOW (permission established at a reduced
       amount); the legacy verdict word keeps the clamp visible.
 
@@ -1230,6 +1237,12 @@ _RULE_EFFECTS = {
     "deny": "deny", "forbid": "deny", "refuse": "deny", "refused": "deny",
     "require_approval": "require_approval", "requireapproval": "require_approval",
     "escalate": "require_approval", "escalated": "require_approval",
+    # A rule may say so explicitly: XACML NotApplicable / Cerbos
+    # EFFECT_NO_MATCH -- no rule matched, so no decision. A matching rule
+    # carrying this effect returns NOT_APPLICABLE, never ALLOW.
+    "not_applicable": "not_applicable", "notapplicable": "not_applicable",
+    "effect_no_match": "not_applicable", "no_match": "not_applicable",
+    "no_rule_matched": "not_applicable", "passthrough": "not_applicable",
 }
 
 
@@ -1278,7 +1291,9 @@ def evaluate_rules(rules: Iterable[Any], attributes: Mapping[str, Any] | None = 
     clamp, honoured only on an ``allow``). First matching rule wins -- list
     deny rules first if a denial must beat an allow. Legacy effects map to
     the legacy verdicts: allow -> compliant, deny -> forbidden,
-    require_approval -> escalate. No matching rule -> ``not_applicable``;
+    require_approval -> escalate. A rule may also carry an explicit
+    ``not_applicable`` / ``EFFECT_NO_MATCH`` effect, which returns
+    ``not_applicable`` when it matches. No matching rule -> ``not_applicable``;
     an unknown effect, a malformed rule, a missing attribute or a raising
     condition -> ``indeterminate`` (fail closed, ``allowed`` is False).
     """
@@ -1301,6 +1316,8 @@ def evaluate_rules(rules: Iterable[Any], attributes: Mapping[str, Any] | None = 
             return Decision(INDETERMINATE, [error])
         if not matched:
             continue
+        if effect == "not_applicable":
+            return Decision(NOT_APPLICABLE, ["no_rule_matched"])
         if effect == "deny":
             return Decision(FORBIDDEN, [f"rule_deny:{rule_id}"])
         if effect == "require_approval":

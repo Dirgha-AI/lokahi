@@ -122,6 +122,11 @@ class TestEachStateDistinguishable(unittest.TestCase):
             (("passthrough", ()), "NOT_APPLICABLE"),
             (("not_applicable", ()), "NOT_APPLICABLE"),
             (("no_policy_matched", ()), "NOT_APPLICABLE"),
+            # T-249 Cerbos spellings of the same no-match outcome.
+            (("EFFECT_NO_MATCH", ()), "NOT_APPLICABLE"),
+            (("effect_no_match", ()), "NOT_APPLICABLE"),
+            (("NO_MATCH", ()), "NOT_APPLICABLE"),
+            (("no_rule_matched", ()), "NOT_APPLICABLE"),
             (("something_new", ()), "REFUSED"),  # fail closed, never ALLOW
             ((None, ()), "REFUSED"),
             ((True, ()), "ALLOW"),
@@ -242,6 +247,26 @@ class TestNotApplicableIsNotAllow(unittest.TestCase):
         row = normalize_row({"verdict": "passthrough", "receipt_id": "r"})
         self.assertEqual(row["verdict"], "NOT_APPLICABLE")
         self.assertEqual(row["outcome"], "NOT_APPLICABLE")
+
+    def test_cerbos_no_match_agrees_across_classifier_xacml_and_ui(self):
+        # T-249: EFFECT_NO_MATCH is NOT_APPLICABLE in the T-164 classifier,
+        # NotApplicable in the T-250 XACML serialiser, and NOT_APPLICABLE
+        # in the decision-log UI -- consistently, and never ALLOW/Deny.
+        for raw in ("EFFECT_NO_MATCH", "effect_no_match", "NO_MATCH", "no_rule_matched"):
+            with self.subTest(raw=raw):
+                self.assertEqual(lokahi.outcome_for_verdict(raw), "NOT_APPLICABLE")
+                self.assertEqual(xacml.xacml_decision_for_verdict(raw), "NotApplicable")
+                self.assertEqual(xacml.lokahi_outcome_for_verdict(raw), "NOT_APPLICABLE")
+                out = xacml.decision_to_xacml({"verdict": raw})
+                self.assertEqual((out["decision"], out["lokahi_outcome"]),
+                                 ("NotApplicable", "NOT_APPLICABLE"))
+                self.assertEqual(normalize_verdict(raw), "NOT_APPLICABLE")
+        effect_out = xacml.decision_to_xacml({"effect": "EFFECT_NO_MATCH"})
+        self.assertEqual((effect_out["decision"], effect_out["lokahi_outcome"]),
+                         ("NotApplicable", "NOT_APPLICABLE"))
+        effect_row = normalize_row({"effect": "EFFECT_NO_MATCH", "receipt_id": "r"})
+        self.assertEqual((effect_row["verdict"], effect_row["outcome"]),
+                         ("NOT_APPLICABLE", "NOT_APPLICABLE"))
 
 
 class TestRefusedIsNotForbidden(unittest.TestCase):

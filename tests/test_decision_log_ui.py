@@ -24,7 +24,7 @@ import urllib.request
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, os.path.join(ROOT, "tools"))
 
-from lokahi import COMPLIANT, FORBIDDEN, Action, Decision, Ledger, Manifest  # noqa: E402
+from lokahi import COMPLIANT, FORBIDDEN, Action, Decision, Ledger, Manifest, outcome_for_verdict  # noqa: E402
 from lokahi_decision_log_ui import (  # noqa: E402
     DECISIONS_PATH,
     normalize_row,
@@ -32,7 +32,9 @@ from lokahi_decision_log_ui import (  # noqa: E402
     receipt_state_for,
     render_decision_log_html,
     rows_from_ledger,
+    verdict_explanation,
 )
+from lokahi_xacml import decision_to_xacml, xacml_decision_for_verdict  # noqa: E402
 from lokahi_http import ThreadingHTTPServer, make_handler  # noqa: E402
 
 TOKEN = "decision-log-token"
@@ -152,6 +154,65 @@ def test_unknown_and_pending_verdicts_fail_closed():
     html = render_decision_log_html([_entry(verdict="escalate", receipt_id="r-1")])
     assert ">REFUSED</span>" in html
     assert ">ALLOW</span>" not in html
+
+
+# -- NOT_APPLICABLE (T-249): XACML's fourth value / Cerbos EFFECT_NO_MATCH ---
+
+def test_not_applicable_renders_own_label_class_and_explanation():
+    # "denied because nothing matched" is its own labelled state: text
+    # label + verdict-not_applicable class + "no rule matched" -- never
+    # colour alone, and never shown as ALLOW / DENY(FORBIDDEN) / REFUSED.
+    row = normalize_row(_entry(verdict="not_applicable", receipt_id="r-na"))
+    assert row["verdict"] == "NOT_APPLICABLE"
+    assert row["outcome"] == "NOT_APPLICABLE"
+    html = render_decision_log_html([row])
+    assert ">NOT_APPLICABLE</span>" in html
+    assert "verdict-not_applicable" in html
+    assert "no rule matched" in html
+    assert "NOT_APPLICABLE 1" in html
+    for other in (">ALLOW</span>", ">FORBIDDEN</span>", ">REFUSED</span>",
+                  ">CLAMPED</span>", ">UNMEASURABLE</span>"):
+        assert other not in html, other
+    assert verdict_explanation("NOT_APPLICABLE") == "no rule matched"
+
+
+def test_not_applicable_explanation_distinct_from_forbidden_and_refused():
+    forbidden_html = render_decision_log_html(
+        [_entry(verdict="forbidden", reasons=["forbidden_target:x"], receipt_id="r-f")])
+    assert ">FORBIDDEN</span>" in forbidden_html
+    assert "a rule said no" in forbidden_html
+    assert "no rule matched" not in forbidden_html
+
+    refused_html = render_decision_log_html(
+        [_entry(verdict="escalate", receipt_id="r-r")])
+    assert ">REFUSED</span>" in refused_html
+    assert "permission could not be established" in refused_html
+    assert "no rule matched" not in refused_html
+
+
+def test_cerbos_no_match_maps_to_not_applicable_everywhere():
+    # Cerbos EFFECT_NO_MATCH -> outcome classifier (T-164), XACML
+    # serialiser (T-250) and the decision-log UI all agree:
+    # NOT_APPLICABLE / NotApplicable, never Permit/Deny/Indeterminate.
+    for raw in ("EFFECT_NO_MATCH", "effect_no_match", "NO_MATCH", "no_rule_matched"):
+        assert outcome_for_verdict(raw) == "NOT_APPLICABLE", raw
+        assert normalize_verdict(raw) == "NOT_APPLICABLE", raw
+        assert xacml_decision_for_verdict(raw) == "NotApplicable", raw
+        out = decision_to_xacml({"verdict": raw})
+        assert out["decision"] == "NotApplicable", raw
+        assert out["lokahi_outcome"] == "NOT_APPLICABLE", raw
+        assert out["determining_policies"] == [], raw
+    # The Cerbos result shape itself, {"effect": ...}, maps the same way.
+    out = decision_to_xacml({"effect": "EFFECT_NO_MATCH"})
+    assert (out["decision"], out["lokahi_outcome"]) == ("NotApplicable", "NOT_APPLICABLE")
+    row = normalize_row(_entry(effect="EFFECT_NO_MATCH", receipt_id="r-cerbos"))
+    assert (row["verdict"], row["outcome"]) == ("NOT_APPLICABLE", "NOT_APPLICABLE")
+    html = render_decision_log_html([row])
+    assert ">NOT_APPLICABLE</span>" in html
+    assert "verdict-not_applicable" in html
+    assert "no rule matched" in html
+    for other in (">ALLOW</span>", ">FORBIDDEN</span>", ">REFUSED</span>"):
+        assert other not in html, other
 
 
 # -- receipt state ---------------------------------------------------------

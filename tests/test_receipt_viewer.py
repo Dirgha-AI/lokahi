@@ -242,6 +242,26 @@ def test_result_html_shows_four_answers_as_text():
     assert "PASS" in page
 
 
+def test_result_html_not_applicable_verdict_has_own_label_and_explanation():
+    # T-249: any verdict styling shows NOT_APPLICABLE as its own labelled
+    # state -- verdict-not_applicable class plus "no rule matched" --
+    # not as ALLOW, FORBIDDEN/DENY or REFUSED.
+    result = {
+        "ok": False, "malformed": False, "format": "dak-receipt-chain",
+        "chain_valid": True, "signature_valid": True, "tamper_detected": False,
+        "verdict": "NOT_APPLICABLE", "raw_verdict": "EFFECT_NO_MATCH",
+        "receipt_id": "r-na", "receipt_ids": ["r-na"],
+        "checks": [], "errors": [], "summary": "verdict NOT_APPLICABLE",
+    }
+    page = render_receipt_result_html(result)
+    assert ">NOT_APPLICABLE</span>" in page
+    assert "verdict-not_applicable" in page
+    assert "no rule matched" in page
+    assert ">ALLOW</span>" not in page
+    assert ">FORBIDDEN</span>" not in page
+    assert ">REFUSED</span>" not in page
+
+
 def test_result_html_escapes_bundle_derived_values():
     result = {
         "ok": False, "malformed": False, "format": "<script>alert(1)</script>",

@@ -13,7 +13,8 @@ never colour alone:
   hash, prev-hash linkage, subject binding, field consistency, ...) failed.
   A bad signature alone is not reported as tampering.
 * **Verdict** -- the decision carried by the head receipt, normalised onto
-  the four-verdict UI vocabulary (see ``lokahi_decision_log_ui``).
+  the UI vocabulary (see ``lokahi_decision_log_ui``), including
+  ``NOT_APPLICABLE`` -- no rule matched -- as its own labelled state.
 
 Accepted bundles (JSON objects):
 
@@ -513,6 +514,10 @@ _STYLE = (
     "th,td{border:1px solid #999;padding:.4rem .6rem;text-align:left;vertical-align:top}"
     ".passed{color:#146c2e;font-weight:700}.failed{color:#a11;font-weight:700}"
     ".verdict{font-weight:700}"
+    ".verdict-allow{color:#146c2e}.verdict-clamped{color:#7a5200}"
+    ".verdict-forbidden{color:#a11}.verdict-refused{color:#93370d}"
+    ".verdict-not_applicable{color:#555}.verdict-unmeasurable{color:#555}"
+    ".verdict-explanation{display:block;font-weight:400;color:#555}"
     "code{word-break:break-all}"
     "textarea{width:100%;min-height:10rem}"
 )
@@ -559,6 +564,15 @@ def render_receipt_result_html(
     tamper_mark = "FAIL" if tamper else "PASS"
     tamper_cls = "failed" if tamper else "passed"
     verdict_detail = f" ({html.escape(raw_verdict)})" if raw_verdict and raw_verdict != verdict else ""
+    # Own labelled state per verdict (text label + class, never colour
+    # alone): a NOT_APPLICABLE verdict carries class verdict-not_applicable
+    # and the explanation "no rule matched", distinct from FORBIDDEN/REFUSED.
+    normalised_verdict = decision_log.normalize_verdict(verdict)
+    verdict_explanation_text = decision_log.verdict_explanation(normalised_verdict)
+    verdict_explanation = (
+        f'<small class="verdict-explanation">{html.escape(verdict_explanation_text)}</small>'
+        if verdict_explanation_text else ""
+    )
     summary_rows = "".join((
         "<tr><th scope=\"row\">Format</th>"
         f"<td><code>{html.escape(_text(result.get('format')) or 'unknown')}</code></td></tr>",
@@ -569,7 +583,8 @@ def render_receipt_result_html(
         f"<tr><th scope=\"row\">Tampering</th>"
         f"<td><span class=\"{tamper_cls}\">{tamper_mark}</span> {html.escape(tamper_word)}</td></tr>",
         "<tr><th scope=\"row\">Verdict</th>"
-        f"<td><span class=\"verdict\">{html.escape(verdict)}</span>{verdict_detail}</td></tr>",
+        f"<td><span class=\"verdict verdict-{normalised_verdict.lower()}\">"
+        f"{html.escape(verdict)}</span>{verdict_explanation}{verdict_detail}</td></tr>",
     ))
 
     checks = result.get("checks") if isinstance(result.get("checks"), (list, tuple)) else []

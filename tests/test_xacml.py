@@ -147,6 +147,31 @@ class TestVerdictMapping(unittest.TestCase):
                 self.assertEqual(out["determining_policies"], [])
                 self.assertEqual(out["obligations"], [])
 
+    def test_cerbos_effect_no_match_is_not_applicable(self):
+        # T-249: Cerbos's EFFECT_NO_MATCH -- "denied because nothing
+        # matched" -- is XACML NotApplicable / Lokahi NOT_APPLICABLE in
+        # every input shape, distinct from Deny and Indeterminate, and
+        # round-trips stably. No determining policies: nothing matched.
+        sources = [
+            "EFFECT_NO_MATCH",
+            {"verdict": "EFFECT_NO_MATCH"},
+            {"decision": "EFFECT_NO_MATCH"},
+            {"effect": "EFFECT_NO_MATCH"},
+            {"effect": "NO_MATCH"},
+            {"Decision": "EFFECT_NO_MATCH",
+             "Status": {"StatusCode": {"Value": xacml.STATUS_OK}}},
+        ]
+        for source in sources:
+            with self.subTest(source=source):
+                out = xacml.decision_to_xacml(source)
+                self.assertEqual(out["decision"], "NotApplicable")
+                self.assertEqual(out["lokahi_outcome"], "NOT_APPLICABLE")
+                self.assertEqual(out["status"]["code"], xacml.STATUS_OK)
+                self.assertEqual(out["determining_policies"], [])
+                self.assertEqual(out["obligations"], [])
+                self.assertNotIn(out["decision"], ("Permit", "Deny", "Indeterminate"))
+                self.assertEqual(xacml.decision_to_xacml(out), out)
+
     def test_unknown_missing_and_error_words_fail_closed_indeterminate(self):
         sources = [
             {"verdict": "frobnicate"},
