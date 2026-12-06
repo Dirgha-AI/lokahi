@@ -43,6 +43,12 @@ Design constraints, stated because they are the design:
     error into ``indeterminate`` instead of raising. A rule may also emit a
     bounded clamp obligation (``BoundedObligation``: limit / consumed /
     remaining) that the decision carries.
+11. Failures name their handling (T-165). Every decision also carries an
+    additive ``on_fail`` action in Guardrails AI's vocabulary -- what a
+    caller/PEP does instead of executing the action as proposed -- derived
+    from the outcome by ``on_fail_for_verdict`` so the two can never
+    disagree. Unrecognised verdicts/outcomes map to the most restrictive
+    action (``exception``), never ``noop``.
 """
 from __future__ import annotations
 
@@ -231,6 +237,151 @@ def outcome_for_verdict(verdict: Any, reasons: Any = ()) -> str:
         # reasons at all keeps the fail-closed REFUSED reading.
         return OUTCOME_FORBIDDEN if reason_list else OUTCOME_REFUSED
     return OUTCOME_REFUSED
+
+# --------------------------------------------------------------------------
+# Guardrails-style on-failure action (T-165)
+# --------------------------------------------------------------------------
+# Prior art: Guardrails AI validators take an ``on_fail`` action saying what
+# to do when validation fails -- reask the model, repair the value (fix),
+# drop it (filter), withhold it (refrain), pass it through (noop), abort
+# loudly (exception), fix-then-reask (fix_reask), or call a handler
+# (custom): the ``OnFail`` enum in guardrails/types/on_fail.py, documented
+# at guardrailsai.com/docs/concepts/validator_on_fail_actions. The scan
+# behind T-165 called that the best refusal vocabulary found anywhere, so
+# Lokahi adopts those words instead of inventing new ones.
+#
+# Adoption is deliberately partial. We emit four of the eight actions,
+# mapped from the T-164 outcome (plus the clamp marker) so this field can
+# never disagree with ``outcome``:
+#
+#     ALLOW (plain)     noop        nothing failed; execute as proposed
+#     ALLOW (clamped)   fix         execute the deterministically reduced
+#                                   value (clamped verdict or bounded
+#                                   obligation), never the proposed one
+#     FORBIDDEN         filter      a policy said no: drop this action
+#                                   (siblings in a batch are unaffected)
+#     REFUSED           exception   permission could not be established:
+#                                   abort loudly; the caller must branch,
+#                                   never proceed on an unmeasurable,
+#                                   unverifiable or pending basis
+#     NOT_APPLICABLE    noop        no rule matched; no failure occurred
+#                                   and no decision was made (noop here is
+#                                   NOT permission -- see ``outcome``)
+#
+# ``refrain`` is recognised but never emitted: withholding output and
+# continuing is Guardrails' answer for unsafe generated text, while a
+# gate's REFUSED must stop the caller's execution path -- Guardrails' own
+# docs recommend the exception-based approach for exactly this routing
+# flexibility. ``reask``/``fix_reask`` are never emitted: a security gate
+# does not ask the model to retry a refused action. ``custom`` is never
+# emitted: no callables in a deterministic, auditable decision.
+#
+# Fail closed: anything unrecognised -- a verdict word outside the known
+# sets (which ``outcome_for_verdict`` already sends to REFUSED), an outcome
+# string that is not one of the four, a non-string -- maps to ``exception``,
+# the most restrictive action, never ``noop``. Reasons refine only toward
+# restrictiveness: the T-164 refused-reason refinement turns a FORBIDDEN
+# (``filter``) into a REFUSED (``exception``); no reason can soften
+# ``exception``/``filter`` into ``noop``/``fix``.
+ON_FAIL_REASK = "reask"
+ON_FAIL_FIX = "fix"
+ON_FAIL_FILTER = "filter"
+ON_FAIL_REFRAIN = "refrain"
+ON_FAIL_NOOP = "noop"
+ON_FAIL_EXCEPTION = "exception"
+ON_FAIL_FIX_REASK = "fix_reask"
+ON_FAIL_CUSTOM = "custom"
+# Guardrails AI's full OnFail set, in its enum order. Lokahi recognises all
+# eight words; it only ever emits the four in ON_FAIL_EMITTED.
+ON_FAIL_ACTIONS = (
+    ON_FAIL_REASK, ON_FAIL_FIX, ON_FAIL_FILTER, ON_FAIL_REFRAIN,
+    ON_FAIL_NOOP, ON_FAIL_EXCEPTION, ON_FAIL_FIX_REASK, ON_FAIL_CUSTOM,
+)
+ON_FAIL_EMITTED = (ON_FAIL_NOOP, ON_FAIL_FIX, ON_FAIL_FILTER, ON_FAIL_EXCEPTION)
+
+# The clamped subset of _ALLOW_WORDS (kept identical to
+# lokahi_xacml._CLAMPED_WORDS): permission established at a reduced amount.
+_CLAMPED_WORDS = frozenset({
+    "clamped", "clamp", "clamped_allowed", "compliant_clamped", "clamped_permit",
+})
+
+_ON_FAIL_BY_OUTCOME = {
+    OUTCOME_ALLOW: ON_FAIL_NOOP,
+    OUTCOME_FORBIDDEN: ON_FAIL_FILTER,
+    OUTCOME_REFUSED: ON_FAIL_EXCEPTION,
+    OUTCOME_NOT_APPLICABLE: ON_FAIL_NOOP,
+}
+
+
+def _is_clamped(verdict: Any, reasons: Any = (), obligations: Any = ()) -> bool:
+    """True when permission was established at a reduced amount: a clamped
+    verdict word, the engine's ``clamped_to_bound`` reason, or a bounded
+    clamp obligation (a ``BoundedObligation`` or its dict form, recognised
+    by its limit/consumed bounds)."""
+    if isinstance(verdict, str) and (
+        verdict.strip().lower().replace("-", "_").replace(" ", "_") in _CLAMPED_WORDS
+    ):
+        return True
+    for reason in _reason_list(reasons):
+        if isinstance(reason, str) and (
+            reason.strip().lower().split(":", 1)[0] == "clamped_to_bound"
+        ):
+            return True
+    if obligations is None:
+        items: tuple = ()
+    elif isinstance(obligations, Mapping) or (
+        getattr(obligations, "limit", None) is not None
+        and getattr(obligations, "consumed", None) is not None
+    ):
+        items = (obligations,)
+    else:
+        try:
+            items = tuple(obligations)
+        except TypeError:
+            items = (obligations,)
+    for obligation in items:
+        if isinstance(obligation, Mapping) and "limit" in obligation:
+            return True
+        if (
+            getattr(obligation, "limit", None) is not None
+            and getattr(obligation, "consumed", None) is not None
+        ):
+            return True
+    return False
+
+
+def on_fail_for_outcome(outcome: Any, clamped: bool = False) -> str:
+    """Map one T-164 outcome to its Guardrails-style on-failure action.
+
+    ``clamped`` marks an ALLOW established at a reduced amount (``fix``).
+    Anything that is not one of the four known outcomes -- None, empty,
+    non-string, an invented word -- is ``exception``, the most restrictive
+    action, never ``noop``.
+    """
+    if not isinstance(outcome, str):
+        return ON_FAIL_EXCEPTION
+    word = outcome.strip().upper()
+    action = _ON_FAIL_BY_OUTCOME.get(word)
+    if action is None:
+        return ON_FAIL_EXCEPTION
+    if word == OUTCOME_ALLOW and clamped:
+        return ON_FAIL_FIX
+    return action
+
+
+def on_fail_for_verdict(
+    verdict: Any, reasons: Any = (), obligations: Any = ()
+) -> str:
+    """Map a legacy verdict (plus reasons/obligations) to its on-failure
+    action, mirroring ``outcome_for_verdict``: the action is derived from
+    the outcome, so the two fields can never disagree, and an unrecognised
+    verdict -- REFUSED by the classifier -- lands on ``exception``.
+    """
+    return on_fail_for_outcome(
+        outcome_for_verdict(verdict, reasons),
+        clamped=_is_clamped(verdict, reasons, obligations),
+    )
+
 
 # A quorum is met by distinct operators with disjoint control.
 QUORUM = 3
@@ -882,6 +1033,14 @@ class Decision:
         ``verdict`` keeps its exact legacy meaning for existing consumers."""
         return outcome_for_verdict(self.verdict, self.reasons)
 
+    @property
+    def on_fail(self) -> str:
+        """The T-165 Guardrails-style on-failure action for this decision
+        (noop / fix / filter / exception), derived from the outcome so the
+        two can never disagree. Additive: deriving it changes nothing about
+        ``verdict``, ``allowed`` or any serialised legacy field."""
+        return on_fail_for_verdict(self.verdict, self.reasons, self.obligations)
+
 
 # --------------------------------------------------------------------------
 # evaluation (15 normative rules + Kinetic Ahimsa envelope checks)
@@ -1393,6 +1552,11 @@ class Ledger:
             # outcome_for_verdict(entry["verdict"], entry["reasons"]), and
             # still verify exactly as written.
             "outcome": decision.outcome,
+            # T-165: the Guardrails-style on-failure action, inside the hash
+            # alongside the outcome. Pre-T-165 entries lack it, derive it on
+            # read via on_fail_for_verdict(verdict, reasons, obligations),
+            # and still verify exactly as written.
+            "on_fail": decision.on_fail,
             "reasons": decision.reasons,
             "quorum_required": decision.quorum_required,
             "quorum_met": decision.quorum_met,

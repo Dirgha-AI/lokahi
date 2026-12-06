@@ -12,6 +12,7 @@ profile the rest of the Lokahi wire surfaces use::
     {
       "decision": "Permit" | "Deny" | "Indeterminate" | "NotApplicable",
       "lokahi_outcome": "ALLOW" | "FORBIDDEN" | "REFUSED" | "NOT_APPLICABLE",
+      "on_fail": "noop" | "fix" | "filter" | "exception",
       "determining_policies": [
         {"policy_id": str, "policy_version": str,
          "policy_issuer": str, "policy_digest": str}
@@ -76,6 +77,25 @@ the XACML side of that vocabulary alive; this module cites the words for
 interop and implements the mapping itself. Documents issued before T-164
 lack ``lokahi_outcome`` and re-serialise with it derived from ``decision``.
 
+On-failure action (T-165): every document also carries Guardrails AI's
+``on_fail`` word for what a caller/PEP does instead of executing the action
+as proposed, derived from the outcome so the two can never disagree --
+ALLOW (plain) ``noop``, ALLOW (clamped) ``fix``, FORBIDDEN ``filter``,
+REFUSED ``exception``, NOT_APPLICABLE ``noop``. Prior art is Guardrails
+AI's ``OnFail`` enum (guardrails/types/on_fail.py; documented at
+guardrailsai.com/docs/concepts/validator_on_fail_actions): ``reask``,
+``fix``, ``filter``, ``refrain``, ``noop``, ``exception``, ``fix_reask``,
+``custom``. Lokahi recognises all eight words and emits only the four
+above: ``refrain`` (withhold and continue) is the wrong shape for a gate
+whose REFUSED must abort the caller's path, ``reask``/``fix_reask`` would
+retry a security refusal through the model, and ``custom`` would put
+callables inside a deterministic decision. Anything unrecognised on the
+way in lands on ``exception`` -- the most restrictive action, never
+``noop``. ``noop`` on a NOT_APPLICABLE document means "no corrective
+action", not permission: ``decision``/``lokahi_outcome`` remain the
+permission words. Documents issued before T-165 lack ``on_fail`` and
+re-serialise with it derived, exactly like ``lokahi_outcome``.
+
 Accepted sources are duck-typed, mirroring the shapes the codebase already
 serialises: ``lokahi.Decision``, ``lokahi_ops.DecideResult`` (or its
 ``to_dict()``), ``lokahi_dak.Decision`` / ``EvaluationResult``, a DAK receipt
@@ -104,10 +124,18 @@ import math
 from typing import Any, Iterable, Mapping, Optional
 
 from lokahi import (
+    ON_FAIL_ACTIONS,
+    ON_FAIL_EMITTED,
+    ON_FAIL_EXCEPTION,
+    ON_FAIL_FILTER,
+    ON_FAIL_FIX,
+    ON_FAIL_NOOP,
     OUTCOME_ALLOW,
     OUTCOME_FORBIDDEN,
     OUTCOME_NOT_APPLICABLE,
     OUTCOME_REFUSED,
+    on_fail_for_outcome,
+    on_fail_for_verdict,
     outcome_for_verdict,
 )
 
@@ -117,8 +145,11 @@ __all__ = [
     "STATUS_OK", "STATUS_SYNTAX_ERROR", "STATUS_PROCESSING_ERROR",
     "STATUS_MISSING_ATTRIBUTE",
     "LOKAHI_OUTCOMES",
+    "ON_FAIL_ACTIONS", "ON_FAIL_EMITTED",
+    "ON_FAIL_FIX", "ON_FAIL_FILTER", "ON_FAIL_NOOP", "ON_FAIL_EXCEPTION",
     "decision_to_xacml", "to_xacml_response", "receipt_to_xacml",
     "xacml_decision_for_verdict", "lokahi_outcome_for_verdict",
+    "on_fail_for_outcome", "on_fail_for_verdict",
 ]
 
 PERMIT = "Permit"
@@ -512,6 +543,26 @@ def _canonical_candidate(source: Any) -> Optional[Mapping[str, Any]]:
     return None
 
 
+def _canonical_clamped(obligations: list[dict[str, Any]],
+                       advice: list[dict[str, Any]]) -> bool:
+    """Whether an already-canonical document records a clamp: the
+    ``lokahi_clamped`` advice assignment ``decision_to_xacml`` writes for a
+    clamped Permit, or a bounded-clamp obligation carrying its limit/
+    remaining bounds as assignments (T-252). Either marker makes the
+    re-derived ``on_fail`` ``fix`` again, keeping re-serialisation a no-op.
+    """
+    for entry in advice:
+        for assignment in entry.get("attribute_assignments", []):
+            if (assignment.get("attribute_id") == "lokahi_clamped"
+                    and assignment.get("value") is True):
+                return True
+    for obligation in obligations:
+        for assignment in obligation.get("attribute_assignments", []):
+            if assignment.get("attribute_id") in ("limit", "remaining"):
+                return True
+    return False
+
+
 def _from_canonical(
     doc: Mapping[str, Any],
     *,
@@ -559,6 +610,13 @@ def _from_canonical(
         # Derived from the (preserved) XACML decision so the two words can
         # never disagree; pre-T-164 documents gain the field here.
         "lokahi_outcome": _XACML_TO_OUTCOME[decision],
+        # T-165: derived from that outcome (clamp markers included), so a
+        # pre-T-165 document gains the field on re-serialisation exactly
+        # like lokahi_outcome, and a clamped Permit stays ``fix``.
+        "on_fail": on_fail_for_outcome(
+            _XACML_TO_OUTCOME[decision],
+            clamped=_canonical_clamped(obligations, advice),
+        ),
         "determining_policies": determining,
         "obligations": obligations,
         "advice": advice,
@@ -646,7 +704,7 @@ def decision_to_xacml(
     `source` may be any shape listed in the module docstring. The keyword
     arguments override the corresponding derived fields (``None`` means
     derive from the source). The result always carries exactly the keys
-    ``decision``, ``lokahi_outcome``, ``determining_policies``,
+    ``decision``, ``lokahi_outcome``, ``on_fail``, ``determining_policies``,
     ``obligations``, ``advice``, ``status`` and ``policy_version``, and
     re-serialising it is a no-op.
     """
@@ -717,6 +775,13 @@ def decision_to_xacml(
 
     raw_obligations = obligations if obligations is not None else _first(source, _OBLIGATION_SPECS)
     normalised_obligations = _normalise_obligations(raw_obligations, decision)
+    # T-165: derived from the outcome by the one classifier, so this word
+    # can never disagree with lokahi_outcome above; a clamp carried only as
+    # a bounded obligation (no clamped verdict word) is ``fix`` too, and
+    # earns the same lokahi_clamped advice marker a clamped verdict gets.
+    on_fail_action = on_fail_for_verdict(
+        raw_verdict, reasons, obligations=raw_obligations)
+    clamped = clamped or on_fail_action == ON_FAIL_FIX
     suppressed: list[dict[str, Any]] = []
     if decision in (PERMIT, DENY):
         final_obligations = normalised_obligations
@@ -762,6 +827,7 @@ def decision_to_xacml(
     return {
         "decision": decision,
         "lokahi_outcome": outcome,
+        "on_fail": on_fail_action,
         "determining_policies": determining,
         "obligations": final_obligations,
         "advice": final_advice,

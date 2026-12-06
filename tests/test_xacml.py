@@ -32,7 +32,7 @@ KEY = b"xacml-test-manifest-key-0123456789"
 HMAC_KEY = b"xacml-test-hmac-key-0123456789"
 BASE_NOW = 1_700_000_000.0
 
-SHAPE_KEYS = {"decision", "lokahi_outcome", "determining_policies", "obligations", "advice", "status", "policy_version"}
+SHAPE_KEYS = {"decision", "lokahi_outcome", "on_fail", "determining_policies", "obligations", "advice", "status", "policy_version"}
 
 
 def pack_data(**overrides):

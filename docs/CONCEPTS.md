@@ -152,6 +152,50 @@ outcome is derived from verdict **plus reasons** by
 receipts and decision records, and can be derived on read for older records
 that predate it.
 
+### What the caller does about it: the `on_fail` action (T-165)
+
+An outcome says what the decision was; it does not say what the caller
+should do instead of executing the action as proposed. Since T-165 every
+decision also carries that as an additive `on_fail` field — `Decision.on_fail`,
+new ledger entries, and the `on_fail` key on every XACML-shaped document
+(including the XACML view embedded in DAK receipts) — in Guardrails AI's
+vocabulary. Guardrails AI validators declare what to do when validation
+fails (the `OnFail` enum in `guardrails/types/on_fail.py`, documented at
+guardrailsai.com/docs/concepts/validator_on_fail_actions): `reask`, `fix`,
+`filter`, `refrain`, `noop`, `exception`, `fix_reask`, `custom`. That was
+the best refusal vocabulary the scan found anywhere, so Lokahi adopts the
+words rather than inventing new ones — but adopts them partially, mapped
+from the outcome by `lokahi.on_fail_for_verdict` so the two fields can
+never disagree:
+
+| Outcome | `on_fail` | Caller / PEP behaviour |
+|---|---|---|
+| `ALLOW` | `noop` | Nothing failed; execute as proposed |
+| `ALLOW` (clamped) | `fix` | Execute only the deterministically reduced value the clamp allows, never the proposed one |
+| `FORBIDDEN` | `filter` | A policy said no: drop this action (siblings in a batch are unaffected) |
+| `REFUSED` | `exception` | Permission could not be established: abort loudly and branch — never proceed on an unmeasurable, unverifiable or still-pending basis |
+| `NOT_APPLICABLE` | `noop` | No rule matched and no decision was made. `noop` here is *not* permission — `outcome` stays the permission word |
+
+Three Guardrails actions are recognised but never emitted. `refrain`
+(withhold the output and continue) is the wrong shape for a gate: a
+`REFUSED` must stop the caller's execution path, which is `exception` —
+Guardrails' own docs recommend the exception-based approach when callers
+need to route on different failure kinds. `reask` and `fix_reask` would
+ask the model to retry a refused action; a security gate does not retry
+refusals through the model — remediation is fixing the prerequisites
+(sign the manifest, measure the amount, collect the consent) and being
+decided again. `custom` would put callables inside a deterministic,
+auditable decision.
+
+Fail-closed, as everywhere else here: anything unrecognised — a verdict
+word outside the known sets, an outcome that is not one of the four, a
+non-string — maps to `exception`, the most restrictive action, never
+`noop`. Reasons refine only toward restrictiveness (the T-164
+refused-reason refinement turns `filter` into `exception`); no reason
+softens a decision into `noop` or `fix`. Records written before T-165
+lack the field and derive it on read from verdict + reasons, exactly like
+`outcome`.
+
 ---
 
 ## 5. Evidence, not just logs
