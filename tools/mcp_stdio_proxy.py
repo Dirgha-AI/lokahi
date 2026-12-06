@@ -1206,6 +1206,14 @@ def load_manifest_verifier(key_file: str):
 
 
 def main(argv: list[str] | None = None) -> int:
+    # Help and status text carry arrows/box-drawing characters; on Windows
+    # the default cp1252 stdout made argparse itself crash printing --help
+    # (UnicodeEncodeError). UTF-8 with replacement is the agent-safe floor.
+    for _stream in (sys.stdout, sys.stderr):
+        try:
+            _stream.reconfigure(encoding="utf-8", errors="replace")
+        except (AttributeError, ValueError, OSError):
+            pass
     # Offline planning subcommands share the `lokahi` entry point. They are
     # dispatched before gateway argument parsing so a dry-run can never start
     # a listening gateway or open a ledger by accident.
