@@ -32,9 +32,12 @@ import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from typing import Any, Optional
 
+import lokahi_authzen
+import lokahi_dak
 import lokahi_ops
 
 DEFAULT_PATH = "/mcp"
+AUTHZEN_PATH = lokahi_authzen.AUTHZEN_PATH
 MAX_BODY_BYTES = 1 * 1024 * 1024
 
 
@@ -54,6 +57,13 @@ def make_handler(
     oauth_verifier=None,
     resource_metadata=None,
     approval_link_key: Optional[bytes] = None,
+    dak_pack=None,
+    dak_mode: str = "off",
+    dak_evaluator=None,
+    dak_fact_resolver=None,
+    dak_hmac_key: Optional[bytes] = None,
+    dak_signer=None,
+    dak_key_id: str = "dak-hmac-v1",
 ):
     """Build a request handler class bound to one gateway.
 
@@ -64,6 +74,24 @@ def make_handler(
 
     `bearer_tokens`, when set, is a static allowlist used only when no OAuth
     verifier is configured.
+
+    DAK hook (optional, off by default): supply `dak_pack` (a
+    `lokahi_dak.PolicyPack`) or a prebuilt `dak_evaluator`. With a pack,
+    `dak_mode="shadow"` (or the default `"off"` — configuring a pack means
+    shadow unless enforce is asked for) decides and logs without ever
+    changing a response; `dak_mode="enforce"` additionally replaces a
+    compliant `tools/call` response with a DAK refusal whenever the kernel
+    decision is not ALLOW. A prebuilt evaluator governs its own
+    shadow/enforce mode. `dak_fact_resolver`, when supplied, is the
+    instrumented-host extension point: it receives
+    `(message, consumer, gateway_decision)` and may return measured fact
+    overrides (`principal_kind`, `approval`, `residency`, `provenance`,
+    `args_schema_valid`, `tenant_id`, `tool_class`) that replace the hook's
+    conservative defaults; provenance accepted from anywhere else is `none`.
+    Receipts are issued only when `dak_hmac_key` is supplied (with an
+    optional Ed25519/HMAC `dak_signer`); otherwise evaluations are logged on
+    the evaluator/stats only. With no DAK configuration the transport
+    behaves exactly as before.
     """
     tokens = set(bearer_tokens or [])
     decision_lock = threading.Lock()
@@ -74,6 +102,89 @@ def make_handler(
     def bump(key: str) -> None:
         with stats_lock:
             stats[key] = stats.get(key, 0) + 1
+
+    # -- DAK hook wiring (inactive unless configured) -------------------
+    if dak_mode not in ("off", "shadow", "enforce"):
+        raise HttpTransportError(f"invalid dak_mode: {dak_mode!r}")
+    dak_active = dak_evaluator
+    dak_enforce = False
+    if dak_active is None and dak_pack is not None:
+        dak_enforce = dak_mode == "enforce"
+        dak_issuer = None
+        if dak_hmac_key is not None or dak_signer is not None:
+            if dak_hmac_key is None:
+                raise HttpTransportError(
+                    "dak_hmac_key is required when a dak_signer is configured "
+                    "(receipts commit redacted args under a keyed HMAC)"
+                )
+            dak_issuer = lokahi_dak.ReceiptIssuer(
+                hmac_key=dak_hmac_key, signer=dak_signer, key_id=dak_key_id
+            )
+        dak_active = lokahi_dak.DAKEvaluator(
+            dak_pack, shadow=not dak_enforce, issuer=dak_issuer
+        )
+    elif dak_active is not None:
+        dak_enforce = not dak_active.shadow
+    dak_pack_obj = getattr(dak_active, "pack", None) or dak_pack
+    if dak_fact_resolver is not None and not callable(dak_fact_resolver):
+        raise HttpTransportError("dak_fact_resolver must be callable")
+
+    def _dak_evaluate(message, consumer, decision):
+        """Evaluate DAK for a tools/call; None when inactive or not a tool call."""
+        if dak_active is None or dak_pack_obj is None:
+            return None
+        if not isinstance(message, dict) or message.get("method") != "tools/call":
+            return None
+        params = message.get("params") if isinstance(message.get("params"), dict) else {}
+        tool_name = params.get("name") if isinstance(params.get("name"), str) else None
+        arguments = params.get("arguments") if isinstance(params.get("arguments"), dict) else {}
+        facts = lokahi_dak.facts_from_gateway_decision(
+            tool_name=tool_name,
+            pack=dak_pack_obj,
+            gateway_allowed=bool(decision.allowed),
+            approval_status=decision.approval_status,
+            consumer=consumer,
+        )
+        if dak_fact_resolver is not None:
+            try:
+                overrides = dak_fact_resolver(message, consumer, decision) or {}
+            except Exception:  # noqa: BLE001 - enforce fails closed (500); shadow never breaks traffic
+                if dak_enforce:
+                    raise
+                bump("errors")
+                overrides = {}
+            if isinstance(overrides, dict):
+                allowed = {
+                    "tool_class", "principal_kind", "approval", "residency",
+                    "provenance", "args_schema_valid", "tenant_id",
+                }
+                applied = {k: str(v) for k, v in overrides.items() if k in allowed}
+                if applied:
+                    from dataclasses import replace as _dc_replace
+
+                    facts = _dc_replace(facts, **applied)
+        return dak_active.evaluate(facts, args=arguments, now=time.time())
+
+    def _dak_refusal_result(message, evaluation):
+        detail = evaluation.decision
+        text = f"LOKAHI_FORBIDDEN: dak_{detail.decision.lower()}:{detail.reason}"
+        receipt = evaluation.receipt or {}
+        return {
+            "jsonrpc": "2.0",
+            "id": message.get("id") if isinstance(message, dict) else None,
+            "result": {
+                "content": [{"type": "text", "text": text}],
+                "isError": True,
+                "_meta": {
+                    "lokahi": {
+                        "dak_decision": detail.to_dict(),
+                        "enforcement_result": evaluation.enforcement_result,
+                        "receipt_id": receipt.get("receipt_id"),
+                        "receipt_hash": receipt.get("hash"),
+                    }
+                },
+            },
+        }
 
     class Handler(BaseHTTPRequestHandler):
         server_version = "Lokahi/1.1"
@@ -189,6 +300,24 @@ def make_handler(
                 return False
             return header[len("Bearer "):].strip() in tokens
 
+        def _auth_consumer(self) -> tuple[Optional[str], Optional[dict], Optional[dict], Optional[int]]:
+            """Return (consumer, extra_headers, error_body, error_status)."""
+            if oauth_verifier is not None:
+                try:
+                    claims = oauth_verifier.verify(self.headers.get("Authorization", ""))
+                    return claims.client_id, None, None, None
+                except Exception as exc:  # noqa: BLE001 - any failure is a 401
+                    bump("auth_failures")
+                    headers = {}
+                    if resource_metadata is not None:
+                        headers["WWW-Authenticate"] = resource_metadata.www_authenticate()
+                    reason = getattr(exc, "reason", "unauthorized")
+                    return None, headers, {"error": "unauthorized", "reason": reason}, 401
+            if not self._authorized():
+                bump("auth_failures")
+                return None, None, {"error": "unauthorized"}, 401
+            return None, None, None, None
+
         # -- routes ----------------------------------------------------
         def do_GET(self) -> None:  # noqa: N802 - http.server API
             if self.path in ("/healthz", "/health"):
@@ -259,35 +388,120 @@ def make_handler(
                 return
             self._json(404, {"error": "not_found"})
 
+        def _handle_authzen(self) -> None:
+            """Serve AuthZEN Access Evaluation through the existing operation layer.
+
+            Trust model (T-177 F1): transport authentication (static bearer or
+            OAuth) authenticates the *PEP*; the evaluated principal is always
+            ``subject.id`` from the request body. The authenticated transport
+            identity is intentionally not forwarded as the ACL consumer.
+            """
+            bump("requests")
+            _pep_consumer, auth_headers, auth_error, auth_status = self._auth_consumer()
+            if auth_status is not None:
+                self._json(auth_status, auth_error or {"error": "unauthorized"}, extra_headers=auth_headers)
+                return
+
+            try:
+                request_id = lokahi_authzen.validate_request_id(self.headers.get("X-Request-ID"))
+            except lokahi_authzen.AuthZENError as exc:
+                self._json(400, {"error": "invalid_request", "detail": str(exc)})
+                return
+            # Post-auth errors echo the validated correlation id (T-177 F3).
+            rid_headers = {"X-Request-ID": request_id} if request_id is not None else None
+
+            content_type = self.headers.get("Content-Type", "").split(";", 1)[0].strip().lower()
+            if content_type != "application/json":
+                self._json(415, {"error": "unsupported_media_type", "detail": "application/json required"},
+                           extra_headers=rid_headers)
+                return
+
+            length_header = self.headers.get("Content-Length")
+            if length_header is None:
+                self._json(411, {"error": "length_required"}, extra_headers=rid_headers)
+                return
+            try:
+                length = int(length_header)
+            except ValueError:
+                self._json(400, {"error": "bad_length"}, extra_headers=rid_headers)
+                return
+            if length <= 0:
+                self._json(400, {"error": "empty_body"}, extra_headers=rid_headers)
+                return
+            if length > MAX_BODY_BYTES:
+                self._json(413, {"error": "body_too_large", "limit": MAX_BODY_BYTES},
+                           extra_headers=rid_headers)
+                return
+
+            raw = self.rfile.read(length)
+            try:
+                payload = json.loads(raw.decode("utf-8"))
+            except (UnicodeDecodeError, ValueError, RecursionError):
+                self._json(400, {"error": "invalid_json"}, extra_headers=rid_headers)
+                return
+
+            # T-177 F4 merged-tree fix (38bf6bc server gate): some Python
+            # builds parse 5000-deep JSON successfully, so RecursionError
+            # never fires and rejection fell through to invalid_request.
+            # Reject excessive nesting explicitly, as invalid_json.
+            _stack = [(payload, 0)]
+            _too_deep = False
+            while _stack:
+                _node, _d = _stack.pop()
+                if _d > 100:
+                    _too_deep = True
+                    break
+                if isinstance(_node, dict):
+                    _stack.extend((v, _d + 1) for v in _node.values())
+                elif isinstance(_node, list):
+                    _stack.extend((v, _d + 1) for v in _node)
+            if _too_deep:
+                self._json(400, {"error": "invalid_json"}, extra_headers=rid_headers)
+                return
+
+            try:
+                request = lokahi_authzen.parse_request(payload)
+            except lokahi_authzen.AuthZENError as exc:
+                self._json(400, {"error": "invalid_request", "detail": str(exc)},
+                           extra_headers=rid_headers)
+                return
+
+            try:
+                with decision_lock:
+                    result = lokahi_authzen.evaluate(gateway, request)
+                response = lokahi_authzen.decision_response(result, request, request_id=request_id)
+            except Exception:  # noqa: BLE001 - AuthZEN errors fail closed
+                bump("errors")
+                headers = {"X-Request-ID": request_id} if request_id is not None else None
+                self._json(
+                    500,
+                    lokahi_authzen.error_response("gateway_failure", request_id=request_id),
+                    extra_headers=headers,
+                )
+                return
+
+            if response["decision"]:
+                bump("decisions")
+            else:
+                bump("refusals")
+            headers = {"X-Request-ID": request_id} if request_id is not None else None
+            self._json(200, response, extra_headers=headers)
+
         def do_POST(self) -> None:  # noqa: N802
             if self.path.startswith("/approve"):
                 self._handle_approve()
+                return
+            if self.path == AUTHZEN_PATH:
+                self._handle_authzen()
                 return
             if self.path != path:
                 self._json(404, {"error": "not_found"})
                 return
             bump("requests")
 
-            consumer = None
-            if oauth_verifier is not None:
-                try:
-                    claims = oauth_verifier.verify(self.headers.get("Authorization", ""))
-                    consumer = claims.client_id
-                except Exception as exc:  # noqa: BLE001 - any failure is a 401
-                    bump("auth_failures")
-                    headers = {}
-                    if resource_metadata is not None:
-                        headers["WWW-Authenticate"] = resource_metadata.www_authenticate()
-                    reason = getattr(exc, "reason", "unauthorized")
-                    self._json(
-                        401,
-                        {"error": "unauthorized", "reason": reason},
-                        extra_headers=headers,
-                    )
-                    return
-            elif not self._authorized():
-                bump("auth_failures")
-                self._json(401, {"error": "unauthorized"})
+            consumer, auth_headers, auth_error, auth_status = self._auth_consumer()
+            if auth_status is not None:
+                self._json(auth_status, auth_error or {"error": "unauthorized"}, extra_headers=auth_headers)
                 return
 
             length_header = self.headers.get("Content-Length")
@@ -317,19 +531,35 @@ def make_handler(
                                  "detail": "send one JSON-RPC message per request"})
                 return
 
+            dak_blocked = False
             try:
                 with decision_lock:
                     decision = lokahi_ops.decide(
                         gateway,
                         lokahi_ops.DecideRequest.from_rpc(message, consumer=consumer),
                     )
-                    result = lokahi_ops.jsonrpc_response(decision)
+                    # DAK hook: pre-response, tighten-only. Shadow logs a
+                    # would-block and changes nothing; enforce replaces a
+                    # compliant response with a refusal, never the reverse.
+                    dak_evaluation = _dak_evaluate(message, consumer, decision)
+                    if dak_evaluation is not None:
+                        bump("dak_evaluations")
+                        if dak_evaluation.would_block:
+                            bump("dak_would_block")
+                        if dak_enforce and dak_evaluation.would_block:
+                            bump("dak_enforced_blocks")
+                            dak_blocked = True
+                            result = _dak_refusal_result(message, dak_evaluation)
+                        else:
+                            result = lokahi_ops.jsonrpc_response(decision)
+                    else:
+                        result = lokahi_ops.jsonrpc_response(decision)
             except Exception as exc:  # noqa: BLE001 - the gateway already handles its own errors
                 bump("errors")
                 self._json(500, {"error": "gateway_failure", "detail": type(exc).__name__})
                 return
 
-            if not decision.allowed:
+            if dak_blocked or not decision.allowed:
                 bump("refusals")
             else:
                 bump("decisions")
@@ -355,6 +585,13 @@ def build_server(
     oauth_verifier=None,
     resource_metadata=None,
     approval_link_key: Optional[bytes] = None,
+    dak_pack=None,
+    dak_mode: str = "off",
+    dak_evaluator=None,
+    dak_fact_resolver=None,
+    dak_hmac_key: Optional[bytes] = None,
+    dak_signer=None,
+    dak_key_id: str = "dak-hmac-v1",
 ) -> ThreadingHTTPServer:
     """Create (but do not start) a Streamable HTTP server for `gateway`."""
     if not isinstance(port, int) or not (0 <= port < 65536):
@@ -366,6 +603,13 @@ def build_server(
         oauth_verifier=oauth_verifier,
         resource_metadata=resource_metadata,
         approval_link_key=approval_link_key,
+        dak_pack=dak_pack,
+        dak_mode=dak_mode,
+        dak_evaluator=dak_evaluator,
+        dak_fact_resolver=dak_fact_resolver,
+        dak_hmac_key=dak_hmac_key,
+        dak_signer=dak_signer,
+        dak_key_id=dak_key_id,
     )
     server = ThreadingHTTPServer((host, port), handler)
     server.daemon_threads = True
@@ -382,6 +626,13 @@ def serve(
     oauth_verifier=None,
     resource_metadata=None,
     approval_link_key: Optional[bytes] = None,
+    dak_pack=None,
+    dak_mode: str = "off",
+    dak_evaluator=None,
+    dak_fact_resolver=None,
+    dak_hmac_key: Optional[bytes] = None,
+    dak_signer=None,
+    dak_key_id: str = "dak-hmac-v1",
 ) -> None:
     """Run until interrupted."""
     server = build_server(
@@ -393,6 +644,13 @@ def serve(
         oauth_verifier=oauth_verifier,
         resource_metadata=resource_metadata,
         approval_link_key=approval_link_key,
+        dak_pack=dak_pack,
+        dak_mode=dak_mode,
+        dak_evaluator=dak_evaluator,
+        dak_fact_resolver=dak_fact_resolver,
+        dak_hmac_key=dak_hmac_key,
+        dak_signer=dak_signer,
+        dak_key_id=dak_key_id,
     )
     try:
         print(f"lokahi: listening on http://{host}:{port}{path}", flush=True)

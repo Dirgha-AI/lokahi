@@ -1,0 +1,46 @@
+{
+  "pack_id": "dak-coding-agent-mcp",
+  "version": "1",
+  "description": "Canonical v1 DAK policy pack for a coding-agent MCP surface (FINAL-EXECUTION-PLAN.md §5.1). Tool names are the illustrative MCP tools a coding agent typically exposes; rename or extend tool_class_map to match the tools your gateway actually serves, and set a real expires_at before deployment.",
+  "tool_class_map": {
+    "read_file": "read",
+    "list_tools": "read",
+    "search_code": "read",
+    "get_diagnostics": "read",
+    "write_file": "write_reversible",
+    "edit_file": "write_reversible",
+    "apply_patch": "write_reversible",
+    "create_file": "write_reversible",
+    "delete_file": "write_irreversible",
+    "move_file": "write_irreversible",
+    "force_push": "write_irreversible",
+    "drop_table": "write_irreversible",
+    "charge_card": "money",
+    "refund_payment": "money",
+    "fetch_url": "egress",
+    "send_email": "egress",
+    "upload_artifact": "egress",
+    "run_shell": "code_exec",
+    "execute_code": "code_exec",
+    "download_and_execute": "code_exec"
+  },
+  "deny_tools": [
+    "download_and_execute",
+    "exfiltrate_data"
+  ],
+  "allowlisted_code_exec_tools": [],
+  "obligations_by_tool_class": {
+    "read": ["log", "receipt"],
+    "write_reversible": ["log", "receipt"],
+    "write_irreversible": ["log", "receipt", "verified_approval"],
+    "money": ["log", "receipt", "verified_approval"],
+    "egress": ["log", "receipt", "residency_allowlisted"],
+    "code_exec": ["log", "receipt"]
+  },
+  "flood": {
+    "max_irreversible_in_window": 100,
+    "window_seconds": 3600
+  },
+  "money_cap_minor": null,
+  "expires_at": "2030-01-01T00:00:00Z"
+}
