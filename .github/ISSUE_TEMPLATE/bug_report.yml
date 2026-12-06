@@ -1,0 +1,39 @@
+name: Bug report
+description: Something crashed, produced wrong output, or did not work as documented.
+title: "[bug] "
+labels: ["bug"]
+body:
+  - type: textarea
+    attributes:
+      label: What happened?
+      description: Describe the bug in one or two sentences. What did you expect, and what did you see?
+    validations:
+      required: true
+  - type: textarea
+    attributes:
+      label: Expected behavior
+      description: What should have happened?
+    validations:
+      required: true
+  - type: textarea
+    attributes:
+      label: Reproduction
+      description: Minimal steps to reproduce, including the exact commands you ran.
+    validations:
+      required: true
+  - type: textarea
+    attributes:
+      label: Environment
+      description: "Operating system, runtime version, product version or commit, and relevant configuration. Remove secrets before pasting."
+  - type: textarea
+    attributes:
+      label: Logs
+      description: Paste relevant output here. Redact API keys, tokens, passwords, and any other secrets first.
+  - type: checkboxes
+    attributes:
+      label: Before you submit
+      options:
+        - label: I searched existing issues first.
+          required: true
+        - label: I redacted secrets from anything pasted above.
+          required: true

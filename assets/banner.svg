@@ -1,0 +1,20 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 2560 960" width="2560" height="960" role="img" aria-labelledby="banner-title banner-desc">
+  <title id="banner-title">Lokahi banner</title>
+  <desc id="banner-desc">Warm ivory banner for Lokahi: Deterministic fail-closed policy gate for agents and robots. Fine blueprint grid with a muted bronze flow diagram in the lower third.</desc>
+  <defs>
+    <pattern id="grid" width="80" height="80" patternUnits="userSpaceOnUse">
+      <path d="M80 0H0V80" fill="none" stroke="#d8cdbc" stroke-width="1"/>
+    </pattern>
+  </defs>
+  <rect width="2560" height="960" fill="#f4efe4"/>
+  <rect width="2560" height="960" fill="url(#grid)" opacity="0.55"/>
+  <rect x="0" y="0" width="14" height="960" fill="#963d2b"/>
+  <text x="1280" y="150" text-anchor="middle" font-family="Consolas, monospace" font-size="30" letter-spacing="10" fill="#963d2b">DIRGHA AI</text>
+  <text x="1280" y="310" text-anchor="middle" font-family="Georgia, 'Times New Roman', serif" font-size="152" font-weight="500" fill="#191612">Lokahi</text>
+  <rect x="1080" y="352" width="400" height="5" fill="#a8734a"/>
+  <text x="1280" y="442" text-anchor="middle" font-family="Arial, Helvetica, sans-serif" font-size="46" fill="#433c34">Deterministic fail-closed policy gate for agents and robots</text>
+  <g><rect x="180" y="600" width="460" height="140" rx="10" fill="#ebe3d4" stroke="#963d2b" stroke-width="2"/><text x="410" y="682" text-anchor="middle" font-family="Consolas, monospace" font-size="31" fill="#191612">Agent request</text><line x1="648" y1="670" x2="752" y2="670" stroke="#a8734a" stroke-width="3"/><circle cx="698" cy="670" r="7" fill="#963d2b"/><rect x="760" y="600" width="460" height="140" rx="10" fill="#ebe3d4" stroke="#963d2b" stroke-width="2"/><text x="990" y="682" text-anchor="middle" font-family="Consolas, monospace" font-size="31" fill="#191612">Signed manifest</text><line x1="1228" y1="670" x2="1332" y2="670" stroke="#a8734a" stroke-width="3"/><circle cx="1278" cy="670" r="7" fill="#963d2b"/><rect x="1340" y="600" width="460" height="140" rx="10" fill="#ebe3d4" stroke="#963d2b" stroke-width="2"/><text x="1570" y="682" text-anchor="middle" font-family="Consolas, monospace" font-size="31" fill="#191612">Human consent</text><line x1="1808" y1="670" x2="1912" y2="670" stroke="#a8734a" stroke-width="3"/><circle cx="1858" cy="670" r="7" fill="#963d2b"/><rect x="1920" y="600" width="460" height="140" rx="10" fill="#ebe3d4" stroke="#963d2b" stroke-width="2"/><text x="2150" y="682" text-anchor="middle" font-family="Consolas, monospace" font-size="31" fill="#191612">Ledger</text></g>
+  <rect x="120" y="836" width="2320" height="1.5" fill="#d8cdbc"/>
+  <text x="120" y="896" font-family="Consolas, monospace" font-size="27" letter-spacing="2" fill="#6f6558">GitHub: https://github.com/Dirgha-AI/lokahi</text>
+  <text x="2440" y="896" text-anchor="end" font-family="Consolas, monospace" font-size="27" letter-spacing="2" fill="#963d2b">X: @salik</text>
+</svg>

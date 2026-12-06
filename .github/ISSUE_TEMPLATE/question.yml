@@ -1,0 +1,18 @@
+name: Question
+description: Ask how something works or whether something is supported.
+title: "[question] "
+body:
+  - type: textarea
+    attributes:
+      label: Your question
+      description: Ask one clear question.
+    validations:
+      required: true
+  - type: textarea
+    attributes:
+      label: Context
+      description: What are you trying to do, and what setup are you using?
+  - type: textarea
+    attributes:
+      label: What you tried
+      description: Commands, documentation, and issues you already checked. Redact secrets before pasting.

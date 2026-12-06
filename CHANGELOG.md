@@ -45,6 +45,10 @@ These entries remove no refusal: both changes only refuse more.
   pause endpoint and no caller authentication on the operator methods yet:
   they are trusted embedding/operator APIs, like fail-secure re-arm.
 
+### Changed
+
+- Refreshed the README to the standard twelve-section structure with a unified banner, removed volatile facts (sibling versions, test counts, and benchmark figures now link to their canonical homes), and completed the community-health files (support, issue templates, pull request template, funding, and code ownership). No source code changed.
+
 ## v1.3.3 (2026-12-05): first trusted-publishing release preparation
 
 Preparation for the first upload through PyPI Trusted Publishing (OIDC);
@@ -592,3 +596,4 @@ This release closes the gaps that let an agent influence its own approval.
 ## v0.1.2 (2026-10-29)
 
 Reference core, 15-rule specification, MCP JSON-RPC decision filter, hash-chained ledger, 50-scenario set, and Ghostproof and kinetic research runners.
+

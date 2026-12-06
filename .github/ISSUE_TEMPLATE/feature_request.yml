@@ -1,0 +1,26 @@
+name: Feature request
+description: Propose a scoped capability or improvement.
+title: "[feature] "
+labels: ["enhancement"]
+body:
+  - type: textarea
+    attributes:
+      label: Problem
+      description: What problem does this change solve, and for whom?
+    validations:
+      required: true
+  - type: textarea
+    attributes:
+      label: Proposed solution
+      description: Describe the behavior you are proposing and how you would know it works.
+    validations:
+      required: true
+  - type: textarea
+    attributes:
+      label: Alternatives considered
+      description: Workarounds you already tried, or other approaches you considered.
+  - type: checkboxes
+    attributes:
+      label: Contribution
+      options:
+        - label: I am willing to submit a fix or prototype for this request.
