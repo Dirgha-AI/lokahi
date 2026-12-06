@@ -32,9 +32,11 @@ import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from typing import Any, Optional
 
+import lokahi_authzen
 import lokahi_ops
 
 DEFAULT_PATH = "/mcp"
+AUTHZEN_PATH = lokahi_authzen.AUTHZEN_PATH
 MAX_BODY_BYTES = 1 * 1024 * 1024
 
 
@@ -189,6 +191,24 @@ def make_handler(
                 return False
             return header[len("Bearer "):].strip() in tokens
 
+        def _auth_consumer(self) -> tuple[Optional[str], Optional[dict], Optional[dict], Optional[int]]:
+            """Return (consumer, extra_headers, error_body, error_status)."""
+            if oauth_verifier is not None:
+                try:
+                    claims = oauth_verifier.verify(self.headers.get("Authorization", ""))
+                    return claims.client_id, None, None, None
+                except Exception as exc:  # noqa: BLE001 - any failure is a 401
+                    bump("auth_failures")
+                    headers = {}
+                    if resource_metadata is not None:
+                        headers["WWW-Authenticate"] = resource_metadata.www_authenticate()
+                    reason = getattr(exc, "reason", "unauthorized")
+                    return None, headers, {"error": "unauthorized", "reason": reason}, 401
+            if not self._authorized():
+                bump("auth_failures")
+                return None, None, {"error": "unauthorized"}, 401
+            return None, None, None, None
+
         # -- routes ----------------------------------------------------
         def do_GET(self) -> None:  # noqa: N802 - http.server API
             if self.path in ("/healthz", "/health"):
@@ -259,35 +279,101 @@ def make_handler(
                 return
             self._json(404, {"error": "not_found"})
 
+        def _handle_authzen(self) -> None:
+            """Serve AuthZEN Access Evaluation through the existing operation layer.
+
+            Trust model (T-177 F1): transport authentication (static bearer or
+            OAuth) authenticates the *PEP*; the evaluated principal is always
+            ``subject.id`` from the request body. The authenticated transport
+            identity is intentionally not forwarded as the ACL consumer.
+            """
+            bump("requests")
+            _pep_consumer, auth_headers, auth_error, auth_status = self._auth_consumer()
+            if auth_status is not None:
+                self._json(auth_status, auth_error or {"error": "unauthorized"}, extra_headers=auth_headers)
+                return
+
+            try:
+                request_id = lokahi_authzen.validate_request_id(self.headers.get("X-Request-ID"))
+            except lokahi_authzen.AuthZENError as exc:
+                self._json(400, {"error": "invalid_request", "detail": str(exc)})
+                return
+            # Post-auth errors echo the validated correlation id (T-177 F3).
+            rid_headers = {"X-Request-ID": request_id} if request_id is not None else None
+
+            content_type = self.headers.get("Content-Type", "").split(";", 1)[0].strip().lower()
+            if content_type != "application/json":
+                self._json(415, {"error": "unsupported_media_type", "detail": "application/json required"},
+                           extra_headers=rid_headers)
+                return
+
+            length_header = self.headers.get("Content-Length")
+            if length_header is None:
+                self._json(411, {"error": "length_required"}, extra_headers=rid_headers)
+                return
+            try:
+                length = int(length_header)
+            except ValueError:
+                self._json(400, {"error": "bad_length"}, extra_headers=rid_headers)
+                return
+            if length <= 0:
+                self._json(400, {"error": "empty_body"}, extra_headers=rid_headers)
+                return
+            if length > MAX_BODY_BYTES:
+                self._json(413, {"error": "body_too_large", "limit": MAX_BODY_BYTES},
+                           extra_headers=rid_headers)
+                return
+
+            raw = self.rfile.read(length)
+            try:
+                payload = json.loads(raw.decode("utf-8"))
+            except (UnicodeDecodeError, ValueError, RecursionError):
+                self._json(400, {"error": "invalid_json"}, extra_headers=rid_headers)
+                return
+
+            try:
+                request = lokahi_authzen.parse_request(payload)
+            except lokahi_authzen.AuthZENError as exc:
+                self._json(400, {"error": "invalid_request", "detail": str(exc)},
+                           extra_headers=rid_headers)
+                return
+
+            try:
+                with decision_lock:
+                    result = lokahi_authzen.evaluate(gateway, request)
+                response = lokahi_authzen.decision_response(result, request, request_id=request_id)
+            except Exception:  # noqa: BLE001 - AuthZEN errors fail closed
+                bump("errors")
+                headers = {"X-Request-ID": request_id} if request_id is not None else None
+                self._json(
+                    500,
+                    lokahi_authzen.error_response("gateway_failure", request_id=request_id),
+                    extra_headers=headers,
+                )
+                return
+
+            if response["decision"]:
+                bump("decisions")
+            else:
+                bump("refusals")
+            headers = {"X-Request-ID": request_id} if request_id is not None else None
+            self._json(200, response, extra_headers=headers)
+
         def do_POST(self) -> None:  # noqa: N802
             if self.path.startswith("/approve"):
                 self._handle_approve()
+                return
+            if self.path == AUTHZEN_PATH:
+                self._handle_authzen()
                 return
             if self.path != path:
                 self._json(404, {"error": "not_found"})
                 return
             bump("requests")
 
-            consumer = None
-            if oauth_verifier is not None:
-                try:
-                    claims = oauth_verifier.verify(self.headers.get("Authorization", ""))
-                    consumer = claims.client_id
-                except Exception as exc:  # noqa: BLE001 - any failure is a 401
-                    bump("auth_failures")
-                    headers = {}
-                    if resource_metadata is not None:
-                        headers["WWW-Authenticate"] = resource_metadata.www_authenticate()
-                    reason = getattr(exc, "reason", "unauthorized")
-                    self._json(
-                        401,
-                        {"error": "unauthorized", "reason": reason},
-                        extra_headers=headers,
-                    )
-                    return
-            elif not self._authorized():
-                bump("auth_failures")
-                self._json(401, {"error": "unauthorized"})
+            consumer, auth_headers, auth_error, auth_status = self._auth_consumer()
+            if auth_status is not None:
+                self._json(auth_status, auth_error or {"error": "unauthorized"}, extra_headers=auth_headers)
                 return
 
             length_header = self.headers.get("Content-Length")

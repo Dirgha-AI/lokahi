@@ -197,6 +197,14 @@ compliant True ['within_manifest']
 
 ---
 
+## AuthZEN PDP
+
+The HTTP gateway exposes the OpenID AuthZEN Authorization API 1.0 evaluation endpoint at `POST /access/v1/evaluation`. It maps `subject.id` to the consumer identity, `action.name` to the tool and `action.properties` to the manifest-validated arguments, then calls the same `lokahi_ops` decision layer used by MCP and the Python API. A valid denial or escalation returns HTTP 200 with `decision: false`; gateway errors fail closed.
+
+See [`docs/AUTHZEN.md`](docs/AUTHZEN.md) for the request/response contract, authentication, correlation IDs and unsupported endpoints.
+
+---
+
 ## Test Suite & Conformance
 
 One command runs the whole suite:
