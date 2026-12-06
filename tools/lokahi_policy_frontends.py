@@ -61,7 +61,9 @@ Example::
 """
 from __future__ import annotations
 
+import bisect
 import re
+from dataclasses import dataclass
 from typing import Any, Mapping, Optional, Sequence
 
 __all__ = [
@@ -71,6 +73,14 @@ __all__ = [
     "evaluate_ir",
     "parse_cedar_to_ir",
     "parse_rego_to_ir",
+    # Rego lint (T-166): "undefined is not a denial".
+    "LintFinding",
+    "LINT_MISSING_DEFAULT",
+    "LINT_UNDEFINED_REFERENCE",
+    "LINT_DENY_MAY_BE_UNDEFINED",
+    "LINT_UNDEFINED_UNDER_NEGATION",
+    "lint_rego",
+    "lint_rego_source",
 ]
 
 IR_FORMAT = "lokahi-rule-ir/1"
@@ -784,6 +794,465 @@ def parse_rego_to_ir(source: str, profile: str = "robot") -> dict:
         return _finalize("rego", profile, [],
                          [_error("rego_parse_error", f"unparseable Rego policy: {exc}")])
     return _finalize("rego", profile, rules, errors)
+
+
+# ----------------------------------------------------------------------
+# Rego lint (T-166): "undefined is not a denial"
+# ----------------------------------------------------------------------
+#
+# In OPA a reference to a missing field does not make the enclosing
+# expression ``false`` -- it makes it *undefined*, and undefined is not a
+# denial: a caller checking ``allow == false`` never sees it, a ``deny``
+# rule whose body goes undefined simply never denies, and ``not <ref>``
+# *succeeds* when ``<ref>`` is undefined. Lokahi's fail-closed (robot)
+# profile treats that outcome as REFUSE (see :func:`parse_rego_to_ir`
+# and ``lokahi.outcome_for_verdict``: an indeterminate/REFUSED outcome,
+# never a quiet ALLOW), but raw Rego read by other callers has no such
+# safety net, so the trap is worth naming at authoring time.
+#
+# :func:`lint_rego` is a small, deterministic, stdlib-only textual lint
+# over Rego source. It is deliberately a lint, not a verifier: it tracks
+# rule heads, ``default`` statements, simple ``:=``/``some`` bindings and
+# ``object.get(...)`` guards, and warns about constructs whose meaning
+# changes when a field is absent:
+#
+# * LOK001 ``missing-default`` -- an ``allow`` head with no
+#   ``default allow = ...``: when no allow body succeeds, ``allow`` is
+#   undefined rather than ``false``.
+# * LOK002 ``undefined-reference`` -- an allow/other rule body referencing
+#   something that may be missing (a bare ref such as ``input.admin``, a
+#   nested ref such as ``input.user.role``, a ``data.*`` or indexed ref,
+#   or a variable never bound in the body): the body goes undefined and
+#   the rule silently does not fire.
+# * LOK003 ``deny-may-be-undefined`` -- the same may-be-missing references
+#   (plus ``!=`` comparisons) inside a ``deny`` rule: the denial itself
+#   silently disappears and the request falls through to allow/default.
+# * LOK004 ``undefined-under-negation`` -- ``not <ref>`` where ``<ref>``
+#   may be missing: negation succeeds on undefined, so a missing field is
+#   treated as if the condition were satisfied.
+#
+# Plain ``input.field == literal`` comparisons are the supported subset's
+# normal form -- in the compiled IR a missing operand is simply a
+# non-match and the default REFUSE governs -- so they are not flagged.
+# References bound through ``object.get(input, "field", default)`` are
+# defined even when the field is absent and are likewise not flagged.
+# Known limits: this is a heuristic over the source text (``else``
+# chains and comprehensions are analysed as flat bodies), so treat a
+# finding as "check this reference", and a clean result as "no trap of
+# these shapes", not as a proof of totality.
+
+LINT_MISSING_DEFAULT = "LOK001"
+LINT_UNDEFINED_REFERENCE = "LOK002"
+LINT_DENY_MAY_BE_UNDEFINED = "LOK003"
+LINT_UNDEFINED_UNDER_NEGATION = "LOK004"
+
+_LINT_NAMES = {
+    LINT_MISSING_DEFAULT: "missing-default",
+    LINT_UNDEFINED_REFERENCE: "undefined-reference",
+    LINT_DENY_MAY_BE_UNDEFINED: "deny-may-be-undefined",
+    LINT_UNDEFINED_UNDER_NEGATION: "undefined-under-negation",
+}
+
+_LINT_UNDEFINED_NOTE = (
+    "under OPA this is undefined, and undefined is not a denial "
+    "(it is not `false`); Lokahi's fail-closed profile turns it into REFUSE"
+)
+
+_LINT_KEYWORDS = frozenset({
+    "true", "false", "null", "not", "if", "else", "in", "some", "every",
+    "with", "as", "contains", "import", "package", "default", "and", "or",
+})
+
+_REGO_LINT_HEAD_RE = re.compile(
+    r"(?m)^[ \t]*(allow|deny)\b[ \t]*(?:\[([^\]]*)\])?[^\n{]*?(?:\bif\b[ \t]*)?\{")
+_REGO_LINT_HEAD_LINE_RE = re.compile(r"(?m)^[ \t]*(allow|deny)\b[^\n{]*$")
+_REGO_LINT_DEFAULT_RE = re.compile(
+    r"(?m)^[ \t]*default[ \t]+(allow|deny)\b[ \t]*(?::=|=)")
+_REGO_LINT_ASSIGN_RE = re.compile(
+    r"([A-Za-z_][A-Za-z0-9_]*)[ \t]*(:=|=(?!=))[ \t]*(.+)$", flags=re.DOTALL)
+_REGO_LINT_OBJECT_GET_RE = re.compile(r"object\s*\.\s*get\s*\(")
+_REGO_LINT_DOTTED_RE = re.compile(
+    r"[A-Za-z_][A-Za-z0-9_]*(?:\.[A-Za-z_][A-Za-z0-9_]*)+")
+_REGO_LINT_BRACKET_RE = re.compile(
+    r"[A-Za-z_][A-Za-z0-9_]*(?:\.[A-Za-z_][A-Za-z0-9_]*)*(?:\[[^\]]*\])+")
+_REGO_LINT_TOKEN_RE = re.compile(
+    r"(?<![A-Za-z0-9_.])[A-Za-z_][A-Za-z0-9_]*(?![A-Za-z0-9_(])")
+
+
+@dataclass(frozen=True)
+class LintFinding:
+    """One :func:`lint_rego` warning: a stable rule id, a 1-based line
+    (and column), and a message explaining the undefined trap."""
+
+    rule_id: str
+    line: int
+    message: str
+    name: str = ""
+    column: int = 1
+    severity: str = "warning"
+    suggestion: str = ""
+
+    def to_dict(self) -> dict:
+        return {
+            "rule_id": self.rule_id,
+            "name": self.name,
+            "line": self.line,
+            "column": self.column,
+            "severity": self.severity,
+            "message": self.message,
+            "suggestion": self.suggestion,
+        }
+
+
+def _lint_finding(rule_id: str, line: int, column: int,
+                  message: str, suggestion: str) -> LintFinding:
+    return LintFinding(
+        rule_id=rule_id, line=line, column=column, severity="warning",
+        name=_LINT_NAMES.get(rule_id, ""), message=message,
+        suggestion=suggestion)
+
+
+def _lint_blank_strings(text: str) -> str:
+    """Blank string-literal characters (same length/offsets, newlines kept)."""
+    out: list[str] = []
+    quote: Optional[str] = None
+    i = 0
+    while i < len(text):
+        ch = text[i]
+        if quote is not None:
+            if ch == "\n":
+                out.append(ch)
+            elif quote == '"' and ch == "\\" and i + 1 < len(text):
+                out.append(" ")
+                i += 1
+                out.append("\n" if text[i] == "\n" else " ")
+            elif ch == quote:
+                quote = None
+                out.append(" ")
+            else:
+                out.append(" ")
+            i += 1
+            continue
+        if ch in ('"', "`"):
+            quote = ch
+            out.append(" ")
+            i += 1
+            continue
+        out.append(ch)
+        i += 1
+    return "".join(out)
+
+
+def _lint_line_starts(text: str) -> list[int]:
+    starts = [0]
+    for match in re.finditer("\n", text):
+        starts.append(match.end())
+    return starts
+
+
+def _lint_line_col(line_starts: Sequence[int], offset: int) -> tuple[int, int]:
+    index = bisect.bisect_right(line_starts, offset) - 1
+    if index < 0:
+        index = 0
+    return index + 1, offset - line_starts[index] + 1
+
+
+def _lint_blank_object_get(expr: str) -> str:
+    """Blank ``object.get(...)`` calls (same length): their arguments are
+    guarded by the get's own default, so they cannot go undefined here."""
+    chars = list(expr)
+    for match in _REGO_LINT_OBJECT_GET_RE.finditer(expr):
+        paren_at = expr.find("(", match.start())
+        if paren_at == -1:
+            continue
+        try:
+            end = _find_matching(expr, paren_at, "(", ")")
+        except _Unmapped:
+            end = len(expr) - 1
+        for pos in range(match.start(), end + 1):
+            if chars[pos] != "\n":
+                chars[pos] = " "
+    return "".join(chars)
+
+
+def _lint_statement_refs(expr: str, kind: str, bound: set, safe: set,
+                         negated: bool) -> list[tuple[str, str, int]]:
+    """May-be-undefined references in one (string-blanked) expression.
+
+    Returns deduplicated ``(rule_id, reference, offset)`` triples, where
+    ``offset`` is relative to ``expr``.
+    """
+    work = _lint_blank_object_get(expr)
+    if negated:
+        rule_id = LINT_UNDEFINED_UNDER_NEGATION
+    elif kind == "deny":
+        rule_id = LINT_DENY_MAY_BE_UNDEFINED
+    else:
+        rule_id = LINT_UNDEFINED_REFERENCE
+    found: dict[tuple[str, str], int] = {}
+
+    def add(ref: str, offset: int) -> None:
+        key = (rule_id, ref)
+        if key not in found:
+            found[key] = offset
+
+    bare = work.strip()
+    deny_neq = kind == "deny" and "!=" in work
+
+    bracket_root_spans: list[tuple[int, int]] = []
+    for match in _REGO_LINT_BRACKET_RE.finditer(work):
+        ref = match.group(0)
+        root = re.match(r"[A-Za-z_][A-Za-z0-9_]*", ref).group(0)  # type: ignore[union-attr]
+        bracket_root_spans.append((match.start(), match.start() + len(root)))
+        if root not in safe:
+            add(ref[:80], match.start())
+
+    dotted_root_spans: list[tuple[int, int]] = []
+    for match in _REGO_LINT_DOTTED_RE.finditer(work):
+        ref = match.group(0)
+        root = ref.split(".", 1)[0]
+        dotted_root_spans.append((match.start(), match.start() + len(root)))
+        if work[match.end():match.end() + 1] == "(":
+            continue  # a builtin call such as glob.match(...): args are refs
+        if any(start == match.start() for start, _ in bracket_root_spans):
+            continue  # the bracket reference above already reports this path
+        if root in safe:
+            continue
+        segments = ref.count(".") + 1
+        if (negated or root == "data" or segments >= 3 or bare == ref
+                or deny_neq or root in bound):
+            # ``root in bound``: an attribute of a variable bound from the
+            # request may itself be absent (``cfg.threshold``), which is
+            # undefined in exactly the same way.
+            add(ref, match.start())
+
+    for match in _REGO_LINT_TOKEN_RE.finditer(work):
+        token = match.group(0)
+        if token in _LINT_KEYWORDS or token == "_":
+            continue  # "_" is Rego's anonymous wildcard, not a field
+        if any(start <= match.start() < end
+               for start, end in bracket_root_spans + dotted_root_spans):
+            continue  # root of a dotted/bracket reference, handled above
+        if token in safe:
+            continue
+        if token in bound:
+            if negated and token not in safe:
+                add(token, match.start())
+            continue
+        add(token, match.start())
+
+    return [(rid, ref, offset) for (rid, ref), offset in found.items()]
+
+
+def _lint_split_statements(body: str) -> list[tuple[int, str, str]]:
+    """Split a rule body on top-level ``;``/newlines.
+
+    Returns ``(offset_in_body, original_text, string_blanked_text)``.
+    """
+    blanked = _lint_blank_strings(body)
+    parts: list[tuple[int, str, str]] = []
+    depth = 0
+    start = 0
+    for i, ch in enumerate(blanked):
+        if ch in "([{":
+            depth += 1
+        elif ch in ")]}":
+            depth -= 1
+        elif depth == 0 and ch in ";\n":
+            parts.append((start, body[start:i], blanked[start:i]))
+            start = i + 1
+    parts.append((start, body[start:], blanked[start:]))
+    return parts
+
+
+def _lint_rego_rules(scan: str, text: str) -> list[dict]:
+    """Rule heads in string-blanked ``scan``; bodies sliced from ``text``
+    (the two have identical offsets). A head with no ``{...}`` body is a
+    no-body complete rule (``allow := true``) and gets an empty body."""
+    rules: list[dict] = []
+    brace_starts: set[int] = set()
+    for match in _REGO_LINT_HEAD_RE.finditer(scan):
+        brace_at = match.end() - 1
+        try:
+            end = _find_matching(scan, brace_at, "{", "}")
+        except _Unmapped:
+            end = len(scan)
+        head_at = match.start()
+        kind_match = re.search(r"(allow|deny)\b", scan[head_at:match.end()])
+        if kind_match is not None:
+            head_at += kind_match.start()
+        brace_starts.add(head_at)
+        rules.append({
+            "kind": match.group(1),
+            "head_var": (match.group(2) or "").strip(),
+            "head_at": head_at,
+            "body_start": brace_at + 1,
+            "body": text[brace_at + 1:end],
+        })
+    for match in _REGO_LINT_HEAD_LINE_RE.finditer(scan):
+        kind_match = re.search(r"(allow|deny)\b", match.group(0))
+        if kind_match is None:
+            continue
+        head_at = match.start() + kind_match.start()
+        if head_at in brace_starts:
+            continue
+        var_match = re.search(r"\[\s*([^\]]*)\]", match.group(0))
+        rules.append({
+            "kind": match.group(1),
+            "head_var": (var_match.group(1).strip() if var_match else ""),
+            "head_at": head_at,
+            "body_start": match.end(),
+            "body": "",
+        })
+    rules.sort(key=lambda rule: rule["head_at"])
+    return rules
+
+
+def _lint_message(rule_id: str, kind: str, ref: str) -> tuple[str, str]:
+    if rule_id == LINT_DENY_MAY_BE_UNDEFINED:
+        return (
+            f"`deny` rule body references `{ref}`, which may be missing: "
+            "if it is, the body is undefined and the denial silently "
+            "disappears, so the request falls through to allow/default "
+            "instead of being refused (" + _LINT_UNDEFINED_NOTE + "). "
+            "A missing field is not a denial.",
+            "Guard the reference (for example "
+            "`object.get(input, \"field\", false)`) or deny on an explicit "
+            "comparison instead.",
+        )
+    if rule_id == LINT_UNDEFINED_UNDER_NEGATION:
+        return (
+            f"`not {ref}` succeeds in OPA when `{ref}` is undefined, so "
+            "this rule treats a missing field as if the condition were "
+            "satisfied instead of requiring an explicit value (" +
+            _LINT_UNDEFINED_NOTE + ").",
+            "Bind the field with a default (for example "
+            "`object.get(input, \"field\", false)`) and compare it "
+            "explicitly instead of negating a possibly-missing reference.",
+        )
+    return (
+        f"rule body references `{ref}`, which may be missing: if it is, "
+        "the body is undefined and the rule silently does not fire (" +
+        _LINT_UNDEFINED_NOTE + ").",
+        "Guard the reference (for example "
+        "`object.get(input, \"field\", default)`), bind it safely first, "
+        "or flatten it to a top-level input field.",
+    )
+
+
+def lint_rego(source: str) -> list[LintFinding]:
+    """Lint Rego ``source`` for the "undefined is not a denial" trap (T-166).
+
+    Returns findings sorted by ``(line, column, rule_id)`` with stable
+    rule ids ``LOK001``--``LOK004`` (see the section comment above).
+    Every message states the trap in OPA terms -- undefined is not a
+    denial, it is not ``false`` -- and the Lokahi consequence: the
+    fail-closed profile turns it into REFUSE. A policy with
+    ``default allow = false`` whose rules only compare flattened
+    ``input.field`` values (or guard references with ``object.get``)
+    lints clean. Pure standard library; raises ``TypeError`` for a
+    non-string source.
+    """
+    if not isinstance(source, str):
+        raise TypeError(
+            f"Rego source must be a string, got {type(source).__name__}")
+    try:
+        text = _strip_comments(source, "#")
+    except _Unmapped:
+        text = source  # a lint is best-effort: never raise on odd input
+    scan = _lint_blank_strings(text)
+    line_starts = _lint_line_starts(text)
+    rules = _lint_rego_rules(scan, text)
+    defaults = {match.group(1)
+                for match in _REGO_LINT_DEFAULT_RE.finditer(scan)}
+
+    findings: list[LintFinding] = []
+
+    allow_rules = [rule for rule in rules if rule["kind"] == "allow"]
+    if allow_rules and "allow" not in defaults:
+        line, column = _lint_line_col(line_starts, allow_rules[0]["head_at"])
+        findings.append(_lint_finding(
+            LINT_MISSING_DEFAULT, line, column,
+            "`allow` has no default: when no allow rule body succeeds, "
+            "OPA leaves `allow` undefined instead of `false` (" +
+            _LINT_UNDEFINED_NOTE + "). A policy that relies on undefined "
+            "as its denial is relying on callers guessing REFUSE.",
+            "Add `default allow = false` so the decision head is always "
+            "defined and the default refusal is explicit."))
+
+    for rule in rules:
+        kind = rule["kind"]
+        bound: set[str] = set()
+        safe: set[str] = set()
+        head_var = rule["head_var"]
+        if head_var and _IDENT_RE.fullmatch(head_var):
+            bound.add(head_var)
+        for stmt_offset, _stmt_text, stmt_blank in _lint_split_statements(rule["body"]):
+            stripped = stmt_blank.strip()
+            if not stripped:
+                continue
+            lead = len(stmt_blank) - len(stmt_blank.lstrip())
+            stmt_at = rule["body_start"] + stmt_offset + lead
+
+            def emit(refs: list[tuple[str, str, int]], base_at: int,
+                     _kind: str = kind) -> None:
+                for rule_id, ref, rel_offset in refs:
+                    line, column = _lint_line_col(
+                        line_starts, base_at + rel_offset)
+                    message, suggestion = _lint_message(rule_id, _kind, ref)
+                    findings.append(_lint_finding(
+                        rule_id, line, column, message, suggestion))
+
+            some_match = re.match(r"some\b(.+)$", stripped, flags=re.DOTALL)
+            if some_match:
+                decl = re.split(r"\bin\b", some_match.group(1))[0]
+                for name in decl.split(","):
+                    name = name.strip().split()[0] if name.strip() else ""
+                    if _IDENT_RE.fullmatch(name):
+                        bound.add(name)
+                emit(_lint_statement_refs(
+                    stripped, kind, bound, safe, negated=False), stmt_at)
+                continue
+
+            assign_match = _REGO_LINT_ASSIGN_RE.match(stripped)
+            if assign_match:
+                var = assign_match.group(1)
+                rhs_blank = assign_match.group(3)
+                emit(_lint_statement_refs(
+                    rhs_blank, kind, bound, safe, negated=False),
+                    stmt_at + assign_match.start(3))
+                bound.add(var)
+                if _REGO_LINT_OBJECT_GET_RE.match(rhs_blank.strip()):
+                    safe.add(var)
+                continue
+
+            negated = False
+            expr_blank = stripped
+            expr_at = stmt_at
+            not_match = re.match(r"not\b[ \t]*(.+)$", stripped, flags=re.DOTALL)
+            if not_match:
+                negated = True
+                expr_blank = not_match.group(1)
+                expr_at = stmt_at + not_match.start(1)
+            emit(_lint_statement_refs(
+                expr_blank, kind, bound, safe, negated=negated), expr_at)
+
+    findings.sort(key=lambda f: (f.line, f.column, f.rule_id, f.message))
+    # One finding per (rule, line, referenced name): the same reference
+    # repeated on one line is one trap, not several.
+    deduped: list[LintFinding] = []
+    seen: set[tuple[str, int, str]] = set()
+    for finding in findings:
+        key = (finding.rule_id, finding.line, finding.message)
+        if key in seen:
+            continue
+        seen.add(key)
+        deduped.append(finding)
+    return deduped
+
+
+#: Alias matching the ``lint_rego_source`` spelling some callers use.
+lint_rego_source = lint_rego
 
 
 # ----------------------------------------------------------------------
