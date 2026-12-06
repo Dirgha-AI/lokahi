@@ -1,0 +1,85 @@
+# Lokahi
+
+> Deterministic, fail-closed security gate that sits between an AI agent or
+> robot controller and the tools or actuators it invokes. Every action is
+> checked against a cryptographically signed manifest before it runs, and
+> every decision is appended to a hash-chained ledger that verifies offline.
+> If a manifest is unsigned or expired, a key is missing, or an approval
+> window closes without enough signed consent, the action is refused:
+> silence means no.
+
+Apache-2.0. The core rule engine has zero runtime dependencies (Python
+standard library only); signing and the WASM pre-flight are optional extras.
+
+## Start here
+
+- `docs/QUICKSTART.md` — first gated decision, from a fresh clone.
+- `README.md` — product overview and install.
+- `docs/CONCEPTS.md` — the mental model.
+- `AGENTS.md` — repo contract for coding agents (commands, invariants, layout).
+- `BUGS.md` — open limits and fixed defects; the honest boundary of the safety claim.
+- `ROADMAP.md` — what is finished, in progress, and deferred (with reasons).
+
+## First success (no installs)
+
+```bash
+python3 tools/mcp_stdio_proxy.py --self-test   # stdlib only
+python3 tools/mcp_stdio_proxy.py --version     # same version as pyproject.toml
+lokahi --version                               # only for an installed package
+```
+
+## Key entry points
+
+- `tools/mcp_stdio_proxy.py` — the gateway: evaluates each MCP `tools/call`
+  request against a signed manifest and records the decision. Its stdio
+  surface is a decision filter: it does not launch or relay to the tool
+  server and does not inspect tool results.
+- `tools/lokahi.py` — the pure decision engine other tools import.
+- `tools/lokahi_policy_frontends.py` — deterministic compilers from the
+  supported Cedar subset (`permit`/`forbid`) and Rego subset (`package`,
+  `default allow = false`, `allow`/`deny`) into canonical Lokahi rule IR.
+  Refuse rules take precedence over allow rules; in the `robot` profile any
+  parse error or unmapped construct fails closed to a single REFUSE rule
+  instead of being skipped.
+- `tools/lokahi_sign.py`, `tools/lokahi_approve.py`, `tools/lokahi_evidence.py`
+  — steward keys, signed manifests, out-of-band approvals, evidence packs.
+- `tools/conformance.py` — the compatibility suite.
+- `policies/` — unsigned sector manifest templates (utility, hospital,
+  editorial). Sign one with your own steward key before use; never ship a
+  template unsigned.
+
+## Core safety properties
+
+- Fail closed: unsigned, expired, or tampered manifests permit nothing.
+- The agent's request is data, never control: Lokahi control metadata
+  supplied by the agent itself is refused, and approvals arrive out of band
+  as signed records bound to the exact call.
+- Irreversible or population-affecting actions need a disjoint consent
+  quorum; a window that closes unanswered is a refusal, not a pass.
+- Forbidden targets, data residency, and physical envelopes (force,
+  velocity, workspace) are refused before or regardless of consent.
+
+## What is not built
+
+- Full Cedar, OPA/Rego, or CEL engines, and OPA/Cedar export: only the
+  deterministic subsets in `tools/lokahi_policy_frontends.py` are compiled,
+  and anything outside them is an error, never a guess. Export is a deferred
+  roadmap item (see `ROADMAP.md`).
+- OS-level sandboxing: Lokahi decides on tool requests and proxies MCP
+  traffic; it does not replace sandboxing and does not inspect arbitrary
+  downstream side effects (see `BUGS.md`).
+- Independent security review: none has been completed. The gate is a
+  rule-and-pattern check, not a proof (see `BUGS.md`).
+- Threshold signing: validators sign independently and the gate counts
+  distinct valid signatures; there is no key splitting or FROST (see `BUGS.md`).
+- Federated multi-tenant SaaS OIDC/SCIM and any managed/cloud SKU: not
+  shipped in the open-source core (see `BUGS.md` and `ROADMAP.md`).
+- The learned decisions tier is experimental and is excluded from the safety
+  guarantee; enforcement comes from the deterministic rules.
+
+## For agents working in this repo
+
+Read `AGENTS.md` first. In short: run the self-test before and after
+changes, keep the core dependency-free, make every error fail closed with a
+named refusal reason, and never report a version, test count, or pass rate
+you did not just measure with a named command.

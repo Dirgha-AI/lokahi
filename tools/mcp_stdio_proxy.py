@@ -1,10 +1,10 @@
 # -*- coding: utf-8 -*-
-"""Lokahi v1.0.0 — MCP JSON-RPC 2.0 cascading enforcement gateway.
+"""Lokahi — MCP JSON-RPC 2.0 cascading enforcement gateway.
 
 Evaluates each `tools/call` request against a signed Lokahi manifest before it
 reaches a tool server, and appends every decision to a hash-chained ledger.
 
-Security model (v1.0.0):
+Security model:
   * The agent's request is data, never control. A request carrying Lokahi
     control metadata (`_lokahi`: consents, timeouts, reversibility,
     jurisdiction, storage) is refused instead of trusted.
@@ -36,8 +36,10 @@ from __future__ import annotations
 
 import argparse
 import hashlib
+import importlib.metadata
 import json
 import os
+import re
 import sys
 import threading
 import time
@@ -73,6 +75,38 @@ from lokahi_temporal import (  # noqa: E402 - stateful sequence dimension
     TemporalLedger,
 )
 from lokahi_killswitch import KillSwitch  # noqa: E402 - per-agent/per-tool operator pause (T-315)
+
+def _resolve_lokahi_version() -> str:
+    """The one release version: package metadata, else ``pyproject.toml``.
+
+    The banner used to hardcode an old release version while the package
+    had moved on, so a user reporting the version from the first screen
+    named the wrong release (onboarding audit L2).
+    """
+    try:
+        return importlib.metadata.version("lokahi")
+    except Exception:  # noqa: BLE001 - not installed: fall back to the source tree
+        pass
+    pyproject = os.path.join(os.path.dirname(HERE), "pyproject.toml")
+    try:
+        in_project = False
+        with open(pyproject, encoding="utf-8") as handle:
+            for line in handle:
+                section = re.match(r"\[(.+)\]", line.strip())
+                if section:
+                    in_project = section.group(1).strip() == "project"
+                elif in_project:
+                    match = re.match(r'version\s*=\s*"([^"]+)"', line.strip())
+                    if match:
+                        return match.group(1)
+    except OSError:
+        pass
+    module = sys.modules.get("lokahi")
+    return str(getattr(module, "__version__", "unknown"))
+
+
+LOKAHI_VERSION = _resolve_lokahi_version()
+__version__ = LOKAHI_VERSION
 
 # Engine verdicts that arise purely from its fixed three-vote quorum. When a
 # manifest declares its own threshold, the consent framework owns the quorum
@@ -358,7 +392,7 @@ def _make_decision_tier(option: Any, tier_model: Any = None) -> Any:
 
 
 class LokahiMCPGateway:
-    """Cascading MCP JSON-RPC 2.0 enforcement gateway (v1.0.0).
+    """Cascading MCP JSON-RPC 2.0 enforcement gateway.
 
     Layers, in order: fail-secure gate -> WASM pre-flight -> manifest and 15
     rules -> threshold consent merge -> optional decisions tier.
@@ -1254,7 +1288,7 @@ def run_self_test() -> int:
     check("10. Approvals for valve M-105 replayed for M-108 are ignored", gw.intercept(_call(10, "cutoff_water_valve", {"meter_id": "M-108"}), now=now + 60), False, "insufficient_disjoint_consent")
 
     print("=" * 92)
-    print(f"Lokahi v1.0.0 - MCP JSON-RPC 2.0 CASCADING GATEWAY SELF-TEST ({len(results)} SCENARIOS)")
+    print(f"Lokahi v{LOKAHI_VERSION} - MCP JSON-RPC 2.0 CASCADING GATEWAY SELF-TEST ({len(results)} SCENARIOS)")
     print("=" * 92)
     passed = 0
     for label, res, exp_allowed, exp_reason in results:
@@ -1333,9 +1367,11 @@ def load_manifest_verifier(key_file: str):
 
 
 def main(argv: list[str] | None = None) -> int:
-    # Help and status text carry arrows/box-drawing characters; on Windows
-    # the default cp1252 stdout made argparse itself crash printing --help
-    # (UnicodeEncodeError). UTF-8 with replacement is the agent-safe floor.
+    # Console output must survive narrow-codepage terminals (e.g. cp1252):
+    # help and status text carry arrows/box-drawing characters, and the
+    # default cp1252 stdout made argparse itself crash printing --help
+    # (UnicodeEncodeError). Emit UTF-8 with replacement instead of crashing.
+    # Per-stream try so a stream without reconfigure() cannot skip the other.
     for _stream in (sys.stdout, sys.stderr):
         try:
             _stream.reconfigure(encoding="utf-8", errors="replace")
@@ -1350,7 +1386,8 @@ def main(argv: list[str] | None = None) -> int:
 
         return dryrun_main(supplied)
 
-    parser = argparse.ArgumentParser(description="Lokahi v1.0.0 MCP JSON-RPC 2.0 cascading enforcement gateway")
+    parser = argparse.ArgumentParser(description=f"Lokahi v{LOKAHI_VERSION} MCP JSON-RPC 2.0 cascading enforcement gateway")
+    parser.add_argument("--version", action="version", version=f"Lokahi v{LOKAHI_VERSION}")
     parser.add_argument("--self-test", action="store_true", help="Run the built-in gateway self-test")
     parser.add_argument("--manifest", help="Path to a signed Lokahi manifest JSON with a tools policy")
     parser.add_argument("--key-file", help="Manifest verification key file (or set LOKAHI_MANIFEST_KEY)")
