@@ -103,6 +103,28 @@ Keyring entries are keyed by `kid`: for EdDSA, an `Ed25519Verifier`, a
 objects or HMAC key bytes/text. Checkpoint keys are resolved from the same
 keyring by the checkpoint's own `key_id`.
 
+## Generic verification (anyone's statement)
+
+`tools/lokahi_scitt_generic.py` verifies a SCITT-shaped Signed Statement
+from **any** issuer, not only ours: `verify_generic_scitt_statement`
+takes our JSON COSE_Sign1 mirror, a DSSE envelope
+(`payloadType`/`payload`/`signatures`), or CBOR COSE_Sign1 bytes
+(RFC 9052 §3 / RFC 9943 shape), verifies the signature against a
+caller-supplied trusted key set (keys inside the envelope are never
+trusted), and checks the payload is an in-toto v1 Statement with **any**
+predicate type. The report carries `signature_valid`,
+claimed `issuer_key_id`, `verified_key_id`, `predicate_type`, and
+`origin` (`ours` / `foreign` / `unknown` -- unknown whenever the
+signature does not verify; pass `our_key_ids` for key-based attribution).
+Interop targets are documented in the module docstring -- **scitt-verifier**
+(used as a shape oracle) and **proofbundle** (beta, single maintainer;
+its DSSE shape verifies here) -- and neither is a dependency: parsing is
+pure standard library, with `cryptography` remaining the repo's existing
+optional extra for Ed25519 keys. Malformed input refuses cleanly
+(`ok=False`, `malformed=True`), never raises. Our-semantics checks
+(subject binding, checkpoint anchor, policy digest, expiry) stay in
+`lokahi_scitt.verify_statement` above.
+
 ## Usage
 
 ```python

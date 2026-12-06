@@ -6,6 +6,13 @@ Pilot-gap work (T-313/T-315); the tree carries no new version declaration.
 These entries remove no refusal: both changes only refuse more.
 
 ### Added
+- Generic SCITT verifier (T-174): `tools/lokahi_scitt_generic.py` verifies
+  any issuer's Signed Statement -- our JSON COSE_Sign1 mirror, a DSSE
+  envelope, or CBOR COSE_Sign1 -- against a caller-trusted key set,
+  accepts any in-toto predicate type, and reports signature validity,
+  issuer/verified key id, predicate type, and ours/foreign origin
+  (unknown unless the signature verifies). Pure stdlib; scitt-verifier
+  and proofbundle are documented interop shapes, not dependencies.
 - Durable sequence budgets (T-313): `Ledger.from_entries`/`from_jsonl`
   rebuild a chain-verified ledger at gateway startup — from a supplied
   `Ledger` or the `--ledger` file — instead of starting empty, so a restart
