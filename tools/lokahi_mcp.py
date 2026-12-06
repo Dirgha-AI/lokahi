@@ -18,6 +18,7 @@ HTTP surfaces, so the convention cannot drift between transports.
 """
 from __future__ import annotations
 
+import inspect
 from typing import Any, Optional
 
 from fastmcp import FastMCP
@@ -76,9 +77,35 @@ def _hide_tool(mcp: FastMCP, name: str) -> None:
     get_tool = getattr(mcp, "get_tool", None)
     if callable(get_tool):
         try:
-            get_tool(name).enabled = False
+            tool = get_tool(name)
+            if inspect.isawaitable(tool):
+                # FastMCP >=3/4: get_tool is async; a sync build cannot await
+                # it. Close the coroutine (no state change) and let the
+                # build-time conditional registration + call-time guard carry.
+                close = getattr(tool, "close", None)
+                if callable(close):
+                    close()
+            else:
+                tool.enabled = False
         except Exception:  # noqa: BLE001 - call-time guard still applies
             pass
+
+
+def _op_tool(mcp: FastMCP, paused: set[str], name: str):
+    """Register an operation tool unless the kill switch pauses it at build.
+
+    Paused-at-build operations never enter the catalogue, so they are absent
+    from `tools/list` (FastMCP 4.x `get_tool` is async and cannot be disabled
+    from this synchronous builder). Pauses applied after build are enforced
+    by the call-time `_ensure_open` guard in each operation.
+    """
+
+    def deco(fn):
+        if name not in paused:
+            mcp.tool(name=name)(fn)
+        return fn
+
+    return deco
 
 
 def build_server(gateway, name: str = "lokahi") -> FastMCP:
@@ -98,7 +125,9 @@ def build_server(gateway, name: str = "lokahi") -> FastMCP:
         ),
     )
 
-    @mcp.tool(name="decide")
+    paused_ops = _paused_operation_tools(gateway) & set(TOOL_NAMES)
+
+    @_op_tool(mcp, paused_ops, "decide")
     def decide_tool(
         tool: str,
         arguments: Optional[dict[str, Any]] = None,
@@ -124,7 +153,7 @@ def build_server(gateway, name: str = "lokahi") -> FastMCP:
             is_error=bool(wire.get("isError")),
         )
 
-    @mcp.tool(name="receipt")
+    @_op_tool(mcp, paused_ops, "receipt")
     def receipt_tool(
         seq: Optional[int] = None,
         entries: Optional[list[dict[str, Any]]] = None,
@@ -152,7 +181,7 @@ def build_server(gateway, name: str = "lokahi") -> FastMCP:
         )
         return result.to_dict()
 
-    @mcp.tool(name="verify")
+    @_op_tool(mcp, paused_ops, "verify")
     def verify_tool(
         bundle: dict[str, Any],
         manifest_key: Optional[str] = None,
@@ -175,7 +204,7 @@ def build_server(gateway, name: str = "lokahi") -> FastMCP:
             )
         ).to_dict()
 
-    @mcp.tool(name="compile")
+    @_op_tool(mcp, paused_ops, "compile")
     def compile_tool(
         document: dict[str, Any],
         manifest_key: Optional[str] = None,
@@ -187,7 +216,7 @@ def build_server(gateway, name: str = "lokahi") -> FastMCP:
             ops.CompileRequest(document=document, manifest_key=manifest_key, now=now)
         ).to_dict()
 
-    @mcp.tool(name="ratify")
+    @_op_tool(mcp, paused_ops, "ratify")
     def ratify_tool(
         approvals: list[dict[str, Any]],
         action_digest: str,
@@ -207,16 +236,18 @@ def build_server(gateway, name: str = "lokahi") -> FastMCP:
             )
         ).to_dict()
 
-    @mcp.tool(name="conformance")
+    @_op_tool(mcp, paused_ops, "conformance")
     def conformance_tool() -> dict[str, Any]:
         """Run the published in-process conformance suite."""
         _ensure_open(gateway, "conformance")
         return ops.conformance(ops.ConformanceRequest()).to_dict()
 
-    # Kill-switched operation tools leave the catalogue entirely, so they
-    # are absent from `tools/list` as well as refused when called directly.
-    # Pauses applied after `build_server` take effect through the call-time
-    # guards above; rebuilding the server re-hides them from the list.
+    # Tools paused at build time were never registered (see `_op_tool`), so
+    # they are absent from `tools/list` as well as refused when called
+    # directly. Pauses applied after `build_server` take effect through the
+    # call-time guards above; rebuilding the server re-hides them from the
+    # list. This loop is a best-effort belt for older FastMCP surfaces that
+    # expose a synchronous remove/disable.
     for name in sorted(_paused_operation_tools(gateway) & set(TOOL_NAMES)):
         _hide_tool(mcp, name)
 
