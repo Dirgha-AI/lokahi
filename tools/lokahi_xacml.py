@@ -1,0 +1,652 @@
+# -*- coding: utf-8 -*-
+"""Canonical XACML-shaped serialisation of a Lokahi decision (T-250).
+
+A Cedar or OPA integrator should be able to read a Lokahi decision without
+translating Lokahi's verdict vocabulary first. This module is that one
+translation: pure, deterministic, standard-library only, and idempotent --
+feeding its own output back in returns the same document.
+
+The canonical shape is the XACML 3.0 response model in the snake_case JSON
+profile the rest of the Lokahi wire surfaces use::
+
+    {
+      "decision": "Permit" | "Deny" | "Indeterminate" | "NotApplicable",
+      "determining_policies": [
+        {"policy_id": str, "policy_version": str,
+         "policy_issuer": str, "policy_digest": str}
+      ],
+      "obligations": [
+        {"id": str, "fulfill_on": "Permit" | "Deny",
+         "attribute_assignments": [{"attribute_id": str, "value": ...}]}
+      ],
+      "advice": [
+        {"id": str,
+         "attribute_assignments": [{"attribute_id": str, "value": ...}]}
+      ],
+      "status": {"code": <status urn>, "message": str,
+                 "detail": [{"attribute_id": str, "value": ...}]},
+      "policy_version": str
+    }
+
+Verdict mapping (fail-closed; anything unrecognised is Indeterminate, never
+Permit):
+
+    compliant / allow / allowed / permit / pass        -> Permit   (status ok)
+    clamped / clamped_allowed / compliant_clamped      -> Permit   (status ok,
+                                      advice notes the clamp; a DAK clamp
+                                      already carries its obligation)
+    forbidden / forbid / refuse / refused / deny /
+      denied / block / blocked / reject / rejected     -> Deny     (status ok)
+    escalate / escalated / pending                     -> Indeterminate
+                                      (status missing-attribute: the decision
+                                      is held pending approval/consent)
+    passthrough / not_applicable / no_policy_matched   -> NotApplicable
+                                      (status ok, no determining policies:
+                                      the gateway made no policy decision)
+    indeterminate / unmeasurable / unknown / error,
+      missing or unrecognised verdicts                 -> Indeterminate
+                                      (status processing-error)
+
+Accepted sources are duck-typed, mirroring the shapes the codebase already
+serialises: ``lokahi.Decision``, ``lokahi_ops.DecideResult`` (or its
+``to_dict()``), ``lokahi_dak.Decision`` / ``EvaluationResult``, a DAK receipt
+dict, a ledger entry, the UI decision-log row, an evidence bundle, a bare
+verdict string, an AuthZEN ``{"decision": bool}``, or an already-XACML
+document in either this snake_case profile or the capitalised XACML 3.0
+spelling (``Decision`` / ``Status.StatusCode.Value`` / ``Obligations`` /
+``AssociatedAdvice`` / ``PolicyIdentifierList``).
+
+Obligations follow XACML: they are only emitted on Permit/Deny, with
+``fulfill_on`` naming that decision. Lokahi reasons are *advice*, not
+obligations -- a PEP may display them but nothing must be fulfilled to make
+the decision valid -- so reasons travel in ``advice``, never in
+``obligations``. Obligations a source carries on an Indeterminate decision
+are demoted to advice rather than emitted where XACML forbids them.
+
+Compatibility: this module only *adds* derived views. Embedding points
+(AuthZEN ``context.xacml``, the signed DAK receipt body) never rename or
+remove an existing field, and the DAK embedding sits inside the signed body
+so the receipt hash still covers it; receipts issued before this change
+simply lack the field and verify exactly as before.
+"""
+from __future__ import annotations
+
+import math
+from typing import Any, Iterable, Mapping, Optional
+
+__all__ = [
+    "PERMIT", "DENY", "INDETERMINATE", "NOT_APPLICABLE",
+    "XACML_DECISIONS",
+    "STATUS_OK", "STATUS_SYNTAX_ERROR", "STATUS_PROCESSING_ERROR",
+    "STATUS_MISSING_ATTRIBUTE",
+    "decision_to_xacml", "to_xacml_response", "receipt_to_xacml",
+    "xacml_decision_for_verdict",
+]
+
+PERMIT = "Permit"
+DENY = "Deny"
+INDETERMINATE = "Indeterminate"
+NOT_APPLICABLE = "NotApplicable"
+XACML_DECISIONS = (PERMIT, DENY, INDETERMINATE, NOT_APPLICABLE)
+
+STATUS_OK = "urn:oasis:names:tc:xacml:1.0:status:ok"
+STATUS_SYNTAX_ERROR = "urn:oasis:names:tc:xacml:1.0:status:syntax-error"
+STATUS_PROCESSING_ERROR = "urn:oasis:names:tc:xacml:1.0:status:processing-error"
+STATUS_MISSING_ATTRIBUTE = "urn:oasis:names:tc:xacml:1.0:status:missing-attribute"
+
+_PERMIT_WORDS = frozenset({
+    "permit", "permitted", "allow", "allowed", "compliant", "pass",
+})
+_CLAMPED_WORDS = frozenset({
+    "clamped", "clamp", "clamped_allowed", "compliant_clamped", "clamped_permit",
+})
+_DENY_WORDS = frozenset({
+    "deny", "denied", "forbidden", "forbid", "refuse", "refused",
+    "block", "blocked", "reject", "rejected",
+})
+_ESCALATE_WORDS = frozenset({"escalate", "escalated", "pending"})
+_NOT_APPLICABLE_WORDS = frozenset({
+    "notapplicable", "not_applicable", "no_policy_matched",
+    "passthrough", "pass_through", "na",
+})
+_INDETERMINATE_WORDS = frozenset({
+    "indeterminate", "unmeasurable", "unknown", "error",
+})
+
+# (container, key) search order for the source verdict, mirroring
+# lokahi_decision_log_ui._source_verdict plus the DAK receipt/EvaluationResult
+# nesting and the evidence-bundle "decision" entry.
+_VERDICT_SPECS = (
+    (None, "verdict"),
+    (None, "decision"),
+    ("decision_detail", "decision"),
+    ("decision", "decision"),
+    ("decision", "verdict"),
+    ("dak_decision", "decision"),
+    ("receipt", "decision"),
+    ("receipt", "verdict"),
+    ("extra", "verdict"),
+    ("sequence", "verdict"),
+)
+
+_REASON_SPECS = (
+    (None, "reasons"),
+    ("decision_detail", "reasons"),
+    ("decision", "reasons"),
+    ("extra", "reasons"),
+    (None, "reason"),
+    ("decision_detail", "reason"),
+    ("decision", "reason"),
+    (None, "error"),
+)
+
+_OBLIGATION_SPECS = (
+    (None, "obligations"),
+    ("decision_detail", "obligations"),
+    ("receipt", "obligations"),
+)
+
+# Nested containers searched for monitor triggers / approval status.
+def _is_mapping(value: Any) -> bool:
+    return isinstance(value, Mapping)
+
+
+def _get(source: Any, container: Optional[str], key: str) -> Any:
+    if container is None:
+        target = source
+    elif _is_mapping(source):
+        target = source.get(container)
+    else:
+        target = getattr(source, container, None)
+    if _is_mapping(target):
+        return target.get(key)
+    if target is not None and not isinstance(target, (str, bytes, list, tuple)):
+        return getattr(target, key, None)
+    return None
+
+
+def _first(source: Any, specs: Iterable[tuple[Optional[str], str]]) -> Any:
+    for container, key in specs:
+        value = _get(source, container, key)
+        if value is not None and value != "":
+            return value
+    return None
+
+
+def _text(value: Any) -> str:
+    if value is None:
+        return ""
+    if isinstance(value, bool):
+        return "true" if value else "false"
+    if isinstance(value, (Mapping, list, tuple, set)):
+        return ""
+    return str(value).strip()
+
+
+def _json_safe(value: Any) -> Any:
+    if value is None or isinstance(value, (str, int, bool)):
+        return value
+    if isinstance(value, float):
+        return value if math.isfinite(value) else str(value)
+    if isinstance(value, Mapping):
+        return {str(k): _json_safe(v) for k, v in value.items()}
+    if isinstance(value, (list, tuple)):
+        return [_json_safe(v) for v in value]
+    return str(value)
+
+
+def _word(value: Any) -> str:
+    """Normalise a verdict word the way the decision-log UI does."""
+    if not isinstance(value, str):
+        return ""
+    return value.strip().lower().replace("-", "_").replace(" ", "_")
+
+
+def _classify(verdict: Any) -> tuple[str, str, bool]:
+    """Return (xacml decision, category, recognised) for a raw verdict."""
+    if isinstance(verdict, bool):
+        return (PERMIT if verdict else DENY), "ok", True
+    word = _word(verdict)
+    if not word:
+        return INDETERMINATE, "processing-error", False
+    if word in _PERMIT_WORDS:
+        return PERMIT, "ok", True
+    if word in _CLAMPED_WORDS:
+        return PERMIT, "clamped", True
+    if word in _DENY_WORDS:
+        return DENY, "ok", True
+    if word in _ESCALATE_WORDS:
+        return INDETERMINATE, "missing-attribute", True
+    if word in _NOT_APPLICABLE_WORDS:
+        return NOT_APPLICABLE, "ok", True
+    if word in _INDETERMINATE_WORDS:
+        return INDETERMINATE, "processing-error", True
+    return INDETERMINATE, "processing-error", False
+
+
+def xacml_decision_for_verdict(verdict: Any) -> str:
+    """Map one raw Lokahi verdict word/value onto an XACML Decision."""
+    return _classify(verdict)[0]
+
+
+def _status_for(category: str, reasons: list[str], original: str) -> dict[str, Any]:
+    if category == "ok" or category == "clamped":
+        return {"code": STATUS_OK, "message": "", "detail": []}
+    code = STATUS_MISSING_ATTRIBUTE if category == "missing-attribute" else STATUS_PROCESSING_ERROR
+    message = "; ".join(reasons) or original or "indeterminate"
+    detail = [{"attribute_id": "reason", "value": r} for r in reasons]
+    return {"code": code, "message": message, "detail": detail}
+
+
+def _assignments(raw: Any) -> list[dict[str, Any]]:
+    """Normalise attribute assignments from snake/capitalised/dict forms."""
+    out: list[dict[str, Any]] = []
+    if raw is None:
+        return out
+    if _is_mapping(raw):
+        raw = [raw]
+    if not isinstance(raw, (list, tuple)):
+        return out
+    for item in raw:
+        if _is_mapping(item):
+            attr_id = _first(item, [(None, "attribute_id"), (None, "AttributeId"),
+                                    (None, "id"), (None, "Id"), (None, "key")])
+            value = item.get("value", item.get("Value"))
+            if attr_id is None and value is None:
+                continue
+            out.append({"attribute_id": _text(attr_id), "value": _json_safe(value)})
+        elif isinstance(item, (list, tuple)) and len(item) == 2:
+            out.append({"attribute_id": _text(item[0]), "value": _json_safe(item[1])})
+        elif isinstance(item, str) and item:
+            out.append({"attribute_id": item, "value": item})
+    return out
+
+
+def _normalise_obligations(raw: Any, decision: str) -> list[dict[str, Any]]:
+    out: list[dict[str, Any]] = []
+    seen: set[tuple[str, str]] = set()
+    if raw is None:
+        return out
+    if isinstance(raw, (str, Mapping)):
+        raw = [raw]
+    if not isinstance(raw, (list, tuple)):
+        return out
+    for item in raw:
+        if isinstance(item, str):
+            obligation_id, fulfill_on, assignments = item, "", []
+        elif _is_mapping(item):
+            obligation_id = _text(_first(item, [(None, "id"), (None, "ObligationId"),
+                                                (None, "obligation_id"), (None, "name")]))
+            fulfill_on = _text(_first(item, [(None, "fulfill_on"), (None, "FulfillOn"),
+                                             (None, "fulfill")]))
+            assignments = _assignments(_first(item, [
+                (None, "attribute_assignments"), (None, "AttributeAssignment"),
+                (None, "assignments"), (None, "attributes"),
+            ]))
+        else:
+            continue
+        if not obligation_id:
+            continue
+        normalised_fulfill = fulfill_on.lower()
+        if normalised_fulfill in ("permit", "permitted"):
+            fulfill_on = PERMIT
+        elif normalised_fulfill in ("deny", "denied"):
+            fulfill_on = DENY
+        elif decision in (PERMIT, DENY):
+            fulfill_on = decision
+        else:
+            fulfill_on = PERMIT
+        key = (obligation_id, fulfill_on)
+        if key in seen:
+            continue
+        seen.add(key)
+        out.append({
+            "id": obligation_id,
+            "fulfill_on": fulfill_on,
+            "attribute_assignments": assignments,
+        })
+    return out
+
+
+def _normalise_advice(raw: Any) -> list[dict[str, Any]]:
+    out: list[dict[str, Any]] = []
+    if raw is None:
+        return out
+    if isinstance(raw, (str, Mapping)):
+        raw = [raw]
+    if not isinstance(raw, (list, tuple)):
+        return out
+    for item in raw:
+        if isinstance(item, str):
+            if item:
+                out.append({"id": item, "attribute_assignments": []})
+        elif _is_mapping(item):
+            advice_id = _text(_first(item, [(None, "id"), (None, "Id"),
+                                            (None, "advice_id"), (None, "name")]))
+            assignments = _assignments(_first(item, [
+                (None, "attribute_assignments"), (None, "AttributeAssignment"),
+                (None, "assignments"), (None, "attributes"),
+            ]))
+            out.append({"id": advice_id, "attribute_assignments": assignments})
+    return out
+
+
+def _normalise_determining(raw: Any, fallback_version: str = "") -> list[dict[str, Any]]:
+    out: list[dict[str, Any]] = []
+    if raw is None:
+        return out
+    if isinstance(raw, (str, Mapping)):
+        raw = [raw]
+    if not isinstance(raw, (list, tuple)):
+        return out
+    for item in raw:
+        if isinstance(item, str):
+            if item:
+                out.append({
+                    "policy_id": item, "policy_version": fallback_version,
+                    "policy_issuer": "", "policy_digest": "",
+                })
+        elif _is_mapping(item):
+            out.append({
+                "policy_id": _text(_first(item, [(None, "policy_id"), (None, "PolicyIdentifier"),
+                                                  (None, "id"), (None, "pack_id")])),
+                "policy_version": _text(_first(item, [(None, "policy_version"),
+                                                      (None, "PolicyVersion"), (None, "version")])),
+                "policy_issuer": _text(_first(item, [(None, "policy_issuer"),
+                                                     (None, "PolicyIssuer"), (None, "issuer")])),
+                "policy_digest": _text(_first(item, [(None, "policy_digest"),
+                                                     (None, "digest"), (None, "policy_sha256")])),
+            })
+    return out
+
+
+def _normalise_status(raw: Any, fallback: dict[str, Any]) -> dict[str, Any]:
+    if not _is_mapping(raw):
+        return fallback
+    code = _text(_first(raw, [(None, "code"), (None, "status_code"), (None, "Value")]))
+    if not code:
+        nested = raw.get("StatusCode")
+        if _is_mapping(nested):
+            code = _text(nested.get("Value"))
+    if code not in (STATUS_OK, STATUS_SYNTAX_ERROR, STATUS_PROCESSING_ERROR,
+                    STATUS_MISSING_ATTRIBUTE):
+        # An unknown status urn from a foreign producer: keep the decision,
+        # but report our own code rather than propagating a nonsense urn.
+        # (Our own output only ever carries the four codes above.)
+        code = fallback["code"]
+    message = _text(_first(raw, [(None, "message"), (None, "StatusMessage")]))
+    detail_raw = raw.get("detail", raw.get("StatusDetail"))
+    detail = _assignments(detail_raw) if detail_raw is not None else fallback["detail"]
+    if not isinstance(detail_raw, list) and detail_raw is not None and _is_mapping(detail_raw):
+        detail = _assignments([detail_raw])
+    return {"code": code, "message": message, "detail": detail}
+
+
+def _canonical_candidate(source: Any) -> Optional[Mapping[str, Any]]:
+    """The already-XACML document carried by `source`, if any."""
+    if isinstance(source, str) or isinstance(source, bool):
+        return None
+    if _is_mapping(source):
+        for key in ("xacml_response", "xacml"):
+            nested = source.get(key)
+            if _is_mapping(nested):
+                return nested
+        context = source.get("context")
+        if _is_mapping(context) and _is_mapping(context.get("xacml")):
+            return context["xacml"]
+        decision = source.get("decision", source.get("Decision"))
+        if isinstance(decision, str) and _word(decision) in (
+            "permit", "deny", "indeterminate", "notapplicable", "not_applicable",
+        ) and ("status" in source or "Status" in source):
+            return source
+        return None
+    # Object sources (e.g. a DAK EvaluationResult) may carry a receipt dict.
+    receipt = getattr(source, "receipt", None)
+    if _is_mapping(receipt) and _is_mapping(receipt.get("xacml_response")):
+        return receipt["xacml_response"]
+    return None
+
+
+def _from_canonical(
+    doc: Mapping[str, Any],
+    *,
+    policy_version: Optional[str],
+    determining_policies: Optional[Any],
+) -> dict[str, Any]:
+    capitalised = "Decision" in doc and "decision" not in doc
+    raw_decision = doc.get("Decision") if capitalised else doc.get("decision")
+    decision, _category, _recognised = _classify(raw_decision)
+    # _classify title-cases via the word sets; preserve exact XACML spelling.
+    word = _word(raw_decision)
+    decision = {
+        "permit": PERMIT, "deny": DENY, "indeterminate": INDETERMINATE,
+        "notapplicable": NOT_APPLICABLE, "not_applicable": NOT_APPLICABLE,
+    }.get(word, decision)
+    fallback_status = {"code": STATUS_OK, "message": "", "detail": []}
+    status = _normalise_status(
+        doc.get("Status") if capitalised else doc.get("status"), fallback_status
+    )
+    if determining_policies is not None:
+        determining = _normalise_determining(determining_policies)
+        version = _text(policy_version) if policy_version is not None else (
+            determining[0]["policy_version"] if determining else ""
+        )
+    else:
+        determining = _normalise_determining(
+            doc.get("PolicyIdentifierList") if capitalised else doc.get("determining_policies")
+        )
+        if policy_version is not None:
+            version = _text(policy_version)
+        else:
+            version = _text(doc.get("policy_version")) or (
+                determining[0]["policy_version"] if determining else ""
+            )
+    obligations = _normalise_obligations(
+        doc.get("Obligations") if capitalised else doc.get("obligations"), decision
+    )
+    advice = _normalise_advice(
+        doc.get("AssociatedAdvice") if capitalised else doc.get("advice")
+    )
+    return {
+        "decision": decision,
+        "determining_policies": determining,
+        "obligations": obligations,
+        "advice": advice,
+        "status": status,
+        "policy_version": version,
+    }
+
+
+def _reasons_from(source: Any) -> list[str]:
+    raw = _first(source, _REASON_SPECS)
+    reasons: list[str] = []
+    if isinstance(raw, (list, tuple)):
+        candidates = [_text(r) for r in raw]
+    elif _text(raw):
+        candidates = [_text(raw)]
+    else:
+        candidates = []
+    for candidate in candidates:
+        if candidate and candidate not in reasons:
+            reasons.append(candidate)
+    return reasons
+
+
+def _policy_version_from(source: Any, explicit: Optional[str]) -> str:
+    if explicit is not None:
+        return _text(explicit)
+    for key in ("policy_version", "policyVersion"):
+        value = _get(source, None, key)
+        if _text(value):
+            return _text(value)
+    # Nested containers (decision_detail / decision entry) may carry it.
+    for container in ("decision_detail", "decision", "receipt"):
+        value = _get(source, container, "policy_version")
+        if _text(value):
+            return _text(value)
+    if not _is_mapping(source):
+        # A DAK PolicyPack-shaped object.
+        if _text(getattr(source, "pack_id", "")) and _text(getattr(source, "version", "")):
+            return _text(getattr(source, "version"))
+    value = _get(source, None, "version")
+    return _text(value)
+
+
+def _synth_determining(source: Any, version: str) -> list[dict[str, Any]]:
+    policy_id = _text(_first(source, [
+        (None, "policy_id"), (None, "pack_id"),
+        ("decision_detail", "policy_id"), ("facts", "pack_id"),
+    ]))
+    issuer = _text(_first(source, [
+        (None, "policy_issuer"), (None, "issuer"), (None, "tenant_id"),
+    ]))
+    digest = _text(_first(source, [
+        (None, "policy_digest"), (None, "policy_sha256"),
+    ]))
+    node = _text(_get(source, None, "node"))
+    if not policy_id:
+        if digest and _get(source, None, "decision_detail") is not None:
+            policy_id = "lokahi-dak"
+        elif _get(source, None, "policy_digest") is not None:
+            policy_id = "lokahi-dak"
+        elif node:
+            policy_id = f"lokahi-manifest:{node}"
+        else:
+            policy_id = "lokahi"
+    if not issuer and node:
+        issuer = node
+    return [{
+        "policy_id": policy_id,
+        "policy_version": version,
+        "policy_issuer": issuer,
+        "policy_digest": digest,
+    }]
+
+
+def decision_to_xacml(
+    source: Any,
+    *,
+    policy_version: Optional[str] = None,
+    determining_policies: Optional[Any] = None,
+    obligations: Optional[Any] = None,
+    advice: Optional[Any] = None,
+) -> dict[str, Any]:
+    """Serialise one Lokahi decision source into the canonical XACML shape.
+
+    `source` may be any shape listed in the module docstring. The keyword
+    arguments override the corresponding derived fields (``None`` means
+    derive from the source). The result always carries exactly the keys
+    ``decision``, ``determining_policies``, ``obligations``, ``advice``,
+    ``status`` and ``policy_version``, and re-serialising it is a no-op.
+    """
+    canonical = _canonical_candidate(source)
+    if canonical is not None:
+        result = _from_canonical(
+            canonical, policy_version=policy_version,
+            determining_policies=determining_policies,
+        )
+        if obligations is not None:
+            result["obligations"] = _normalise_obligations(obligations, result["decision"])
+        if advice is not None:
+            result["advice"] = _normalise_advice(advice)
+        return result
+
+    if isinstance(source, (str, bool)):
+        raw_verdict: Any = source
+    else:
+        # A verdict value is a word or a bool; container hits that are
+        # mappings/objects (an evidence bundle's "decision" entry, an
+        # EvaluationResult's "decision" object) are not verdicts -- the
+        # search continues into them and into later specs.
+        raw_verdict = None
+        for container, key in _VERDICT_SPECS:
+            candidate = _get(source, container, key)
+            if isinstance(candidate, (str, bool)) and candidate != "":
+                raw_verdict = candidate
+                break
+        if raw_verdict is None and not _is_mapping(source):
+            # Bare allowed-flag objects with no verdict word: a True is a
+            # permit, a False without a verdict is indeterminate (we cannot
+            # tell a deny from an escalation), never a guess.
+            allowed = getattr(source, "allowed", None)
+            if allowed is True:
+                raw_verdict = PERMIT
+    decision, category, recognised = _classify(raw_verdict)
+    clamped = category == "clamped"
+    original = raw_verdict if isinstance(raw_verdict, str) and raw_verdict.strip() else ""
+    reasons = _reasons_from(source)
+    version = _policy_version_from(source, policy_version)
+
+    if determining_policies is not None:
+        determining = _normalise_determining(determining_policies, fallback_version=version)
+    else:
+        carried = _first(source, [
+            (None, "determining_policies"), (None, "PolicyIdentifierList"),
+            (None, "policy_identifiers"),
+        ])
+        if carried is not None:
+            determining = _normalise_determining(carried, fallback_version=version)
+        elif decision == NOT_APPLICABLE:
+            determining = []
+        elif decision == INDETERMINATE and not recognised:
+            determining = []
+        else:
+            determining = _synth_determining(source, version)
+
+    raw_obligations = obligations if obligations is not None else _first(source, _OBLIGATION_SPECS)
+    normalised_obligations = _normalise_obligations(raw_obligations, decision)
+    suppressed: list[dict[str, Any]] = []
+    if decision in (PERMIT, DENY):
+        final_obligations = normalised_obligations
+    else:
+        # XACML carries obligations only on Permit/Deny; demote, never drop.
+        final_obligations = []
+        suppressed = normalised_obligations
+
+    if advice is not None:
+        final_advice = _normalise_advice(advice)
+    else:
+        assignments: list[dict[str, Any]] = []
+        if original:
+            assignments.append({"attribute_id": "lokahi_verdict", "value": original})
+        assignments.extend({"attribute_id": "reason", "value": r} for r in reasons)
+        if clamped:
+            assignments.append({"attribute_id": "lokahi_clamped", "value": True})
+        triggers_raw = _first(source, [
+            (None, "monitor_triggers"), ("decision_detail", "monitor_triggers"),
+        ])
+        if isinstance(triggers_raw, (list, tuple)):
+            assignments.extend(
+                {"attribute_id": "monitor_trigger", "value": _text(t)}
+                for t in triggers_raw if _text(t)
+            )
+        approval_status = _text(_first(source, [
+            (None, "approval_status"), ("decision_detail", "approval_status"),
+        ]))
+        if approval_status and approval_status != "not_requested":
+            assignments.append({"attribute_id": "approval_status", "value": approval_status})
+        final_advice = (
+            [{"id": "lokahi:decision-reasons", "attribute_assignments": assignments}]
+            if assignments else []
+        )
+    if suppressed:
+        final_advice = list(final_advice) + [{
+            "id": "lokahi:suppressed-obligations",
+            "attribute_assignments": [
+                {"attribute_id": "obligation", "value": o["id"]} for o in suppressed
+            ],
+        }]
+
+    return {
+        "decision": decision,
+        "determining_policies": determining,
+        "obligations": final_obligations,
+        "advice": final_advice,
+        "status": _status_for(category, reasons, original),
+        "policy_version": version,
+    }
+
+
+# Friendly aliases: the receipt-facing and response-facing spellings.
+to_xacml_response = decision_to_xacml
+receipt_to_xacml = decision_to_xacml

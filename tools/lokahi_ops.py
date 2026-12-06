@@ -95,6 +95,20 @@ class DecideResult:
             "approval_status": self.approval_status,
         }
 
+    def to_xacml_response(
+        self,
+        *,
+        policy_version: Optional[str] = None,
+        determining_policies: Any = None,
+    ) -> dict[str, Any]:
+        """The canonical XACML shape of this decision (see lokahi_xacml)."""
+        from lokahi_xacml import decision_to_xacml
+
+        return decision_to_xacml(
+            self, policy_version=policy_version,
+            determining_policies=determining_policies,
+        )
+
     def data(self) -> dict[str, Any]:
         """The gateway's full decision record for this call."""
         response = self.response

@@ -24,6 +24,7 @@ from dataclasses import dataclass
 from typing import Any, Mapping, Optional
 
 import lokahi_ops
+import lokahi_xacml
 
 AUTHZEN_PATH = "/access/v1/evaluation"
 AUTHZEN_SPEC = "https://openid.net/specs/authorization-api-1_0.html"
@@ -156,8 +157,16 @@ def decision_response(
     request: AuthZENRequest,
     *,
     request_id: Optional[str] = None,
+    policy_version: Optional[str] = None,
+    determining_policies: Any = None,
 ) -> dict[str, Any]:
-    """Render an AuthZEN Decision, failing closed on every non-compliant path."""
+    """Render an AuthZEN Decision, failing closed on every non-compliant path.
+
+    T-250: the canonical XACML-shaped view of the same decision rides in
+    ``context.xacml`` (AuthZEN context is the free-form extension point, so
+    the top-level ``decision`` boolean and every existing context key keep
+    their exact meaning for current consumers).
+    """
     allowed = bool(result.allowed and result.verdict in {lokahi_ops.COMPLIANT, "allow"})
     context: dict[str, Any] = {
         "consumer": request.subject_id,
@@ -172,6 +181,10 @@ def decision_response(
     }
     if request_id is not None:
         context["request_id"] = request_id
+    context["xacml"] = lokahi_xacml.decision_to_xacml(
+        result, policy_version=policy_version,
+        determining_policies=determining_policies,
+    )
     return {"decision": allowed, "context": context}
 
 
@@ -180,4 +193,5 @@ def error_response(error: str, *, request_id: Optional[str] = None) -> dict[str,
     context: dict[str, Any] = {"error": error}
     if request_id is not None:
         context["request_id"] = request_id
+    context["xacml"] = lokahi_xacml.decision_to_xacml({"error": error})
     return {"decision": False, "context": context}

@@ -28,6 +28,7 @@ from datetime import datetime
 from typing import Any, Callable, Mapping, Optional
 
 from lokahi import Signer, canonical_jcs
+from lokahi_xacml import decision_to_xacml
 
 # ---------------------------------------------------------------------------
 # Finite fact classes (§5.1 — the complete v0.1 list; anything else is UNKNOWN)
@@ -315,6 +316,18 @@ class Decision:
             },
             "advisor_status": self.advisor_status,
         }
+
+    def to_xacml_response(
+        self,
+        *,
+        policy_version: Optional[str] = None,
+        determining_policies: Optional[Any] = None,
+    ) -> dict[str, Any]:
+        """The canonical XACML shape of this decision (see lokahi_xacml)."""
+        return decision_to_xacml(
+            self, policy_version=policy_version,
+            determining_policies=determining_policies,
+        )
 
 
 def _decision(facts: Facts, decision: str, step: int, reasons: list[str],
@@ -676,6 +689,19 @@ class ReceiptIssuer:
             "issued_at": issued_at,
             "expires_at": issued_at + int(self.ttl_seconds),
             "policy_digest": pack.digest,
+            # XACML view (T-250), inside the signed body so the receipt hash
+            # covers it. Pre-T-250 receipts lack both keys and verify as before.
+            "policy_version": pack.version,
+            "xacml_response": decision_to_xacml(
+                decision,
+                policy_version=pack.version,
+                determining_policies=[{
+                    "policy_id": pack.pack_id,
+                    "policy_version": pack.version,
+                    "policy_issuer": facts.tenant_id or self.tenant_id,
+                    "policy_digest": pack.digest,
+                }],
+            ),
             "monitor_digest": hashlib.sha256(canonical_jcs(monitor_verdict.to_dict())).hexdigest(),
             "advisor_status": ADVISOR_STATUS,
             "decision": decision.decision,

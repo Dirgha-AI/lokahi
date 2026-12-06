@@ -37,6 +37,7 @@ import lokahi_dak
 import lokahi_decision_log_ui
 import lokahi_ops
 import lokahi_receipt_viewer
+import lokahi_xacml
 
 DEFAULT_PATH = "/mcp"
 AUTHZEN_PATH = lokahi_authzen.AUTHZEN_PATH
@@ -183,10 +184,29 @@ def make_handler(
                     facts = _dc_replace(facts, **applied)
         return dak_active.evaluate(facts, args=arguments, now=time.time())
 
+    def _policy_version() -> str:
+        """The version string of the policy deciding now (pack, else manifest)."""
+        if dak_pack_obj is not None:
+            version = str(getattr(dak_pack_obj, "version", "") or "")
+            if version:
+                return version
+        manifest = getattr(gateway, "manifest", None)
+        return str(getattr(manifest, "policy_version", "") or "")
+
     def _dak_refusal_result(message, evaluation):
         detail = evaluation.decision
         text = f"LOKAHI_FORBIDDEN: dak_{detail.decision.lower()}:{detail.reason}"
         receipt = evaluation.receipt or {}
+        xacml_determining = None
+        pack_id = str(getattr(dak_pack_obj, "pack_id", "") or "")
+        if pack_id:
+            pack_version = str(getattr(dak_pack_obj, "version", "") or "")
+            xacml_determining = [{
+                "policy_id": pack_id,
+                "policy_version": pack_version,
+                "policy_issuer": "",
+                "policy_digest": str(getattr(dak_pack_obj, "digest", "") or ""),
+            }]
         return {
             "jsonrpc": "2.0",
             "id": message.get("id") if isinstance(message, dict) else None,
@@ -196,6 +216,13 @@ def make_handler(
                 "_meta": {
                     "lokahi": {
                         "dak_decision": detail.to_dict(),
+                        # T-250: additive XACML view; dak_decision above is
+                        # unchanged for existing consumers.
+                        "xacml_response": lokahi_xacml.decision_to_xacml(
+                            detail,
+                            policy_version=_policy_version() or None,
+                            determining_policies=xacml_determining,
+                        ),
                         "enforcement_result": evaluation.enforcement_result,
                         "receipt_id": receipt.get("receipt_id"),
                         "receipt_hash": receipt.get("hash"),
@@ -206,12 +233,7 @@ def make_handler(
 
     def _decision_log_rows() -> list[dict]:
         """Ledger rows for GET /decisions, chain-checked (see the UI module)."""
-        policy_version = ""
-        if dak_pack_obj is not None:
-            policy_version = str(getattr(dak_pack_obj, "version", "") or "")
-        if not policy_version:
-            manifest = getattr(gateway, "manifest", None)
-            policy_version = str(getattr(manifest, "policy_version", "") or "")
+        policy_version = _policy_version()
         ledger = getattr(gateway, "ledger", None)
         if ledger is None:
             return []
@@ -662,7 +684,10 @@ def make_handler(
             try:
                 with decision_lock:
                     result = lokahi_authzen.evaluate(gateway, request)
-                response = lokahi_authzen.decision_response(result, request, request_id=request_id)
+                response = lokahi_authzen.decision_response(
+                    result, request, request_id=request_id,
+                    policy_version=_policy_version() or None,
+                )
             except Exception:  # noqa: BLE001 - AuthZEN errors fail closed
                 bump("errors")
                 headers = {"X-Request-ID": request_id} if request_id is not None else None
