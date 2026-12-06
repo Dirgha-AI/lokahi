@@ -36,6 +36,13 @@ Design constraints, stated because they are the design:
    fail closed) / NOT_APPLICABLE (no rule matched), following XACML 3.0's
    Permit / Deny / Indeterminate / NotApplicable. The legacy verdict words are
    unchanged; ``outcome_for_verdict`` derives the rest from verdict + reasons.
+10. Indeterminate and not-applicable are first-class verdicts (T-252), not just
+    classifier outputs: ``evaluate_rules`` returns ``not_applicable`` when no
+    rule matches and ``indeterminate`` (fail closed) when a rule errors or a
+    needed attribute is missing, and ``evaluate`` converts any evaluation
+    error into ``indeterminate`` instead of raising. A rule may also emit a
+    bounded clamp obligation (``BoundedObligation``: limit / consumed /
+    remaining) that the decision carries.
 """
 from __future__ import annotations
 
@@ -54,6 +61,13 @@ __version__ = "1.3.3"
 COMPLIANT = "compliant"
 ESCALATE = "escalate"
 FORBIDDEN = "forbidden"
+# T-252: the two remaining XACML states as first-class *verdict* words, so the
+# engine can return them directly instead of only deriving them in the T-164
+# classifier. ``indeterminate`` (a rule/attribute error or a missing attribute;
+# the gate fails closed) classifies as outcome REFUSED, and ``not_applicable``
+# (no rule matched) as outcome NOT_APPLICABLE -- see ``outcome_for_verdict``.
+INDETERMINATE = "indeterminate"
+NOT_APPLICABLE = "not_applicable"
 
 # --------------------------------------------------------------------------
 # Outcome vocabulary (T-164)
@@ -126,6 +140,7 @@ _REFUSED_REASON_BASES = frozenset({
     "provenance_none_for_non_read_tool",
     "policy_bundle_expired", "approval_expired_at_execution",
     "secure_state_active",
+    "missing_attribute",
 })
 
 
@@ -693,6 +708,148 @@ def accept_approvals(
     return accepted
 
 
+def _bounded_number(value: Any, name: str) -> int | float:
+    """One finite, non-bool number for a bound, normalised to int/float.
+
+    Booleans are rejected even though ``bool`` subclasses ``int``: ``True`` is
+    not a limit of 1 in a policy document. ``Decimal`` amounts (the temporal
+    budget's currency) normalise to int when integral, else float, so the
+    result is always JSON-serialisable for ledger canonicalisation.
+    """
+    if isinstance(value, bool) or not isinstance(value, (int, float, Decimal)):
+        raise ValueError(f"obligation {name} must be a number, got {type(value).__name__}")
+    if isinstance(value, Decimal):
+        if not value.is_finite():
+            raise ValueError(f"obligation {name} must be finite")
+        return int(value) if value == value.to_integral_value() else float(value)
+    if isinstance(value, float) and not math.isfinite(value):
+        raise ValueError(f"obligation {name} must be finite")
+    return value
+
+
+@dataclass(frozen=True)
+class BoundedObligation:
+    """A clamp obligation a rule can emit on a Permit (T-252).
+
+    ``limit`` is the bound, ``consumed`` what earlier calls already spent
+    against it, and ``remaining`` (derived, never stored inconsistently) is
+    what a PEP may still let through: ``remaining == limit - consumed``.
+    The bounds are validated on construction -- negative or non-finite
+    numbers, and consumption past the limit, are errors, not clamps waiting
+    to happen -- so any obligation a decision carries is internally
+    consistent by construction.
+    """
+
+    limit: int | float
+    consumed: int | float = 0
+    kind: str = "clamp"
+    attribute: str = ""
+    unit: str = ""
+
+    def __post_init__(self) -> None:
+        if not isinstance(self.kind, str) or not self.kind.strip():
+            raise ValueError("obligation kind must be a non-empty string")
+        if not isinstance(self.attribute, str) or not isinstance(self.unit, str):
+            raise ValueError("obligation attribute and unit must be strings")
+        limit = _bounded_number(self.limit, "limit")
+        consumed = _bounded_number(self.consumed, "consumed")
+        if limit < 0:
+            raise ValueError(f"obligation limit must be >= 0, got {limit}")
+        if consumed < 0:
+            raise ValueError(f"obligation consumed must be >= 0, got {consumed}")
+        if consumed > limit:
+            raise ValueError(
+                f"obligation consumed {consumed} exceeds limit {limit}"
+            )
+        object.__setattr__(self, "limit", limit)
+        object.__setattr__(self, "consumed", consumed)
+        object.__setattr__(self, "kind", self.kind.strip())
+
+    @property
+    def remaining(self) -> int | float:
+        return self.limit - self.consumed
+
+    def clamped_amount(self, requested: Any) -> int | float:
+        """The amount a PEP may let through for a `requested` amount."""
+        amount = _bounded_number(requested, "requested")
+        if amount < 0:
+            raise ValueError(f"requested amount must be >= 0, got {amount}")
+        return min(amount, self.remaining)
+
+    def with_consumed(self, amount: Any) -> "BoundedObligation":
+        """A copy with `amount` more spent; raises if that passes the limit."""
+        extra = _bounded_number(amount, "amount")
+        if extra < 0:
+            raise ValueError(f"amount must be >= 0, got {extra}")
+        return replace(self, consumed=self.consumed + extra)
+
+    def to_dict(self) -> dict:
+        out: dict[str, Any] = {
+            "id": self.kind,
+            "kind": self.kind,
+            "limit": self.limit,
+            "consumed": self.consumed,
+            "remaining": self.remaining,
+        }
+        if self.attribute:
+            out["attribute"] = self.attribute
+        if self.unit:
+            out["unit"] = self.unit
+        return out
+
+    @classmethod
+    def from_dict(cls, data: Mapping[str, Any]) -> "BoundedObligation":
+        """Build from a dict form (e.g. a rule's ``obligation`` entry).
+
+        ``id``/``remaining`` keys from ``to_dict`` output are accepted;
+        a ``remaining`` that disagrees with limit - consumed is rejected
+        rather than silently trusted over the arithmetic.
+        """
+        if not isinstance(data, Mapping):
+            raise ValueError("obligation must be an object")
+        if "limit" not in data:
+            raise ValueError("obligation needs a limit")
+        obligation = cls(
+            limit=data["limit"],
+            consumed=data.get("consumed", 0),
+            kind=str(data.get("kind") or data.get("id") or "clamp"),
+            attribute=str(data.get("attribute") or ""),
+            unit=str(data.get("unit") or ""),
+        )
+        if "remaining" in data:
+            expected = _bounded_number(data["remaining"], "remaining")
+            if expected != obligation.remaining:
+                raise ValueError(
+                    f"obligation remaining {expected} disagrees with "
+                    f"limit - consumed = {obligation.remaining}"
+                )
+        return obligation
+
+
+def normalize_obligations(obligations: Any) -> tuple[BoundedObligation, ...]:
+    """Coerce one obligation or an iterable of them to a validated tuple.
+
+    Accepts ``BoundedObligation`` instances and dict forms; anything else is
+    a programming error (``TypeError``), and an out-of-bounds dict raises
+    ``ValueError`` from ``BoundedObligation`` itself.
+    """
+    if obligations is None:
+        return ()
+    if isinstance(obligations, (BoundedObligation, Mapping)):
+        obligations = (obligations,)
+    out: list[BoundedObligation] = []
+    for obligation in obligations:
+        if isinstance(obligation, BoundedObligation):
+            out.append(obligation)
+        elif isinstance(obligation, Mapping):
+            out.append(BoundedObligation.from_dict(obligation))
+        else:
+            raise TypeError(
+                f"obligation must be a BoundedObligation or dict, got {type(obligation).__name__}"
+            )
+    return tuple(out)
+
+
 @dataclass
 class Decision:
     verdict: str
@@ -700,6 +857,12 @@ class Decision:
     quorum_required: int = 0
     quorum_met: int = 0
     actuator_interlock: str = "pass"   # pass | safe_mechanical_hold | normal_retract
+    # T-252: bounded obligations (clamps) a rule emitted on this decision.
+    # Empty everywhere the legacy engine ran; only a Permit carries one.
+    obligations: tuple[BoundedObligation, ...] = ()
+
+    def __post_init__(self) -> None:
+        self.obligations = normalize_obligations(self.obligations)
 
     @property
     def allowed(self) -> bool:
@@ -825,7 +988,7 @@ def manifest_status(
     return None
 
 
-def evaluate(
+def _evaluate_manifest(
     manifest: Manifest,
     action: Action,
     consents: Iterable[Consent] = (),
@@ -982,6 +1145,183 @@ def evaluate(
     return Decision(COMPLIANT, ["quorum_met"], QUORUM, len(yes_ring), actuator_interlock="pass")
 
 
+def _is_physical(manifest: Any, action: Any) -> bool:
+    try:
+        return (
+            getattr(manifest, "physical_envelope", None) is not None
+            or getattr(action, "physical_params", None) is not None
+        )
+    except Exception:  # noqa: BLE001 - a hostile object must not mask the hold
+        return False
+
+
+def evaluate(
+    manifest: Manifest,
+    action: Action,
+    consents: Iterable[Consent] = (),
+    signer: Signer | None = None,
+    now: float | None = None,
+    timed_out: bool = False,
+    ledger: "Ledger | None" = None,
+    round_nonce: str = "",
+    require_bound_consent: bool = True,
+    obligation: Any = None,
+) -> Decision:
+    """Decide one action against one manifest, fail closed (T-252).
+
+    Wraps ``_evaluate_manifest`` (the 15 normative rules, unchanged) with the
+    two paths the legacy engine lacked:
+
+    * any rule/attribute error while evaluating -- a non-numeric physical
+      parameter, a missing action field, a malformed exceptions cap -- is an
+      ``indeterminate`` decision (outcome REFUSED), never an exception
+      escaping to the caller and never a guessed verdict;
+    * `obligation` (a ``BoundedObligation`` or its dict form) is validated
+      and attached to a compliant decision, with a ``clamped_to_bound``
+      reason. An invalid obligation fails closed as ``indeterminate``
+      instead of riding on a Permit. On a deny/escalate the obligation is
+      not attached: a clamp bounds a permission, it does not create one.
+
+    Legacy behaviour is otherwise byte-identical: compliant / forbidden /
+    escalate verdicts, reasons and quorum fields are exactly as before.
+    """
+    try:
+        decision = _evaluate_manifest(
+            manifest, action, consents, signer=signer, now=now,
+            timed_out=timed_out, ledger=ledger, round_nonce=round_nonce,
+            require_bound_consent=require_bound_consent,
+        )
+    except Exception as exc:  # noqa: BLE001 - fail closed, do not propagate
+        hold = "safe_mechanical_hold" if _is_physical(manifest, action) else "pass"
+        return Decision(
+            INDETERMINATE,
+            [f"indeterminate:evaluation_error:{type(exc).__name__}"],
+            actuator_interlock=hold,
+        )
+    if obligation is not None and decision.allowed:
+        try:
+            bound = normalize_obligations(obligation)
+        except (TypeError, ValueError) as exc:
+            return Decision(
+                INDETERMINATE,
+                [f"indeterminate:invalid_obligation:{type(exc).__name__}"],
+                decision.quorum_required,
+                decision.quorum_met,
+                actuator_interlock=decision.actuator_interlock,
+            )
+        decision.obligations = decision.obligations + bound
+        if "clamped_to_bound" not in decision.reasons:
+            decision.reasons = [*decision.reasons, "clamped_to_bound"]
+    return decision
+
+
+# --------------------------------------------------------------------------
+# generic rule effects (T-252)
+# --------------------------------------------------------------------------
+# The manifest rules above always match something (``within_manifest`` is a
+# rule), so NOT_APPLICABLE cannot occur there without inventing semantics.
+# This is the ordered rule-effect engine where it can: effects are the legacy
+# ``allow`` / ``deny`` / ``require_approval``, first match wins, no match at
+# all is NOT_APPLICABLE, and a rule that errors or needs an attribute the
+# request does not carry is INDETERMINATE -- fail closed, never skipped.
+
+_RULE_EFFECTS = {
+    "allow": "allow", "permit": "allow", "permitted": "allow",
+    "deny": "deny", "forbid": "deny", "refuse": "deny", "refused": "deny",
+    "require_approval": "require_approval", "requireapproval": "require_approval",
+    "escalate": "require_approval", "escalated": "require_approval",
+}
+
+
+def _rule_field(rule: Any, key: str, default: Any = None) -> Any:
+    if isinstance(rule, Mapping):
+        return rule.get(key, default)
+    return getattr(rule, key, default)
+
+
+def _rule_matches(rule: Any, rule_id: str, attributes: Mapping[str, Any]) -> tuple[bool, str | None]:
+    """(matched, indeterminate_reason). Conditions first, then ``when``."""
+    conditions = _rule_field(rule, "conditions")
+    if conditions:
+        if not isinstance(conditions, Mapping):
+            return False, f"indeterminate:malformed_rule:{rule_id}"
+        for name, expected in conditions.items():
+            if name not in attributes:
+                return False, f"missing_attribute:{name}"
+            try:
+                matched = bool(expected(attributes[name])) if callable(expected) else attributes[name] == expected
+            except Exception as exc:  # noqa: BLE001 - a rule error is indeterminate
+                return False, f"indeterminate:rule_error:{rule_id}:{type(exc).__name__}"
+            if not matched:
+                return False, None
+    when = _rule_field(rule, "when")
+    if when is not None:
+        if not callable(when):
+            return False, f"indeterminate:malformed_rule:{rule_id}"
+        try:
+            if not when(attributes):
+                return False, None
+        except KeyError as exc:
+            missing = str(exc.args[0]) if exc.args else "unknown"
+            return False, f"missing_attribute:{missing}"
+        except Exception as exc:  # noqa: BLE001 - a rule error is indeterminate
+            return False, f"indeterminate:rule_error:{rule_id}:{type(exc).__name__}"
+    return True, None
+
+
+def evaluate_rules(rules: Iterable[Any], attributes: Mapping[str, Any] | None = None) -> Decision:
+    """Evaluate ordered allow/deny/require_approval rules against attributes.
+
+    Each rule is a mapping (or object) with ``effect`` plus optional ``id``,
+    ``conditions`` (attribute -> expected value or predicate), ``when``
+    (a callable over the attributes mapping), and ``obligation`` (a bounded
+    clamp, honoured only on an ``allow``). First matching rule wins -- list
+    deny rules first if a denial must beat an allow. Legacy effects map to
+    the legacy verdicts: allow -> compliant, deny -> forbidden,
+    require_approval -> escalate. No matching rule -> ``not_applicable``;
+    an unknown effect, a malformed rule, a missing attribute or a raising
+    condition -> ``indeterminate`` (fail closed, ``allowed`` is False).
+    """
+    if attributes is None:
+        attributes = {}
+    if not isinstance(attributes, Mapping):
+        return Decision(INDETERMINATE, ["indeterminate:invalid_attributes"])
+    for index, rule in enumerate(rules):
+        rule_id = str(_rule_field(rule, "id") or f"rule:{index}")
+        raw_effect = _rule_field(rule, "effect", _rule_field(rule, "verdict"))
+        effect_word = (
+            raw_effect.strip().lower().replace("-", "_").replace(" ", "_")
+            if isinstance(raw_effect, str) else ""
+        )
+        effect = _RULE_EFFECTS.get(effect_word)
+        if effect is None:
+            return Decision(INDETERMINATE, [f"indeterminate:unknown_rule_effect:{rule_id}"])
+        matched, error = _rule_matches(rule, rule_id, attributes)
+        if error is not None:
+            return Decision(INDETERMINATE, [error])
+        if not matched:
+            continue
+        if effect == "deny":
+            return Decision(FORBIDDEN, [f"rule_deny:{rule_id}"])
+        if effect == "require_approval":
+            return Decision(ESCALATE, [f"rule_require_approval:{rule_id}"])
+        obligations: tuple[BoundedObligation, ...] = ()
+        raw_obligation = _rule_field(rule, "obligation")
+        if raw_obligation is not None:
+            try:
+                obligations = normalize_obligations(raw_obligation)
+            except (TypeError, ValueError) as exc:
+                return Decision(
+                    INDETERMINATE,
+                    [f"indeterminate:invalid_obligation:{rule_id}:{type(exc).__name__}"],
+                )
+        reasons = [f"rule_allow:{rule_id}"]
+        if obligations:
+            reasons.append("clamped_to_bound")
+        return Decision(COMPLIANT, reasons, obligations=obligations)
+    return Decision(NOT_APPLICABLE, ["no_rule_matched"])
+
+
 # --------------------------------------------------------------------------
 # ledger
 # --------------------------------------------------------------------------
@@ -1042,6 +1382,11 @@ class Ledger:
             "declared_by": action.declared_by,
             "prev": self._head(),
         }
+        # T-252: a bounded clamp the decision carries is inside the hash.
+        # Absent when empty, so entries for legacy decisions keep exactly
+        # the bytes (and hashes) they always had.
+        if decision.obligations:
+            body["obligations"] = [o.to_dict() for o in decision.obligations]
         # Optional evidence fields. Absent for v0.1.x entries, which still vary
         # only by the fields they always had, so old chains keep verifying.
         for key, value in (extra or {}).items():

@@ -90,6 +90,9 @@ class DecideResult:
     # permission answer, e.g. AuthZEN, must key on outcome/verdict, never on
     # ``allowed`` alone). Empty means "derive from verdict + reasons".
     outcome: str = ""
+    # T-252: bounded clamp obligations (limit/consumed/remaining dicts) a
+    # rule emitted on a Permit. Empty on every legacy path.
+    obligations: tuple[dict[str, Any], ...] = ()
 
     def __post_init__(self) -> None:
         if not self.outcome:
@@ -98,6 +101,15 @@ class DecideResult:
             object.__setattr__(
                 self, "outcome", outcome_for_verdict(self.verdict, self.reasons)
             )
+        # Normalise obligation objects/dicts to plain dicts (the wire form),
+        # validating the bounds the same way the engine does.
+        from lokahi import normalize_obligations
+
+        object.__setattr__(
+            self,
+            "obligations",
+            tuple(o.to_dict() for o in normalize_obligations(self.obligations)),
+        )
 
     def to_dict(self) -> dict[str, Any]:
         """The semantic result, safe to serialise for a non-JSON-RPC surface."""
@@ -110,6 +122,7 @@ class DecideResult:
             "ledger_seq": self.ledger_seq,
             "ledger_hash": self.ledger_hash,
             "approval_status": self.approval_status,
+            "obligations": [dict(o) for o in self.obligations],
         }
 
     def to_xacml_response(
@@ -158,6 +171,11 @@ def tool_result(result: DecideResult) -> dict[str, Any]:
     re-parsing the human-readable marker.
     """
     data = result.data()
+    # T-252: a bounded clamp travels in _meta (and structuredContent on a
+    # Permit) so a client can enforce the bound, copied -- never mutating
+    # the gateway's receipt dict.
+    if result.obligations and isinstance(data, dict):
+        data = {**data, "obligations": [dict(o) for o in result.obligations]}
     if result.allowed:
         digest = result.action_digest or ""
         return {
@@ -245,6 +263,8 @@ def decide(gateway: "LokahiMCPGateway", request: DecideRequest) -> DecideResult:
         # Prefer the gateway's own outcome (T-164, in the receipt data);
         # __post_init__ derives it from verdict + reasons for older data.
         outcome=str(data.get("outcome") or ""),
+        # T-252: carry a clamp obligation the gateway/ledger recorded.
+        obligations=data.get("obligations") or meta.get("obligations") or (),
     )
 
 

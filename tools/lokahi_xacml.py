@@ -270,7 +270,18 @@ def _classify(verdict: Any, reasons: Any = ()) -> tuple[str, str, bool, str]:
     if outcome == OUTCOME_ALLOW:
         category = "clamped" if word in _CLAMPED_WORDS else "ok"
     elif outcome == OUTCOME_REFUSED:
-        category = "missing-attribute" if word in _ESCALATE_WORDS else "processing-error"
+        # T-252: an indeterminate for a missing attribute carries the
+        # missing-attribute status, distinct from a processing error.
+        reason_list = [reasons] if isinstance(reasons, str) else list(reasons or ())
+        missing = any(
+            isinstance(r, str) and r.strip().lower().startswith("missing_attribute")
+            for r in reason_list
+        )
+        category = (
+            "missing-attribute"
+            if word in _ESCALATE_WORDS or missing
+            else "processing-error"
+        )
     else:
         category = "ok"
     return decision, category, recognised, outcome
@@ -337,17 +348,38 @@ def _normalise_obligations(raw: Any, decision: str) -> list[dict[str, Any]]:
     if not isinstance(raw, (list, tuple)):
         return out
     for item in raw:
+        # T-252: core BoundedObligation objects (Decision.obligations) carry
+        # their bounds via to_dict(); serialise them like any mapping.
+        if not isinstance(item, (str, Mapping)) and callable(getattr(item, "to_dict", None)):
+            try:
+                item = item.to_dict()
+            except Exception:  # noqa: BLE001 - an unserialisable obligation is dropped, never guessed
+                continue
         if isinstance(item, str):
             obligation_id, fulfill_on, assignments = item, "", []
         elif _is_mapping(item):
             obligation_id = _text(_first(item, [(None, "id"), (None, "ObligationId"),
-                                                (None, "obligation_id"), (None, "name")]))
+                                                (None, "obligation_id"), (None, "name"),
+                                                (None, "kind")]))
             fulfill_on = _text(_first(item, [(None, "fulfill_on"), (None, "FulfillOn"),
                                              (None, "fulfill")]))
             assignments = _assignments(_first(item, [
                 (None, "attribute_assignments"), (None, "AttributeAssignment"),
                 (None, "assignments"), (None, "attributes"),
             ]))
+            if not assignments:
+                # A bounded clamp dict (kind/limit/consumed/remaining) has no
+                # explicit assignments: carry its bounds as assignments so
+                # the bound survives this translation instead of vanishing.
+                consumed_keys = {
+                    "id", "ObligationId", "obligation_id", "name", "fulfill_on",
+                    "FulfillOn", "fulfill", "attribute_assignments",
+                    "AttributeAssignment", "assignments", "attributes",
+                }
+                assignments = [
+                    {"attribute_id": str(k), "value": _json_safe(v)}
+                    for k, v in item.items() if k not in consumed_keys
+                ]
         else:
             continue
         if not obligation_id:
