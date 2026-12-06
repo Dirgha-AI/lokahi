@@ -33,6 +33,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from typing import Any, Optional
 
 import lokahi_authzen
+import lokahi_dak
 import lokahi_ops
 
 DEFAULT_PATH = "/mcp"
@@ -56,6 +57,13 @@ def make_handler(
     oauth_verifier=None,
     resource_metadata=None,
     approval_link_key: Optional[bytes] = None,
+    dak_pack=None,
+    dak_mode: str = "off",
+    dak_evaluator=None,
+    dak_fact_resolver=None,
+    dak_hmac_key: Optional[bytes] = None,
+    dak_signer=None,
+    dak_key_id: str = "dak-hmac-v1",
 ):
     """Build a request handler class bound to one gateway.
 
@@ -66,6 +74,24 @@ def make_handler(
 
     `bearer_tokens`, when set, is a static allowlist used only when no OAuth
     verifier is configured.
+
+    DAK hook (optional, off by default): supply `dak_pack` (a
+    `lokahi_dak.PolicyPack`) or a prebuilt `dak_evaluator`. With a pack,
+    `dak_mode="shadow"` (or the default `"off"` — configuring a pack means
+    shadow unless enforce is asked for) decides and logs without ever
+    changing a response; `dak_mode="enforce"` additionally replaces a
+    compliant `tools/call` response with a DAK refusal whenever the kernel
+    decision is not ALLOW. A prebuilt evaluator governs its own
+    shadow/enforce mode. `dak_fact_resolver`, when supplied, is the
+    instrumented-host extension point: it receives
+    `(message, consumer, gateway_decision)` and may return measured fact
+    overrides (`principal_kind`, `approval`, `residency`, `provenance`,
+    `args_schema_valid`, `tenant_id`, `tool_class`) that replace the hook's
+    conservative defaults; provenance accepted from anywhere else is `none`.
+    Receipts are issued only when `dak_hmac_key` is supplied (with an
+    optional Ed25519/HMAC `dak_signer`); otherwise evaluations are logged on
+    the evaluator/stats only. With no DAK configuration the transport
+    behaves exactly as before.
     """
     tokens = set(bearer_tokens or [])
     decision_lock = threading.Lock()
@@ -76,6 +102,89 @@ def make_handler(
     def bump(key: str) -> None:
         with stats_lock:
             stats[key] = stats.get(key, 0) + 1
+
+    # -- DAK hook wiring (inactive unless configured) -------------------
+    if dak_mode not in ("off", "shadow", "enforce"):
+        raise HttpTransportError(f"invalid dak_mode: {dak_mode!r}")
+    dak_active = dak_evaluator
+    dak_enforce = False
+    if dak_active is None and dak_pack is not None:
+        dak_enforce = dak_mode == "enforce"
+        dak_issuer = None
+        if dak_hmac_key is not None or dak_signer is not None:
+            if dak_hmac_key is None:
+                raise HttpTransportError(
+                    "dak_hmac_key is required when a dak_signer is configured "
+                    "(receipts commit redacted args under a keyed HMAC)"
+                )
+            dak_issuer = lokahi_dak.ReceiptIssuer(
+                hmac_key=dak_hmac_key, signer=dak_signer, key_id=dak_key_id
+            )
+        dak_active = lokahi_dak.DAKEvaluator(
+            dak_pack, shadow=not dak_enforce, issuer=dak_issuer
+        )
+    elif dak_active is not None:
+        dak_enforce = not dak_active.shadow
+    dak_pack_obj = getattr(dak_active, "pack", None) or dak_pack
+    if dak_fact_resolver is not None and not callable(dak_fact_resolver):
+        raise HttpTransportError("dak_fact_resolver must be callable")
+
+    def _dak_evaluate(message, consumer, decision):
+        """Evaluate DAK for a tools/call; None when inactive or not a tool call."""
+        if dak_active is None or dak_pack_obj is None:
+            return None
+        if not isinstance(message, dict) or message.get("method") != "tools/call":
+            return None
+        params = message.get("params") if isinstance(message.get("params"), dict) else {}
+        tool_name = params.get("name") if isinstance(params.get("name"), str) else None
+        arguments = params.get("arguments") if isinstance(params.get("arguments"), dict) else {}
+        facts = lokahi_dak.facts_from_gateway_decision(
+            tool_name=tool_name,
+            pack=dak_pack_obj,
+            gateway_allowed=bool(decision.allowed),
+            approval_status=decision.approval_status,
+            consumer=consumer,
+        )
+        if dak_fact_resolver is not None:
+            try:
+                overrides = dak_fact_resolver(message, consumer, decision) or {}
+            except Exception:  # noqa: BLE001 - enforce fails closed (500); shadow never breaks traffic
+                if dak_enforce:
+                    raise
+                bump("errors")
+                overrides = {}
+            if isinstance(overrides, dict):
+                allowed = {
+                    "tool_class", "principal_kind", "approval", "residency",
+                    "provenance", "args_schema_valid", "tenant_id",
+                }
+                applied = {k: str(v) for k, v in overrides.items() if k in allowed}
+                if applied:
+                    from dataclasses import replace as _dc_replace
+
+                    facts = _dc_replace(facts, **applied)
+        return dak_active.evaluate(facts, args=arguments, now=time.time())
+
+    def _dak_refusal_result(message, evaluation):
+        detail = evaluation.decision
+        text = f"LOKAHI_FORBIDDEN: dak_{detail.decision.lower()}:{detail.reason}"
+        receipt = evaluation.receipt or {}
+        return {
+            "jsonrpc": "2.0",
+            "id": message.get("id") if isinstance(message, dict) else None,
+            "result": {
+                "content": [{"type": "text", "text": text}],
+                "isError": True,
+                "_meta": {
+                    "lokahi": {
+                        "dak_decision": detail.to_dict(),
+                        "enforcement_result": evaluation.enforcement_result,
+                        "receipt_id": receipt.get("receipt_id"),
+                        "receipt_hash": receipt.get("hash"),
+                    }
+                },
+            },
+        }
 
     class Handler(BaseHTTPRequestHandler):
         server_version = "Lokahi/1.1"
@@ -422,19 +531,35 @@ def make_handler(
                                  "detail": "send one JSON-RPC message per request"})
                 return
 
+            dak_blocked = False
             try:
                 with decision_lock:
                     decision = lokahi_ops.decide(
                         gateway,
                         lokahi_ops.DecideRequest.from_rpc(message, consumer=consumer),
                     )
-                    result = lokahi_ops.jsonrpc_response(decision)
+                    # DAK hook: pre-response, tighten-only. Shadow logs a
+                    # would-block and changes nothing; enforce replaces a
+                    # compliant response with a refusal, never the reverse.
+                    dak_evaluation = _dak_evaluate(message, consumer, decision)
+                    if dak_evaluation is not None:
+                        bump("dak_evaluations")
+                        if dak_evaluation.would_block:
+                            bump("dak_would_block")
+                        if dak_enforce and dak_evaluation.would_block:
+                            bump("dak_enforced_blocks")
+                            dak_blocked = True
+                            result = _dak_refusal_result(message, dak_evaluation)
+                        else:
+                            result = lokahi_ops.jsonrpc_response(decision)
+                    else:
+                        result = lokahi_ops.jsonrpc_response(decision)
             except Exception as exc:  # noqa: BLE001 - the gateway already handles its own errors
                 bump("errors")
                 self._json(500, {"error": "gateway_failure", "detail": type(exc).__name__})
                 return
 
-            if not decision.allowed:
+            if dak_blocked or not decision.allowed:
                 bump("refusals")
             else:
                 bump("decisions")
@@ -460,6 +585,13 @@ def build_server(
     oauth_verifier=None,
     resource_metadata=None,
     approval_link_key: Optional[bytes] = None,
+    dak_pack=None,
+    dak_mode: str = "off",
+    dak_evaluator=None,
+    dak_fact_resolver=None,
+    dak_hmac_key: Optional[bytes] = None,
+    dak_signer=None,
+    dak_key_id: str = "dak-hmac-v1",
 ) -> ThreadingHTTPServer:
     """Create (but do not start) a Streamable HTTP server for `gateway`."""
     if not isinstance(port, int) or not (0 <= port < 65536):
@@ -471,6 +603,13 @@ def build_server(
         oauth_verifier=oauth_verifier,
         resource_metadata=resource_metadata,
         approval_link_key=approval_link_key,
+        dak_pack=dak_pack,
+        dak_mode=dak_mode,
+        dak_evaluator=dak_evaluator,
+        dak_fact_resolver=dak_fact_resolver,
+        dak_hmac_key=dak_hmac_key,
+        dak_signer=dak_signer,
+        dak_key_id=dak_key_id,
     )
     server = ThreadingHTTPServer((host, port), handler)
     server.daemon_threads = True
@@ -487,6 +626,13 @@ def serve(
     oauth_verifier=None,
     resource_metadata=None,
     approval_link_key: Optional[bytes] = None,
+    dak_pack=None,
+    dak_mode: str = "off",
+    dak_evaluator=None,
+    dak_fact_resolver=None,
+    dak_hmac_key: Optional[bytes] = None,
+    dak_signer=None,
+    dak_key_id: str = "dak-hmac-v1",
 ) -> None:
     """Run until interrupted."""
     server = build_server(
@@ -498,6 +644,13 @@ def serve(
         oauth_verifier=oauth_verifier,
         resource_metadata=resource_metadata,
         approval_link_key=approval_link_key,
+        dak_pack=dak_pack,
+        dak_mode=dak_mode,
+        dak_evaluator=dak_evaluator,
+        dak_fact_resolver=dak_fact_resolver,
+        dak_hmac_key=dak_hmac_key,
+        dak_signer=dak_signer,
+        dak_key_id=dak_key_id,
     )
     try:
         print(f"lokahi: listening on http://{host}:{port}{path}", flush=True)
