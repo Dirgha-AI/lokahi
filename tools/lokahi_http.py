@@ -33,6 +33,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from typing import Any, Optional
 
 import lokahi_authzen
+import lokahi_authzen_console
 import lokahi_dak
 import lokahi_decision_log_ui
 import lokahi_ops
@@ -68,6 +69,7 @@ def make_handler(
     dak_hmac_key: Optional[bytes] = None,
     dak_signer=None,
     dak_key_id: str = "dak-hmac-v1",
+    authzen_console_enabled: bool = True,
     receipt_viewer_enabled: bool = True,
     receipt_viewer_keys=None,
     receipt_viewer_hmac_key=None,
@@ -111,6 +113,13 @@ def make_handler(
     `receipt_viewer_validators` for evidence packs). Keys are never taken
     from the bundle. Set `receipt_viewer_enabled=False` to refuse the
     routes with 404.
+
+    AuthZEN console (optional, on by default): `GET
+    /authzen-console` (see `lokahi_authzen_console`) renders the
+    evaluation console that composes an AuthZEN request in the browser
+    and POSTs it to the evaluation endpoint above. It is gated by the
+    same `_auth_consumer` check as the decision log and receipt viewer;
+    set `authzen_console_enabled=False` to refuse the route with 404.
     """
     tokens = set(bearer_tokens or [])
     decision_lock = threading.Lock()
@@ -560,6 +569,20 @@ def make_handler(
                     return
                 self._send(200, page.encode("utf-8"), "text/html; charset=utf-8")
                 return
+            if authzen_console_enabled and self.path.split("?", 1)[0] == lokahi_authzen_console.AUTHZEN_CONSOLE_PATH:
+                _consumer, auth_headers, auth_error, auth_status = self._auth_consumer()
+                if auth_status is not None:
+                    self._json(auth_status, auth_error or {"error": "unauthorized"},
+                               extra_headers=auth_headers)
+                    return
+                try:
+                    page = lokahi_authzen_console.render_authzen_console_html()
+                except Exception:  # noqa: BLE001 - a broken page renders an error, never a fake page
+                    bump("errors")
+                    self._json(500, {"error": "authzen_console_unavailable"})
+                    return
+                self._send(200, page.encode("utf-8"), "text/html; charset=utf-8")
+                return
             if receipt_viewer_enabled and self.path.split("?", 1)[0] == lokahi_receipt_viewer.RECEIPT_VIEWER_PATH:
                 _consumer, auth_headers, auth_error, auth_status = self._auth_consumer()
                 if auth_status is not None:
@@ -818,6 +841,7 @@ def build_server(
     dak_hmac_key: Optional[bytes] = None,
     dak_signer=None,
     dak_key_id: str = "dak-hmac-v1",
+    authzen_console_enabled: bool = True,
     receipt_viewer_enabled: bool = True,
     receipt_viewer_keys=None,
     receipt_viewer_hmac_key=None,
@@ -843,6 +867,7 @@ def build_server(
         dak_hmac_key=dak_hmac_key,
         dak_signer=dak_signer,
         dak_key_id=dak_key_id,
+        authzen_console_enabled=authzen_console_enabled,
         receipt_viewer_enabled=receipt_viewer_enabled,
         receipt_viewer_keys=receipt_viewer_keys,
         receipt_viewer_hmac_key=receipt_viewer_hmac_key,
@@ -873,6 +898,7 @@ def serve(
     dak_hmac_key: Optional[bytes] = None,
     dak_signer=None,
     dak_key_id: str = "dak-hmac-v1",
+    authzen_console_enabled: bool = True,
     receipt_viewer_enabled: bool = True,
     receipt_viewer_keys=None,
     receipt_viewer_hmac_key=None,
@@ -898,6 +924,7 @@ def serve(
         dak_hmac_key=dak_hmac_key,
         dak_signer=dak_signer,
         dak_key_id=dak_key_id,
+        authzen_console_enabled=authzen_console_enabled,
         receipt_viewer_enabled=receipt_viewer_enabled,
         receipt_viewer_keys=receipt_viewer_keys,
         receipt_viewer_hmac_key=receipt_viewer_hmac_key,
