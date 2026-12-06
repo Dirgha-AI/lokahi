@@ -13,6 +13,14 @@ These entries remove no refusal: both changes only refuse more.
   A ledger that fails verification refuses startup rather than truncating.
   Prefix truncation of the file is still undetectable without an external
   anchor (tracked separately as signed checkpoint anchoring).
+- Verifiable Runtime Benchmark (T-316): `benchmarks/verifiable_runtime_bench.py`
+  measures overspend-blocked, tamper detection (edit/reorder/delete plus
+  checkpoint-anchored truncation), approval-timeout fail-closed,
+  kill-switch refusal latency, and unmeasurable-amount refusal through the
+  gateway surface; dated/versioned results (commit, Python, per-task
+  pass+timing) land in `benchmarks/results/verifiable_runtime_bench.{json,md}`.
+  Standalone by design — conformance pins the contract, the bench records
+  quotable numbers.
 - Signed checkpoint anchoring (T-322): `lokahi_checkpoint.py` creates and
   verifies signed head-hash checkpoints (HMAC `Signer` or Ed25519 when
   supplied, over the canonical checkpoint body) meant to be stored outside
