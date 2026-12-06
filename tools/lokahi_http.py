@@ -34,6 +34,7 @@ from typing import Any, Optional
 
 import lokahi_authzen
 import lokahi_dak
+import lokahi_decision_log_ui
 import lokahi_ops
 
 DEFAULT_PATH = "/mcp"
@@ -57,6 +58,7 @@ def make_handler(
     oauth_verifier=None,
     resource_metadata=None,
     approval_link_key: Optional[bytes] = None,
+    decision_log_enabled: bool = True,
     dak_pack=None,
     dak_mode: str = "off",
     dak_evaluator=None,
@@ -185,6 +187,21 @@ def make_handler(
                 },
             },
         }
+
+    def _decision_log_rows() -> list[dict]:
+        """Ledger rows for GET /decisions, chain-checked (see the UI module)."""
+        policy_version = ""
+        if dak_pack_obj is not None:
+            policy_version = str(getattr(dak_pack_obj, "version", "") or "")
+        if not policy_version:
+            manifest = getattr(gateway, "manifest", None)
+            policy_version = str(getattr(manifest, "policy_version", "") or "")
+        ledger = getattr(gateway, "ledger", None)
+        if ledger is None:
+            return []
+        return lokahi_decision_log_ui.rows_from_ledger(
+            ledger, default_policy_version=policy_version
+        )
 
     class Handler(BaseHTTPRequestHandler):
         server_version = "Lokahi/1.1"
@@ -373,6 +390,20 @@ def make_handler(
                     "<code>{\"token\": \"...\", \"approval\": {...}}</code></p>"
                     "</body>"
                 )
+                self._send(200, page.encode("utf-8"), "text/html; charset=utf-8")
+                return
+            if decision_log_enabled and self.path.split("?", 1)[0] == lokahi_decision_log_ui.DECISIONS_PATH:
+                _consumer, auth_headers, auth_error, auth_status = self._auth_consumer()
+                if auth_status is not None:
+                    self._json(auth_status, auth_error or {"error": "unauthorized"},
+                               extra_headers=auth_headers)
+                    return
+                try:
+                    page = lokahi_decision_log_ui.render_decision_log_html(_decision_log_rows())
+                except Exception:  # noqa: BLE001 - a broken log renders an error, never a fake page
+                    bump("errors")
+                    self._json(500, {"error": "decision_log_unavailable"})
+                    return
                 self._send(200, page.encode("utf-8"), "text/html; charset=utf-8")
                 return
             if self.path == path:
@@ -585,6 +616,7 @@ def build_server(
     oauth_verifier=None,
     resource_metadata=None,
     approval_link_key: Optional[bytes] = None,
+    decision_log_enabled: bool = True,
     dak_pack=None,
     dak_mode: str = "off",
     dak_evaluator=None,
@@ -603,6 +635,7 @@ def build_server(
         oauth_verifier=oauth_verifier,
         resource_metadata=resource_metadata,
         approval_link_key=approval_link_key,
+        decision_log_enabled=decision_log_enabled,
         dak_pack=dak_pack,
         dak_mode=dak_mode,
         dak_evaluator=dak_evaluator,
@@ -626,6 +659,7 @@ def serve(
     oauth_verifier=None,
     resource_metadata=None,
     approval_link_key: Optional[bytes] = None,
+    decision_log_enabled: bool = True,
     dak_pack=None,
     dak_mode: str = "off",
     dak_evaluator=None,
@@ -644,6 +678,7 @@ def serve(
         oauth_verifier=oauth_verifier,
         resource_metadata=resource_metadata,
         approval_link_key=approval_link_key,
+        decision_log_enabled=decision_log_enabled,
         dak_pack=dak_pack,
         dak_mode=dak_mode,
         dak_evaluator=dak_evaluator,
