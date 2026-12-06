@@ -13,6 +13,12 @@ These entries remove no refusal: both changes only refuse more.
   A ledger that fails verification refuses startup rather than truncating.
   Prefix truncation of the file is still undetectable without an external
   anchor (tracked separately as signed checkpoint anchoring).
+- Signed checkpoint anchoring (T-322): `lokahi_checkpoint.py` creates and
+  verifies signed head-hash checkpoints (HMAC `Signer` or Ed25519 when
+  supplied, over the canonical checkpoint body) meant to be stored outside
+  the ledger directory. Verification separates current / stale-but-valid /
+  truncated / head-mismatch, so tail truncation of the ledger file and
+  rehashed rewrites are detected against the anchor.
 - Evidence exporter v2 (T-314): range packs for ledger seq A..B
   (`lokahi_evidence.py build-range`/`verify-range`) reusing the per-decision
   pack checks per entry, ZIP bundles (`export`/`verify-zip`) with a signed

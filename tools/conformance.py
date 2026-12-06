@@ -371,6 +371,19 @@ def run_in_process(suite: Suite) -> None:
     suite.check("tampered range entry is detected", lambda: not verify_range_evidence(
         tampered_range, manifest_key=MANIFEST_KEY.decode()).ok)
 
+    from lokahi_checkpoint import build_checkpoint, verify_checkpoint
+
+    checkpoint = build_checkpoint(
+        gw_ledger.ledger.entries, manifest.node, signer, ts=NOW
+    )
+    suite.check("signed checkpoint verifies against the chain tail", lambda: verify_checkpoint(
+        checkpoint, gw_ledger.ledger.entries, key=MANIFEST_KEY.decode()).ok)
+    truncated = gw_ledger.ledger.entries[:-1]
+    suite.check("tail truncation is detected against a checkpoint", lambda: (
+        truncated
+        and verify_checkpoint(checkpoint, truncated, key=MANIFEST_KEY.decode()).status == "truncated"
+    ))
+
     # --- stateful sequence dimension (M2-temporal) ------------------------
     from lokahi_temporal import TemporalLedger
 

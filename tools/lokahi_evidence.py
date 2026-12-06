@@ -476,7 +476,7 @@ def build_range_evidence(
                 "that signing keys belong to distinct people (R3 attestation)",
                 "that a tool server described its schema truthfully at call time",
                 "anything about entries outside the exported range, beyond the anchor link",
-                "that the source ledger file was not truncated below from_seq (needs an external checkpoint)",
+                "that the source ledger file was not truncated below from_seq (anchor the tail with a signed checkpoint — see lokahi_checkpoint.py — stored outside the ledger directory)",
             ],
         },
     }
