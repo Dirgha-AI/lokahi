@@ -37,6 +37,20 @@ missing, non-numeric, non-finite, negative or boolean amount, an unreadable
 timestamp, or a prior in-scope decision whose amount was never recorded. "I
 could not measure this" is never reported as "this is fine".
 
+Outcome vocabulary (T-164): the verdict words above are the legacy surface
+(the gateway and ``replay()`` key on them, unchanged), but every verdict now
+also carries an ``outcome`` -- ALLOW, FORBIDDEN (a policy said no),
+REFUSED (permission could not be established; fail closed) or
+NOT_APPLICABLE (no rule matched) -- following XACML 3.0's Permit / Deny /
+Indeterminate / NotApplicable, with Indeterminate ("could not determine")
+as the prior art for REFUSED. Here the split is: cap/collisions exceeded
+(``sequence_cap_exceeded``, ``sequence_calls_exceeded``) are FORBIDDEN --
+the signed budget said no -- while the unmeasurable family
+(``sequence_amount_unmeasurable``, ``sequence_history_unmeasurable``,
+``sequence_time_unmeasurable``) is REFUSED: nobody said no, the dimension
+could not measure the call. An out-of-scope tool (or no sequence config)
+is NOT_APPLICABLE rather than the legacy all-clear ALLOW.
+
 Adoption note (POLICY.md, integrate-first): `cedar-policy` (Apache-2.0) is the
 right per-request policy engine and is already tracked for export under R1-23,
 but it is stateless by design and cannot close this gap. `limits` (MIT) is a
@@ -61,6 +75,8 @@ import math
 from dataclasses import dataclass, field
 from decimal import Decimal, InvalidOperation
 from typing import Any, Iterable, Mapping
+
+from lokahi import OUTCOME_NOT_APPLICABLE, outcome_for_verdict
 
 ALLOW = "ALLOW"
 CLAMPED = "CLAMPED"
@@ -230,14 +246,26 @@ class TemporalVerdict:
     remaining_after: dict[str, float] = field(default_factory=dict)
     calls_before: int = 0
     max_calls: int | None = None
+    # False only for the out-of-scope all-clear path (all_clear): the legacy
+    # verdict there is ALLOW ("nothing to object to"), but no sequence rule
+    # was consulted at all -- T-164 spells that NOT_APPLICABLE.
+    applicable: bool = True
 
     @property
     def allowed(self) -> bool:
         return self.verdict in (ALLOW, CLAMPED)
 
+    @property
+    def outcome(self) -> str:
+        """T-164 outcome for this verdict (see the module docstring)."""
+        if not self.applicable:
+            return OUTCOME_NOT_APPLICABLE
+        return outcome_for_verdict(self.verdict, self.reasons)
+
     def to_dict(self) -> dict[str, Any]:
         return {
             "verdict": self.verdict,
+            "outcome": self.outcome,
             "reasons": list(self.reasons),
             "amount_arg": self.amount_arg,
             "window_seconds": self.window_seconds,
@@ -250,9 +278,17 @@ class TemporalVerdict:
         }
 
     def ledger_record(self) -> dict[str, Any]:
-        """The subset written into the hash chain, with no redundant labels."""
+        """The subset written into the hash chain.
+
+        ``outcome`` (T-164) is not redundant: it is the only place the
+        record separates a budget that said no (FORBIDDEN) from a budget
+        that could not be measured (REFUSED) behind the one legacy
+        FORBIDDEN verdict. ``replay()`` keys on ``verdict`` as before and
+        ignores the extra field.
+        """
         return {
             "verdict": self.verdict,
+            "outcome": self.outcome,
             "window_seconds": self.window_seconds,
             "amount_arg": self.amount_arg,
             "requested": dict(self.requested),
@@ -265,11 +301,19 @@ class TemporalVerdict:
 
     @classmethod
     def all_clear(cls, config: TemporalConfig | None = None) -> "TemporalVerdict":
+        """No sequence rule consulted (no config, or the tool is out of scope).
+
+        The legacy verdict stays ALLOW for existing consumers (the gateway
+        only calls ``admit`` in-scope anyway); the T-164 outcome is
+        NOT_APPLICABLE, so no reader can mistake "not my department" for
+        "fits the budget".
+        """
         return cls(
             verdict=ALLOW,
             reasons=[],
             amount_arg=getattr(config, "amount_arg", None),
             window_seconds=getattr(config, "window_seconds", DEFAULT_WINDOW_SECONDS),
+            applicable=False,
         )
 
 

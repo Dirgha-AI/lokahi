@@ -49,6 +49,15 @@ The dimension uses the gate's three words:
 | `CLAMPED` | The action is executable only at a lower amount. The receipt carries `sequence.requested`, `sequence.executed`, and a rewritten `forwarded_request`; the caller MUST execute that request, not the original. |
 | `FORBIDDEN` | No part of the action fits (`sequence_cap_exceeded`, `sequence_calls_exceeded`), the amount is not measurable (`sequence_amount_unmeasurable`), or the ledger cannot answer (`sequence_history_unmeasurable`, `sequence_time_unmeasurable`). |
 
+Each verdict also carries a T-164 `outcome` (the verdict words are unchanged
+for the gateway and `replay()`): cap/call excess is **FORBIDDEN** — the signed
+budget said no — while the unmeasurable family is **REFUSED** — permission
+could not be established because the amount, history or clock could not be
+measured (XACML 3.0's Indeterminate is the prior art for that refusal). An
+out-of-scope tool, or no `sequence` config at all, is **NOT_APPLICABLE**,
+not an allow. `outcome` is recorded beside `verdict` in the ledger's
+`sequence` record.
+
 Refusals do not spend budget. Only a `compliant` ledger entry with a
 `sequence` record counts toward the window. A decision that was escalated and
 never approved spends nothing.

@@ -82,6 +82,20 @@ Two clarifications the table needs:
 - **`principal_kind` has no precedence step in v0.1.** It participates in
   extraction coverage and step-1 unknown handling only.
 
+**Outcomes (T-164).** The `ALLOW` / `ESCALATE` / `REFUSE` decisions above are
+unchanged, but every decision also carries an additive `outcome` —
+`ALLOW`, `FORBIDDEN` (a policy said no), `REFUSED` (permission could not be
+established; fail closed) or `NOT_APPLICABLE` (no rule matched) — following
+XACML 3.0's Permit / Deny / Indeterminate / NotApplicable, where
+Indeterminate ("could not determine") is the prior art for `REFUSED`. Step 1
+(unknown fact, unmeasurable schema), step 3 (money without verified
+approval), the step-4/5 escalations and the expired-bundle /
+expired-approval monitors are `REFUSED`; the deny-list, non-allowlisted
+`code_exec`, egress-residency and flood-budget refusals are `FORBIDDEN`;
+`ALLOW` (including the capped money clamp) is `ALLOW`. The embedded XACML
+view renders `REFUSED` as Indeterminate, never as Deny, and carries the same
+word as `lokahi_outcome`.
+
 ## Monitor predicates (tighten-only)
 
 Monitors raise a floor under the PDP decision; they can never loosen it

@@ -685,6 +685,10 @@ class LokahiMCPGateway:
             append_ledger_line(self.ledger_path, entry)
         data: dict[str, Any] = {
             "verdict": decision.verdict,
+            # T-164: additive outcome next to the legacy verdict -- REFUSED
+            # (could not establish permission) stays distinguishable from
+            # FORBIDDEN (a policy said no) for every consumer of this record.
+            "outcome": decision.outcome,
             "reasons": decision.reasons,
             "quorum_required": decision.quorum_required,
             "quorum_met": decision.quorum_met,

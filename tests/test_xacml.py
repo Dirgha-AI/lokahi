@@ -32,7 +32,7 @@ KEY = b"xacml-test-manifest-key-0123456789"
 HMAC_KEY = b"xacml-test-hmac-key-0123456789"
 BASE_NOW = 1_700_000_000.0
 
-SHAPE_KEYS = {"decision", "determining_policies", "obligations", "advice", "status", "policy_version"}
+SHAPE_KEYS = {"decision", "lokahi_outcome", "determining_policies", "obligations", "advice", "status", "policy_version"}
 
 
 def pack_data(**overrides):
@@ -116,12 +116,19 @@ class TestVerdictMapping(unittest.TestCase):
                 self.assertIn(True, values)
 
     def test_deny_words(self):
-        for word in ("forbidden", "forbid", "refuse", "refused", "deny", "denied",
-                     "block", "blocked", "reject", "rejected", "REFUSE", "FORBIDDEN"):
+        # T-164: bare refuse/refused words left this list -- without reasons
+        # they are REFUSED/Indeterminate (see test_outcome_vocabulary.py);
+        # with a concrete deny reason they are Deny again.
+        for word in ("forbidden", "forbid", "deny", "denied",
+                     "block", "blocked", "reject", "rejected", "FORBIDDEN"):
             with self.subTest(word=word):
                 out = xacml.decision_to_xacml({"verdict": word, "reasons": ["no"]})
                 self.assertEqual(out["decision"], "Deny")
                 self.assertEqual(out["status"]["code"], xacml.STATUS_OK)
+        out = xacml.decision_to_xacml(
+            {"verdict": "REFUSE", "reasons": ["tool_on_pack_deny_list"]})
+        self.assertEqual(out["decision"], "Deny")
+        self.assertEqual(out["lokahi_outcome"], "FORBIDDEN")
 
     def test_escalate_is_indeterminate_missing_attribute(self):
         for word in ("escalate", "escalated", "pending", "ESCALATE"):
@@ -268,8 +275,15 @@ class TestRealDecisionShapes(unittest.TestCase):
     def test_engine_decision_object(self):
         self.assertEqual(
             xacml.decision_to_xacml(EngineDecision("compliant", ["within_manifest"]))["decision"], "Permit")
-        self.assertEqual(
-            xacml.decision_to_xacml(EngineDecision("forbidden", ["unsigned_manifest"]))["decision"], "Deny")
+        # T-164: an unsigned manifest is not a policy denial -- there is no
+        # established policy to apply -- so it is REFUSED/Indeterminate, not
+        # Deny. (Pre-T-164 this asserted Deny; the legacy verdict word is
+        # still "forbidden" on the Decision itself.)
+        unsigned = EngineDecision("forbidden", ["unsigned_manifest"])
+        self.assertEqual(unsigned.verdict, "forbidden")
+        out = xacml.decision_to_xacml(unsigned)
+        self.assertEqual(out["decision"], "Indeterminate")
+        self.assertEqual(out["lokahi_outcome"], "REFUSED")
         escalated = xacml.decision_to_xacml(EngineDecision("escalate", ["insufficient_disjoint_consent"]))
         self.assertEqual(escalated["decision"], "Indeterminate")
 

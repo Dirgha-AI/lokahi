@@ -11,10 +11,21 @@ The row answers, in plain text (never colour alone):
 plus the verdict, the policy version and the receipt id/state.
 
 Verdicts use the UI vocabulary ``ALLOW`` / ``CLAMPED`` / ``FORBIDDEN`` /
-``UNMEASURABLE``. Engine verdicts map onto it fail-closed: anything this
-module does not recognise -- including engine ``escalate`` (no decision yet),
-missing values and malformed rows -- renders as ``UNMEASURABLE``, never as
-``ALLOW``.
+``REFUSED`` / ``NOT_APPLICABLE`` / ``UNMEASURABLE``. Engine verdicts map onto
+it fail-closed: anything this module does not recognise, and missing values
+or malformed rows, render as ``UNMEASURABLE``, never as ``ALLOW``.
+
+Outcome vocabulary (T-164): ``REFUSED`` and ``NOT_APPLICABLE`` join the
+display set -- and every row also carries the core ``outcome`` -- following
+XACML 3.0's Permit / Deny / Indeterminate / NotApplicable with Indeterminate
+("could not determine") as the prior art for REFUSED. ``FORBIDDEN`` means a
+policy said no; ``REFUSED`` means permission could not be established
+(engine ``escalate``, a ``refuse`` whose reasons are unknown/unmeasurable
+facts, an unsigned manifest) and the gate failed closed -- it is never
+reported as ``FORBIDDEN``. ``NOT_APPLICABLE`` means no rule matched
+(passthrough). ``UNMEASURABLE`` keeps its narrower UI meaning: the row
+carried no readable verdict at all. The older four labels are unchanged
+for the rows they always described.
 
 Receipt state is derived, not decorated:
 
@@ -37,13 +48,23 @@ import html
 from datetime import datetime, timezone
 from typing import Any, Iterable, Mapping, Optional
 
+from lokahi import OUTCOME_FORBIDDEN as _CORE_FORBIDDEN
+from lokahi import OUTCOME_NOT_APPLICABLE as _CORE_NOT_APPLICABLE
+from lokahi import OUTCOME_REFUSED as _CORE_REFUSED
+from lokahi import outcome_for_verdict
+
 DECISIONS_PATH = "/decisions"
 
 VERDICT_ALLOW = "ALLOW"
 VERDICT_CLAMPED = "CLAMPED"
 VERDICT_FORBIDDEN = "FORBIDDEN"
+VERDICT_REFUSED = "REFUSED"
+VERDICT_NOT_APPLICABLE = "NOT_APPLICABLE"
 VERDICT_UNMEASURABLE = "UNMEASURABLE"
-VERDICTS = (VERDICT_ALLOW, VERDICT_CLAMPED, VERDICT_FORBIDDEN, VERDICT_UNMEASURABLE)
+VERDICTS = (
+    VERDICT_ALLOW, VERDICT_CLAMPED, VERDICT_FORBIDDEN,
+    VERDICT_REFUSED, VERDICT_NOT_APPLICABLE, VERDICT_UNMEASURABLE,
+)
 
 RECEIPT_RECORDED = "recorded"
 RECEIPT_VERIFIED = "verified"
@@ -53,27 +74,61 @@ RECEIPT_STATES = (RECEIPT_RECORDED, RECEIPT_VERIFIED, RECEIPT_MISSING)
 _ALLOW_WORDS = {"allow", "allowed", "compliant", "permit", "permitted", "pass"}
 _CLAMPED_WORDS = {"clamped", "clamp", "clamped_allowed", "compliant_clamped"}
 _FORBIDDEN_WORDS = {
-    "forbidden", "forbid", "refuse", "refused", "deny", "denied",
+    "forbidden", "forbid", "deny", "denied",
     "block", "blocked", "reject", "rejected",
 }
+# Recognised could-not-establish words. ``unmeasurable`` is deliberately not
+# here: it is this UI's own label for a row with no readable verdict, and
+# re-normalising such a row must stay UNMEASURABLE (idempotence).
+_REFUSED_WORDS = {
+    "escalate", "escalated", "pending", "indeterminate", "unknown", "error",
+    "refuse", "refused",
+}
+_RECOGNISED_WORDS = (
+    _ALLOW_WORDS | _CLAMPED_WORDS | _FORBIDDEN_WORDS | _REFUSED_WORDS
+    | {"passthrough", "pass_through", "not_applicable", "notapplicable",
+       "no_policy_matched", "na"}
+)
 
 # Nested containers searched (in this order) after the top-level object.
 _CONTAINERS = ("extra", "receipt", "policy", "subject", "sequence", "decision_detail")
 
 
-def normalize_verdict(value: Any) -> str:
-    """Map any engine/source verdict onto the four UI verdicts, fail-closed."""
+def normalize_verdict(value: Any, reasons: Any = ()) -> str:
+    """Map any engine/source verdict onto the UI verdicts, fail-closed.
+
+    Reason-aware (T-164): pass the row's reasons when known so a
+    deny-shaped verdict whose reasons say permission could not be
+    established (unsigned manifest, unknown fact, unmeasurable amount)
+    renders ``REFUSED``, not ``FORBIDDEN`` -- and a ``REFUSE`` carrying a
+    concrete deny reason (deny-list hit, cap exceeded) still renders
+    ``FORBIDDEN``. Unrecognised words and unreadable rows stay
+    ``UNMEASURABLE``; recognised could-not-establish verdicts (escalate,
+    pending, indeterminate, unknown, error, bare refuse) are ``REFUSED``.
+    Never renders a could-not-establish verdict as ``ALLOW``.
+    """
     if not isinstance(value, str):
         return VERDICT_UNMEASURABLE
     word = value.strip().lower().replace("-", "_").replace(" ", "_")
-    if word in _ALLOW_WORDS:
-        return VERDICT_ALLOW
+    if not word:
+        return VERDICT_UNMEASURABLE
     if word in _CLAMPED_WORDS:
         return VERDICT_CLAMPED
-    if word in _FORBIDDEN_WORDS:
+    if word in _ALLOW_WORDS:
+        return VERDICT_ALLOW
+    if word == "unmeasurable":
+        return VERDICT_UNMEASURABLE
+    # Core classification (single source with the engine/XACML): passthrough
+    # family -> NOT_APPLICABLE; explicit denial -> FORBIDDEN; could-not-
+    # establish -> REFUSED, but only for recognised verdict words -- for
+    # garbage the row simply has no readable verdict (UNMEASURABLE).
+    outcome = outcome_for_verdict(value, reasons)
+    if outcome == _CORE_NOT_APPLICABLE:
+        return VERDICT_NOT_APPLICABLE
+    if outcome == _CORE_FORBIDDEN:
         return VERDICT_FORBIDDEN
-    # escalate/pending (no decision yet), unknown, errors, and anything
-    # unrecognised: we could not measure a verdict. Never render as ALLOW.
+    if word in _RECOGNISED_WORDS:
+        return VERDICT_REFUSED
     return VERDICT_UNMEASURABLE
 
 
@@ -226,6 +281,7 @@ def normalize_row(
         return {
             "time": "unknown", "principal": "unknown", "action": "unknown",
             "resource": "unknown", "verdict": VERDICT_UNMEASURABLE,
+            "outcome": _CORE_REFUSED,
             "policy_version": _text(default_policy_version) or "unknown",
             "receipt_id": "", "receipt_state": RECEIPT_MISSING, "reasons": [],
         }
@@ -245,6 +301,7 @@ def normalize_row(
     resource = _field(entry, (
         "resource", "resource_id", "resourceId", "target", "object", "destination",
     )) or _resource_fallback(entry)
+    source_verdict = _source_verdict(entry)
     return {
         "time": _format_time(_first(entry, [(None, k) for k in (
             "time", "ts", "timestamp", "decided_at", "created_at", "occurred_at",
@@ -257,7 +314,11 @@ def normalize_row(
             "action", "tool", "tool_name", "name", "method", "operation",
         )) or "unknown",
         "resource": resource or "unknown",
-        "verdict": normalize_verdict(_source_verdict(entry)),
+        "verdict": normalize_verdict(source_verdict, reasons),
+        # T-164 core outcome (ALLOW / FORBIDDEN / REFUSED / NOT_APPLICABLE),
+        # additive next to the display verdict. Idempotent: a normalised
+        # row's own verdict re-classifies to the same outcome.
+        "outcome": outcome_for_verdict(source_verdict, reasons),
         "policy_version": policy_version or "unknown",
         "receipt_id": receipt_id_for(entry),
         "receipt_state": receipt_state_for(entry, chain_verified=chain_verified),
@@ -323,7 +384,8 @@ _STYLE = (
     "th,td{border:1px solid #999;padding:.4rem .6rem;text-align:left;vertical-align:top}"
     ".verdict{font-weight:700}"
     ".verdict-allow{color:#146c2e}.verdict-clamped{color:#7a5200}"
-    ".verdict-forbidden{color:#a11}.verdict-unmeasurable{color:#555}"
+    ".verdict-forbidden{color:#a11}.verdict-refused{color:#93370d}"
+    ".verdict-not_applicable{color:#555}.verdict-unmeasurable{color:#555}"
     ".reasons{display:block;font-weight:400;color:#555}"
     "code{word-break:break-all}"
 )

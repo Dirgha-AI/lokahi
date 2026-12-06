@@ -11,6 +11,7 @@ profile the rest of the Lokahi wire surfaces use::
 
     {
       "decision": "Permit" | "Deny" | "Indeterminate" | "NotApplicable",
+      "lokahi_outcome": "ALLOW" | "FORBIDDEN" | "REFUSED" | "NOT_APPLICABLE",
       "determining_policies": [
         {"policy_id": str, "policy_version": str,
          "policy_issuer": str, "policy_digest": str}
@@ -29,14 +30,19 @@ profile the rest of the Lokahi wire surfaces use::
     }
 
 Verdict mapping (fail-closed; anything unrecognised is Indeterminate, never
-Permit):
+Permit). The mapping is reason-aware: the legacy verdict word alone cannot
+tell "a policy said no" from "permission could not be established", so the
+decision's reasons refine it (see ``lokahi.outcome_for_verdict``):
 
     compliant / allow / allowed / permit / pass        -> Permit   (status ok)
     clamped / clamped_allowed / compliant_clamped      -> Permit   (status ok,
                                       advice notes the clamp; a DAK clamp
                                       already carries its obligation)
-    forbidden / forbid / refuse / refused / deny /
-      denied / block / blocked / reject / rejected     -> Deny     (status ok)
+    forbidden / forbid / deny / denied / block /
+      blocked / reject / rejected, and refuse-shaped
+      verdicts carrying a concrete deny reason (a
+      deny-list hit, a cap exceeded, egress residency
+      denied)                                          -> Deny     (status ok)
     escalate / escalated / pending                     -> Indeterminate
                                       (status missing-attribute: the decision
                                       is held pending approval/consent)
@@ -44,8 +50,27 @@ Permit):
                                       (status ok, no determining policies:
                                       the gateway made no policy decision)
     indeterminate / unmeasurable / unknown / error,
-      missing or unrecognised verdicts                 -> Indeterminate
+      bare refuse/refused with no deny reason,
+      deny-shaped verdicts whose reasons say permission
+      could not be established (unsigned/unverifiable
+      manifest, unmeasurable amount, unknown fact,
+      unverified approval), missing or unrecognised
+      verdicts                                         -> Indeterminate
                                       (status processing-error)
+
+Prior art (T-164): the four-valued result is XACML 3.0's own -- Permit,
+Deny, Indeterminate, NotApplicable -- where Indeterminate is a first-class
+answer meaning the PDP could not determine a decision (an error occurred
+determining it, or a required attribute was missing), explicitly distinct
+from Deny. Lokahi's refusal vocabulary revives that distinction in its own
+words: ``lokahi_outcome`` rides next to ``decision`` on every document --
+ALLOW for Permit, FORBIDDEN for Deny (a policy said no), REFUSED for
+Indeterminate (we could not establish permission and failed closed), and
+NOT_APPLICABLE for NotApplicable (no rule matched). AuthzForce, the
+surviving open-source XACML implementation (GPL-3.0, interop only), keeps
+the XACML side of that vocabulary alive; this module cites the words for
+interop and implements the mapping itself. Documents issued before T-164
+lack ``lokahi_outcome`` and re-serialise with it derived from ``decision``.
 
 Accepted sources are duck-typed, mirroring the shapes the codebase already
 serialises: ``lokahi.Decision``, ``lokahi_ops.DecideResult`` (or its
@@ -74,13 +99,22 @@ from __future__ import annotations
 import math
 from typing import Any, Iterable, Mapping, Optional
 
+from lokahi import (
+    OUTCOME_ALLOW,
+    OUTCOME_FORBIDDEN,
+    OUTCOME_NOT_APPLICABLE,
+    OUTCOME_REFUSED,
+    outcome_for_verdict,
+)
+
 __all__ = [
     "PERMIT", "DENY", "INDETERMINATE", "NOT_APPLICABLE",
     "XACML_DECISIONS",
     "STATUS_OK", "STATUS_SYNTAX_ERROR", "STATUS_PROCESSING_ERROR",
     "STATUS_MISSING_ATTRIBUTE",
+    "LOKAHI_OUTCOMES",
     "decision_to_xacml", "to_xacml_response", "receipt_to_xacml",
-    "xacml_decision_for_verdict",
+    "xacml_decision_for_verdict", "lokahi_outcome_for_verdict",
 ]
 
 PERMIT = "Permit"
@@ -88,6 +122,16 @@ DENY = "Deny"
 INDETERMINATE = "Indeterminate"
 NOT_APPLICABLE = "NotApplicable"
 XACML_DECISIONS = (PERMIT, DENY, INDETERMINATE, NOT_APPLICABLE)
+
+LOKAHI_OUTCOMES = (OUTCOME_ALLOW, OUTCOME_FORBIDDEN, OUTCOME_REFUSED, OUTCOME_NOT_APPLICABLE)
+
+_OUTCOME_TO_XACML = {
+    OUTCOME_ALLOW: PERMIT,
+    OUTCOME_FORBIDDEN: DENY,
+    OUTCOME_REFUSED: INDETERMINATE,
+    OUTCOME_NOT_APPLICABLE: NOT_APPLICABLE,
+}
+_XACML_TO_OUTCOME = {decision: outcome for outcome, decision in _OUTCOME_TO_XACML.items()}
 
 STATUS_OK = "urn:oasis:names:tc:xacml:1.0:status:ok"
 STATUS_SYNTAX_ERROR = "urn:oasis:names:tc:xacml:1.0:status:syntax-error"
@@ -202,31 +246,52 @@ def _word(value: Any) -> str:
     return value.strip().lower().replace("-", "_").replace(" ", "_")
 
 
-def _classify(verdict: Any) -> tuple[str, str, bool]:
-    """Return (xacml decision, category, recognised) for a raw verdict."""
+def _classify(verdict: Any, reasons: Any = ()) -> tuple[str, str, bool, str]:
+    """Return (xacml decision, category, recognised, lokahi outcome).
+
+    The outcome comes from ``lokahi.outcome_for_verdict`` so the XACML
+    decision and the Lokahi word on the same document can never disagree:
+    ALLOW -> Permit, FORBIDDEN -> Deny, REFUSED -> Indeterminate,
+    NOT_APPLICABLE -> NotApplicable. ``_DENY_WORDS`` above keeps
+    ``refuse``/``refused`` in the recognised set; whether such a verdict is
+    a Deny or an Indeterminate is settled by its reasons, not the word.
+    """
+    outcome = outcome_for_verdict(verdict, reasons)
+    decision = _OUTCOME_TO_XACML[outcome]
     if isinstance(verdict, bool):
-        return (PERMIT if verdict else DENY), "ok", True
+        category = "processing-error" if outcome == OUTCOME_REFUSED else "ok"
+        return decision, category, True, outcome
     word = _word(verdict)
-    if not word:
-        return INDETERMINATE, "processing-error", False
-    if word in _PERMIT_WORDS:
-        return PERMIT, "ok", True
-    if word in _CLAMPED_WORDS:
-        return PERMIT, "clamped", True
-    if word in _DENY_WORDS:
-        return DENY, "ok", True
-    if word in _ESCALATE_WORDS:
-        return INDETERMINATE, "missing-attribute", True
-    if word in _NOT_APPLICABLE_WORDS:
-        return NOT_APPLICABLE, "ok", True
-    if word in _INDETERMINATE_WORDS:
-        return INDETERMINATE, "processing-error", True
-    return INDETERMINATE, "processing-error", False
+    recognised = bool(word) and (
+        word in _PERMIT_WORDS or word in _CLAMPED_WORDS or word in _DENY_WORDS
+        or word in _ESCALATE_WORDS or word in _NOT_APPLICABLE_WORDS
+        or word in _INDETERMINATE_WORDS
+    )
+    if outcome == OUTCOME_ALLOW:
+        category = "clamped" if word in _CLAMPED_WORDS else "ok"
+    elif outcome == OUTCOME_REFUSED:
+        category = "missing-attribute" if word in _ESCALATE_WORDS else "processing-error"
+    else:
+        category = "ok"
+    return decision, category, recognised, outcome
 
 
-def xacml_decision_for_verdict(verdict: Any) -> str:
-    """Map one raw Lokahi verdict word/value onto an XACML Decision."""
-    return _classify(verdict)[0]
+def xacml_decision_for_verdict(verdict: Any, reasons: Any = ()) -> str:
+    """Map one raw Lokahi verdict word/value onto an XACML Decision.
+
+    Pass ``reasons`` (the decision's reason list) whenever they are known:
+    a bare ``refuse``/``forbidden`` word cannot distinguish a policy denial
+    from a fail-closed refusal, and guessing wrong would report a REFUSED
+    as a Deny. ``decision_to_xacml`` always classifies reason-aware.
+    """
+    return _classify(verdict, reasons)[0]
+
+
+def lokahi_outcome_for_verdict(verdict: Any, reasons: Any = ()) -> str:
+    """Lokahi's own outcome word (ALLOW / FORBIDDEN / REFUSED /
+    NOT_APPLICABLE) for one raw verdict -- T-164's vocabulary, re-exported
+    here so a consumer serialising to XACML reads one module."""
+    return outcome_for_verdict(verdict, reasons)
 
 
 def _status_for(category: str, reasons: list[str], original: str) -> dict[str, Any]:
@@ -415,7 +480,7 @@ def _from_canonical(
 ) -> dict[str, Any]:
     capitalised = "Decision" in doc and "decision" not in doc
     raw_decision = doc.get("Decision") if capitalised else doc.get("decision")
-    decision, _category, _recognised = _classify(raw_decision)
+    decision, _category, _recognised, _outcome = _classify(raw_decision)
     # _classify title-cases via the word sets; preserve exact XACML spelling.
     word = _word(raw_decision)
     decision = {
@@ -449,6 +514,9 @@ def _from_canonical(
     )
     return {
         "decision": decision,
+        # Derived from the (preserved) XACML decision so the two words can
+        # never disagree; pre-T-164 documents gain the field here.
+        "lokahi_outcome": _XACML_TO_OUTCOME[decision],
         "determining_policies": determining,
         "obligations": obligations,
         "advice": advice,
@@ -536,8 +604,9 @@ def decision_to_xacml(
     `source` may be any shape listed in the module docstring. The keyword
     arguments override the corresponding derived fields (``None`` means
     derive from the source). The result always carries exactly the keys
-    ``decision``, ``determining_policies``, ``obligations``, ``advice``,
-    ``status`` and ``policy_version``, and re-serialising it is a no-op.
+    ``decision``, ``lokahi_outcome``, ``determining_policies``,
+    ``obligations``, ``advice``, ``status`` and ``policy_version``, and
+    re-serialising it is a no-op.
     """
     canonical = _canonical_candidate(source)
     if canonical is not None:
@@ -571,10 +640,13 @@ def decision_to_xacml(
             allowed = getattr(source, "allowed", None)
             if allowed is True:
                 raw_verdict = PERMIT
-    decision, category, recognised = _classify(raw_verdict)
+    # Reasons first: they refine a deny-shaped verdict into FORBIDDEN
+    # (a rule said no) vs REFUSED/Indeterminate (permission could not be
+    # established) -- the T-164 separation this module exists to preserve.
+    reasons = _reasons_from(source)
+    decision, category, recognised, outcome = _classify(raw_verdict, reasons)
     clamped = category == "clamped"
     original = raw_verdict if isinstance(raw_verdict, str) and raw_verdict.strip() else ""
-    reasons = _reasons_from(source)
     version = _policy_version_from(source, policy_version)
 
     if determining_policies is not None:
@@ -639,6 +711,7 @@ def decision_to_xacml(
 
     return {
         "decision": decision,
+        "lokahi_outcome": outcome,
         "determining_policies": determining,
         "obligations": final_obligations,
         "advice": final_advice,

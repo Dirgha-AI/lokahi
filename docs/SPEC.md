@@ -67,6 +67,21 @@ Global AI safety frameworks frequently exhibit *contextual blindness* when deplo
 2. **Collective Restraint Veto (`Rule 13: suspended_by_ring`):** Any two distinct, non-conflicted operators voting `"no"` immediately freeze an irreversible or emergency-declared action, overriding unilateral urgency.
 3. ***Ahimsa* Timeout Refusal (`Rule 14: non_response`):** If a deliberation window expires (`timed_out == True`) before three distinct, non-equivocating operators affirmatively vote `"yes"`, the gateway must return `forbidden` with reason `non_response`. Silence is never interpreted as consent.
 
+### 2.2 Outcome vocabulary (T-164)
+
+The verdict words in §2 (`compliant` / `escalate` / `forbidden`) are the legacy surface and do not change. Every decision additionally classifies into one of four *outcomes* — `ALLOW`, `FORBIDDEN`, `REFUSED`, `NOT_APPLICABLE` — derived from the verdict **plus its reasons** by `lokahi.outcome_for_verdict`:
+
+| Outcome | Meaning | XACML 3.0 |
+|---|---|---|
+| `ALLOW` | Permission established (`compliant`, clamped allows) | Permit |
+| `FORBIDDEN` | A policy said no: an applicable rule denied the call | Deny |
+| `REFUSED` | Permission could not be established (error, unknown/unmeasurable input, pending escalation, no established policy) and the gate failed closed — never reported as `FORBIDDEN` | Indeterminate |
+| `NOT_APPLICABLE` | No rule matched; no policy decision was made (passthrough). Never an `ALLOW` | NotApplicable |
+
+XACML 3.0's Indeterminate — a first-class "the PDP could not determine a decision" — is the prior art for `REFUSED`; AuthzForce (GPL-3.0, interop only) is the surviving implementation of that vocabulary. Reason decides the split inside the legacy `forbidden` word: `unsigned_manifest`, `unverifiable_manifest`, `expired_manifest`, `non_response`, `physical_without_envelope` and every `*_unmeasurable` reason are `REFUSED`, while `forbidden_target:*`, `feature_out_of_manifest:*`, `residency_violation:*`, `suspended_by_ring` and caps exceeded are `FORBIDDEN` (the full reason bases are listed in `lokahi.py`). The fifteen rules above are unchanged — Rule 14's `non_response` keeps verdict `forbidden` and gains outcome `REFUSED`.
+
+Ledger entries written from T-164 carry `outcome` inside the hash beside `verdict`; older entries lack it, derive it on read, and verify exactly as written (§4). The XACML-shaped view (`lokahi_xacml`) carries the same pair as `decision` + `lokahi_outcome`.
+
 ## 3. Quorum, Equivocation, and Disjointness
 
 - **Quorum Requirement:** Three distinct operators with disjoint control (`QUORUM = 3`).
@@ -149,8 +164,8 @@ $2,000 actions:
 
 Each decision commits to the previous entry's SHA-256 hash:
 ```
-seq, ts, node, requester, tool, verdict, reasons,
-quorum_required, quorum_met, prev, hash
+seq, ts, node, requester, tool, verdict, outcome (T-164; absent on older
+entries), reasons, quorum_required, quorum_met, prev, hash
 ```
 `hash = sha256(canonical(entry without hash))`. Any retroactive edit, deletion, or reordering breaks the chain from that index onward.
 

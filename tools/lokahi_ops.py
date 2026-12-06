@@ -82,12 +82,29 @@ class DecideResult:
     ledger_hash: str
     approval_status: str
     response: dict[str, Any]
+    # T-164 outcome (ALLOW / FORBIDDEN / REFUSED / NOT_APPLICABLE): the
+    # additive separation of "a policy said no" from "permission could not
+    # be established" and from "no rule matched". ``verdict`` and ``allowed``
+    # keep their exact legacy meanings (a passthrough result still carries
+    # allowed=True with verdict PASSTHROUGH -- consumers that render a
+    # permission answer, e.g. AuthZEN, must key on outcome/verdict, never on
+    # ``allowed`` alone). Empty means "derive from verdict + reasons".
+    outcome: str = ""
+
+    def __post_init__(self) -> None:
+        if not self.outcome:
+            from lokahi import outcome_for_verdict
+
+            object.__setattr__(
+                self, "outcome", outcome_for_verdict(self.verdict, self.reasons)
+            )
 
     def to_dict(self) -> dict[str, Any]:
         """The semantic result, safe to serialise for a non-JSON-RPC surface."""
         return {
             "allowed": self.allowed,
             "verdict": self.verdict,
+            "outcome": self.outcome,
             "reasons": list(self.reasons),
             "action_digest": self.action_digest,
             "ledger_seq": self.ledger_seq,
@@ -193,6 +210,10 @@ def decide(gateway: "LokahiMCPGateway", request: DecideRequest) -> DecideResult:
     response = gateway.intercept(message, now=request.now, consumer=request.consumer)
 
     if response.get("passthrough"):
+        # No policy decision was made for this call. Legacy ``allowed=True``
+        # is the transport's "forward untouched" flag, not a permission; the
+        # outcome says so plainly (T-164) so no consumer can read a
+        # NOT_APPLICABLE as an ALLOW.
         return DecideResult(
             allowed=True,
             verdict=PASSTHROUGH,
@@ -202,6 +223,7 @@ def decide(gateway: "LokahiMCPGateway", request: DecideRequest) -> DecideResult:
             ledger_hash="",
             approval_status="not_requested",
             response=response,
+            outcome="NOT_APPLICABLE",
         )
 
     if response.get("allowed"):
@@ -220,6 +242,9 @@ def decide(gateway: "LokahiMCPGateway", request: DecideRequest) -> DecideResult:
         ledger_hash=str(data.get("ledger_hash") or ""),
         approval_status=str(meta.get("approval_status") or "not_requested"),
         response=response,
+        # Prefer the gateway's own outcome (T-164, in the receipt data);
+        # __post_init__ derives it from verdict + reasons for older data.
+        outcome=str(data.get("outcome") or ""),
     )
 
 

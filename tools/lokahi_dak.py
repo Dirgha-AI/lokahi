@@ -15,6 +15,20 @@ structured host asserts. A caller that cannot supply a measured fact supplies
 Standard library only. Digests and signatures use RFC 8785 canonical JSON
 JCS (``lokahi.canonical_jcs``, canon version 2) so a verifier outside Python
 can reproduce them.
+
+Outcome vocabulary (T-164): the legacy ``ALLOW`` / ``ESCALATE`` / ``REFUSE``
+decisions are unchanged, but every decision also carries an additive
+``outcome`` in Lokahi's four-valued words -- ALLOW, FORBIDDEN (a policy said
+no), REFUSED (permission could not be established; fail closed) and
+NOT_APPLICABLE (no rule matched) -- following XACML 3.0's Permit / Deny /
+Indeterminate / NotApplicable, where Indeterminate is the first-class
+"could not determine" answer this gate acts on as a refusal. In this kernel
+the step decides the outcome: step 1 (unknown fact / unmeasurable schema),
+step 3 (money without verified approval), step 4/5 escalations and the
+expired-bundle / expired-approval monitors are REFUSED; the deny-list,
+non-allowlisted ``code_exec``, egress-residency and flood-budget refusals
+are FORBIDDEN; ALLOW (including the money clamp) is ALLOW. The XACML view
+(``lokahi_xacml``) renders REFUSED as Indeterminate, never as Deny.
 """
 from __future__ import annotations
 
@@ -27,7 +41,7 @@ from dataclasses import dataclass, field, replace
 from datetime import datetime
 from typing import Any, Callable, Mapping, Optional
 
-from lokahi import Signer, canonical_jcs
+from lokahi import Signer, canonical_jcs, outcome_for_verdict
 from lokahi_xacml import decision_to_xacml
 
 # ---------------------------------------------------------------------------
@@ -301,9 +315,21 @@ class Decision:
     decided_by: str = "pdp"
     advisor_status: str = ADVISOR_STATUS
 
+    @property
+    def outcome(self) -> str:
+        """T-164 outcome (ALLOW / FORBIDDEN / REFUSED / NOT_APPLICABLE).
+
+        Derived from the legacy decision word plus its reasons, so a
+        step-1 REFUSE (unknown fact: permission could not be established)
+        reads REFUSED while a deny-list REFUSE reads FORBIDDEN (a policy
+        said no) -- the distinction the single REFUSE word used to collapse.
+        """
+        return outcome_for_verdict(self.decision, self.reasons)
+
     def to_dict(self) -> dict[str, Any]:
         return {
             "decision": self.decision,
+            "outcome": self.outcome,
             "reason": self.reason,
             "reasons": list(self.reasons),
             "step": self.step,
@@ -705,6 +731,9 @@ class ReceiptIssuer:
             "monitor_digest": hashlib.sha256(canonical_jcs(monitor_verdict.to_dict())).hexdigest(),
             "advisor_status": ADVISOR_STATUS,
             "decision": decision.decision,
+            # T-164: additive outcome next to the legacy decision word, inside
+            # the signed body. Pre-T-164 receipts lack it and verify as before.
+            "outcome": decision.outcome,
             "decision_detail": decision.to_dict(),
             "obligations": list(decision.obligations),
             "enforcement_result": enforcement_result,
@@ -985,6 +1014,7 @@ class EvaluationResult:
 
     def to_dict(self) -> dict[str, Any]:
         return {
+            "outcome": self.decision.outcome,
             "decision_detail": self.decision.to_dict(),
             "monitor": self.monitor.to_dict(),
             "shadow": self.shadow,
@@ -1099,13 +1129,24 @@ class DAKEvaluator:
 
     def would_block_stats(self) -> dict[str, Any]:
         by_decision = {"ALLOW": 0, "ESCALATE": 0, "REFUSE": 0}
+        by_outcome = {"ALLOW": 0, "FORBIDDEN": 0, "REFUSED": 0, "NOT_APPLICABLE": 0}
         would_block = 0
         for entry in self.log:
-            decision = entry["decision_detail"]["decision"]
+            detail = entry["decision_detail"]
+            decision = detail["decision"]
             by_decision[decision] = by_decision.get(decision, 0) + 1
+            outcome = detail.get("outcome") or outcome_for_verdict(
+                decision, detail.get("reasons") or ()
+            )
+            by_outcome[outcome] = by_outcome.get(outcome, 0) + 1
             if entry["would_block"]:
                 would_block += 1
-        return {"evaluations": len(self.log), "by_decision": by_decision, "would_block": would_block}
+        return {
+            "evaluations": len(self.log),
+            "by_decision": by_decision,
+            "by_outcome": by_outcome,
+            "would_block": would_block,
+        }
 
 
 # ---------------------------------------------------------------------------

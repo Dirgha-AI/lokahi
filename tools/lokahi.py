@@ -31,6 +31,11 @@ Design constraints, stated because they are the design:
    stateful `Ledger` history) fail closed (`exception_rate_exceeded`).
 8. Votes are bound to one action (v0.1.3). By default a consent only counts if it
    carries the digest of the exact (manifest, action, round) it approves.
+9. Outcomes are four-valued (T-164). Every decision also classifies as ALLOW /
+   FORBIDDEN (a policy said no) / REFUSED (permission could not be established;
+   fail closed) / NOT_APPLICABLE (no rule matched), following XACML 3.0's
+   Permit / Deny / Indeterminate / NotApplicable. The legacy verdict words are
+   unchanged; ``outcome_for_verdict`` derives the rest from verdict + reasons.
 """
 from __future__ import annotations
 
@@ -49,6 +54,161 @@ __version__ = "1.3.3"
 COMPLIANT = "compliant"
 ESCALATE = "escalate"
 FORBIDDEN = "forbidden"
+
+# --------------------------------------------------------------------------
+# Outcome vocabulary (T-164)
+# --------------------------------------------------------------------------
+# The legacy verdict words above (``compliant`` / ``escalate`` / ``forbidden``)
+# stay exactly as they are: ledger entries, receipts and every consumer built
+# on them keep working unchanged. The *outcome* is an additive classification
+# of the same decision in Lokahi's own four-valued vocabulary:
+#
+#     ALLOW            permission was established (legacy: compliant, clamped)
+#     FORBIDDEN        a policy said no (an applicable rule denied the call)
+#     REFUSED          permission could not be established -- error, unknown
+#                      or unmeasurable input, an escalation still pending, or
+#                      no established policy to apply -- and the gate failed
+#                      closed. A refusal is not a policy denial: nobody said
+#                      no, the gate could not say yes.
+#     NOT_APPLICABLE   no rule matched / no policy decision was made
+#                      (legacy: passthrough)
+#
+# This is not a new invention. It is XACML 3.0's four-valued response
+# (Permit / Deny / Indeterminate / NotApplicable) in Lokahi's words, with
+# Indeterminate -- the PDP could not determine an answer, e.g. because of a
+# processing error or a missing attribute -- renamed REFUSED because in this
+# gate every Indeterminate is acted on as a refusal: the call does not go
+# through. Deny maps to FORBIDDEN, Permit to ALLOW and NotApplicable stays
+# NOT_APPLICABLE. AuthzForce, the surviving open-source XACML implementation
+# (GPL-3.0, interop only), keeps that vocabulary alive; we revive the words,
+# not the code. See ``lokahi_xacml`` for the wire mapping and
+# ``outcome_for_verdict`` for the classification rules.
+OUTCOME_ALLOW = "ALLOW"
+OUTCOME_FORBIDDEN = "FORBIDDEN"
+OUTCOME_REFUSED = "REFUSED"
+OUTCOME_NOT_APPLICABLE = "NOT_APPLICABLE"
+OUTCOMES = (OUTCOME_ALLOW, OUTCOME_FORBIDDEN, OUTCOME_REFUSED, OUTCOME_NOT_APPLICABLE)
+
+_ALLOW_WORDS = frozenset({
+    "compliant", "allow", "allowed", "permit", "permitted", "pass",
+    "clamped", "clamp", "clamped_allowed", "compliant_clamped", "clamped_permit",
+})
+_NOT_APPLICABLE_WORDS = frozenset({
+    "passthrough", "pass_through", "not_applicable", "notapplicable",
+    "no_policy_matched", "na",
+})
+_ESCALATE_WORDS = frozenset({"escalate", "escalated", "pending"})
+# The indeterminate family is unambiguous: whatever the reasons say, these
+# words mean the decision could not be made. Only the DAK-era ``refuse`` /
+# ``refused`` words are ambiguous (a step-1 REFUSE and a deny-list REFUSE
+# share the word), so only they are refined by their reasons.
+_INDETERMINATE_WORDS = frozenset({"indeterminate", "unmeasurable", "unknown", "error"})
+_REFUSE_WORDS = frozenset({"refuse", "refused"})
+_FORBIDDEN_WORDS = frozenset({
+    "forbidden", "forbid", "deny", "denied", "block", "blocked",
+    "reject", "rejected",
+})
+
+# Reason bases (text before the first ":") that mean permission could not be
+# established, whatever the legacy verdict word says. These are the reasons
+# the collapse used to hide inside ``forbidden``: no established policy to
+# apply (unsigned/unverifiable/expired manifest, unreadable sequence
+# section), no bound that could be checked (physical action, unmetered
+# sequence amount/history/time), consent or approval not established
+# (silence is not consent, an escalation is not permission), and unmeasured
+# inputs (the DAK step-1 and monitor vocabulary lives here too).
+_REFUSED_REASON_BASES = frozenset({
+    "unsigned_manifest", "unverifiable_manifest", "expired_manifest",
+    "invalid_sequence_policy", "physical_without_envelope",
+    "non_response", "insufficient_disjoint_consent",
+    "args_schema_unknown", "args_schema_invalid", "unknown_fact",
+    "money_approval_not_verified", "write_irreversible_approval_not_verified",
+    "provenance_none_for_non_read_tool",
+    "policy_bundle_expired", "approval_expired_at_execution",
+    "secure_state_active",
+})
+
+
+def _is_refused_reason(reason: Any) -> bool:
+    if not isinstance(reason, str):
+        return False
+    text = reason.strip().lower()
+    if not text:
+        return False
+    if text.split(":", 1)[0] in _REFUSED_REASON_BASES:
+        return True
+    # sequence_amount_unmeasurable:<arg> and friends: the amount, history or
+    # clock the budget needed could not be measured at all.
+    return "_unmeasurable" in text
+
+
+def _reason_list(reasons: Any) -> list:
+    if reasons is None:
+        return []
+    if isinstance(reasons, str):
+        return [reasons] if reasons else []
+    if isinstance(reasons, (list, tuple)):
+        return list(reasons)
+    return [reasons]
+
+
+def outcome_for_verdict(verdict: Any, reasons: Any = ()) -> str:
+    """Classify a legacy verdict (plus its reasons) into the outcome vocabulary.
+
+    Pure and fail-closed: anything missing, unrecognised or non-string is
+    REFUSED, never ALLOW. Classification is reason-aware because the legacy
+    words collapse three different situations into one:
+
+    * a deny-shaped verdict (``forbidden``, ``deny``, DAK ``REFUSE`` ...) with
+      a could-not-establish reason (see ``_REFUSED_REASON_BASES``) is REFUSED,
+      not FORBIDDEN -- e.g. an unsigned manifest never said no to the action;
+      there was no established policy to apply;
+    * a deny-shaped verdict with a concrete deny reason (a deny-list hit, a
+      cap exceeded, a barred target) is FORBIDDEN -- a rule matched and said no;
+    * a bare ``refuse``/``refused`` with no reasons at all is REFUSED: the
+      word alone cannot tell a denial from an unable-to-decide, and the
+      unable-to-decide reading is the fail-closed one;
+    * ``escalate``/``pending`` is REFUSED (permission not yet established);
+      the legacy verdict keeps saying ``escalate`` so callers can still tell
+      "held for approval" from "failed closed for good";
+    * ``passthrough`` and friends are NOT_APPLICABLE: no policy decision was
+      made for this call. NOT_APPLICABLE is not ALLOW -- see ``lokahi_ops``
+      and the AuthZEN adapter, which both refuse to render it as permission;
+    * clamped verdicts are ALLOW (permission established at a reduced
+      amount); the legacy verdict word keeps the clamp visible.
+
+    A bare bool keeps its legacy reading (``True`` permission, ``False`` a
+    PDP denial) unless its reasons say permission could not be established.
+    """
+    reason_list = _reason_list(reasons)
+    refused_reason = any(_is_refused_reason(r) for r in reason_list)
+    if isinstance(verdict, bool):
+        if verdict:
+            return OUTCOME_ALLOW
+        return OUTCOME_REFUSED if refused_reason else OUTCOME_FORBIDDEN
+    if not isinstance(verdict, str):
+        return OUTCOME_REFUSED
+    word = verdict.strip().lower().replace("-", "_").replace(" ", "_")
+    if not word:
+        return OUTCOME_REFUSED
+    if word in _ALLOW_WORDS:
+        return OUTCOME_ALLOW
+    if word in _NOT_APPLICABLE_WORDS:
+        return OUTCOME_NOT_APPLICABLE
+    if word in _ESCALATE_WORDS:
+        return OUTCOME_REFUSED
+    if word in _FORBIDDEN_WORDS:
+        return OUTCOME_REFUSED if refused_reason else OUTCOME_FORBIDDEN
+    if word in _INDETERMINATE_WORDS:
+        return OUTCOME_REFUSED
+    if word in _REFUSE_WORDS:
+        if refused_reason:
+            return OUTCOME_REFUSED
+        # A concrete, non-refusal reason (deny-list, cap exceeded, egress
+        # residency denied ...) means a rule fired: that is FORBIDDEN. No
+        # reasons at all keeps the fail-closed REFUSED reading.
+        return OUTCOME_FORBIDDEN if reason_list else OUTCOME_REFUSED
+    return OUTCOME_REFUSED
 
 # A quorum is met by distinct operators with disjoint control.
 QUORUM = 3
@@ -545,6 +705,13 @@ class Decision:
     def allowed(self) -> bool:
         return self.verdict == COMPLIANT
 
+    @property
+    def outcome(self) -> str:
+        """The T-164 outcome of this decision (ALLOW / FORBIDDEN / REFUSED /
+        NOT_APPLICABLE), derived from the legacy verdict and its reasons.
+        ``verdict`` keeps its exact legacy meaning for existing consumers."""
+        return outcome_for_verdict(self.verdict, self.reasons)
+
 
 # --------------------------------------------------------------------------
 # evaluation (15 normative rules + Kinetic Ahimsa envelope checks)
@@ -862,6 +1029,13 @@ class Ledger:
             "requester": action.requester,
             "tool": action.tool,
             "verdict": decision.verdict,
+            # T-164: the outcome separates REFUSED (permission could not be
+            # established) from FORBIDDEN (a policy said no) inside the one
+            # legacy verdict word. New entries carry it inside the hash;
+            # pre-T-164 entries lack it, derive it on read via
+            # outcome_for_verdict(entry["verdict"], entry["reasons"]), and
+            # still verify exactly as written.
+            "outcome": decision.outcome,
             "reasons": decision.reasons,
             "quorum_required": decision.quorum_required,
             "quorum_met": decision.quorum_met,

@@ -114,6 +114,46 @@ a re-arm request. It does not pretend WebAuthn is implemented where it is not.
 
 ---
 
+## 4a. Four outcomes: allowed, forbidden, refused, not applicable
+
+A gate that can only say "no" forces three different stories into one word.
+Since T-164 every decision also carries one of four outcomes, in Lokahi's own
+vocabulary:
+
+| Outcome | Meaning | Legacy verdict words it refines |
+|---|---|---|
+| `ALLOW` | Permission was established (a clamp is `ALLOW` at a reduced amount; the legacy word keeps the clamp visible) | `compliant`, `ALLOW`, `CLAMPED` |
+| `FORBIDDEN` | **A policy said no** — an applicable rule denied the call (barred target, deny-list, cap exceeded, residency denied) | `forbidden` with a deny reason |
+| `REFUSED` | **Permission could not be established** — error, unknown or unmeasurable input, an escalation still pending, no established policy to apply — and the gate failed closed | `escalate`, `forbidden` with an unmeasurable/unverifiable reason, DAK step-1 `REFUSE` |
+| `NOT_APPLICABLE` | **No rule matched** — no policy decision was made for this call | `passthrough` |
+
+`REFUSED` is not a polite spelling of `FORBIDDEN`: nobody said no, the gate
+could not say yes. An unsigned manifest, an unmeasurable spend amount and a
+pending consent round are refusals; a deny-listed tool is forbidden. The
+distinction matters to whoever acts on the answer — a refusal sends you to
+fix measurement, identity or approvals; a forbidden sends you to change the
+request or the policy. And `NOT_APPLICABLE` is not a quiet `ALLOW`: the
+AuthZEN adapter, for example, renders both `REFUSED` and `NOT_APPLICABLE`
+as a fail-closed `false`, distinguishable only in the context's `outcome`
+field (and its embedded XACML view).
+
+This is XACML 3.0's four-valued response — Permit, Deny, **Indeterminate**,
+NotApplicable — revived in Lokahi's words, with Indeterminate ("the PDP could
+not determine a decision") as the prior art for `REFUSED`. AuthzForce, the
+surviving open-source XACML implementation (GPL-3.0, interop only), keeps
+that vocabulary alive; we cite the words for interop, not the code. On the
+wire, every XACML-shaped document therefore carries both: `decision`
+(XACML's word) and `lokahi_outcome` (ours), always in agreement.
+
+The legacy verdict fields (`compliant` / `escalate` / `forbidden`, DAK
+`ALLOW` / `ESCALATE` / `REFUSE`, the UI's four labels) are unchanged — the
+outcome is derived from verdict **plus reasons** by
+`lokahi.outcome_for_verdict`, appears additively on new ledger entries,
+receipts and decision records, and can be derived on read for older records
+that predate it.
+
+---
+
 ## 5. Evidence, not just logs
 
 A decision is written to a hash-chained ledger. Each entry commits to the one

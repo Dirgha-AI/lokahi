@@ -17,6 +17,17 @@ never replaced by the transport credential's client id. With a static shared
 bearer token, any token holder can assert any subject, so token distribution
 is the trust boundary. Every decision context echoes ``consumer`` (the
 evaluated principal) so a substitution can never be silent.
+
+Outcome vocabulary (T-164): AuthZEN's top-level ``decision`` is a boolean and
+cannot say *why* access failed. The context therefore also carries
+``outcome`` -- ALLOW, FORBIDDEN (a policy said no), REFUSED (permission could
+not be established; fail closed) or NOT_APPLICABLE (no rule matched) --
+mirroring the embedded XACML view's ``lokahi_outcome`` (XACML 3.0's
+Indeterminate is the prior art for REFUSED: a first-class "could not
+determine" that this gate acts on as a refusal). The boolean stays
+fail-closed: ``true`` only for an established ALLOW, ``false`` for
+FORBIDDEN, REFUSED and NOT_APPLICABLE alike -- a passthrough
+(NOT_APPLICABLE) result is never rendered as ``true``.
 """
 from __future__ import annotations
 
@@ -166,8 +177,19 @@ def decision_response(
     ``context.xacml`` (AuthZEN context is the free-form extension point, so
     the top-level ``decision`` boolean and every existing context key keep
     their exact meaning for current consumers).
+
+    T-164: ``context.outcome`` carries the same separation in Lokahi's own
+    words (taken from the embedded XACML ``lokahi_outcome`` so the two can
+    never disagree): FORBIDDEN/REFUSED/NOT_APPLICABLE all render the boolean
+    ``false``, but stay distinguishable to a PEP that reads the context --
+    in particular a REFUSED is never reported as FORBIDDEN, and a
+    NOT_APPLICABLE (passthrough) is never an ALLOW.
     """
     allowed = bool(result.allowed and result.verdict in {lokahi_ops.COMPLIANT, "allow"})
+    xacml = lokahi_xacml.decision_to_xacml(
+        result, policy_version=policy_version,
+        determining_policies=determining_policies,
+    )
     context: dict[str, Any] = {
         "consumer": request.subject_id,
         "reasons": list(result.reasons),
@@ -175,23 +197,26 @@ def decision_response(
         "ledger_seq": result.ledger_seq,
         "ledger_hash": result.ledger_hash,
         "approval_status": result.approval_status,
+        "outcome": xacml["lokahi_outcome"],
         "resource_type": request.resource_type,
         "resource_id": request.resource_id,
         "context_keys": sorted(request.context),
     }
     if request_id is not None:
         context["request_id"] = request_id
-    context["xacml"] = lokahi_xacml.decision_to_xacml(
-        result, policy_version=policy_version,
-        determining_policies=determining_policies,
-    )
+    context["xacml"] = xacml
     return {"decision": allowed, "context": context}
 
 
 def error_response(error: str, *, request_id: Optional[str] = None) -> dict[str, Any]:
-    """A fail-closed AuthZEN-shaped error for transport/gateway failures."""
-    context: dict[str, Any] = {"error": error}
+    """A fail-closed AuthZEN-shaped error for transport/gateway failures.
+
+    A transport/gateway failure established no permission, so the outcome is
+    REFUSED (XACML Indeterminate) -- never FORBIDDEN: no policy said no.
+    """
+    xacml = lokahi_xacml.decision_to_xacml({"error": error})
+    context: dict[str, Any] = {"error": error, "outcome": xacml["lokahi_outcome"]}
     if request_id is not None:
         context["request_id"] = request_id
-    context["xacml"] = lokahi_xacml.decision_to_xacml({"error": error})
+    context["xacml"] = xacml
     return {"decision": False, "context": context}

@@ -195,7 +195,11 @@ def make_handler(
 
     def _dak_refusal_result(message, evaluation):
         detail = evaluation.decision
-        text = f"LOKAHI_FORBIDDEN: dak_{detail.decision.lower()}:{detail.reason}"
+        # T-164: name the outcome, not a blanket FORBIDDEN -- a step-1
+        # refusal (unknown fact) is REFUSED; only a policy that said no
+        # (deny-list, residency, flood budget) is FORBIDDEN. The
+        # dak_<decision>:<reason> suffix is unchanged for existing readers.
+        text = f"LOKAHI_{detail.outcome}: dak_{detail.decision.lower()}:{detail.reason}"
         receipt = evaluation.receipt or {}
         xacml_determining = None
         pack_id = str(getattr(dak_pack_obj, "pack_id", "") or "")

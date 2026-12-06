@@ -131,15 +131,26 @@ def test_engine_verdicts_map_onto_ui_vocabulary():
     assert normalize_verdict("compliant") == "ALLOW"
     assert normalize_verdict("Compliant") == "ALLOW"
     assert normalize_verdict("forbidden") == "FORBIDDEN"
-    assert normalize_verdict("REFUSE") == "FORBIDDEN"
+    # T-164: a bare REFUSE carries no deny reason, so it is REFUSED (could
+    # not establish permission), not FORBIDDEN...
+    assert normalize_verdict("REFUSE") == "REFUSED"
+    # ...while the same word with a concrete deny reason is FORBIDDEN, and
+    # a forbidden verdict with a could-not-establish reason is REFUSED.
+    assert normalize_verdict("REFUSE", ["tool_on_pack_deny_list"]) == "FORBIDDEN"
+    assert normalize_verdict("forbidden", ["unsigned_manifest"]) == "REFUSED"
     assert normalize_verdict("CLAMPED") == "CLAMPED"
 
 
-def test_unknown_and_pending_verdicts_fail_closed_to_unmeasurable():
-    for raw in ("escalate", "pending", "something_new", "", None, 42, {"x": 1}):
+def test_unknown_and_pending_verdicts_fail_closed():
+    # T-164: recognised pending/could-not-establish verdicts are REFUSED;
+    # only unreadable rows (unknown word, missing, malformed) are
+    # UNMEASURABLE. Both stay fail-closed -- never ALLOW.
+    for raw in ("escalate", "pending"):
+        assert normalize_verdict(raw) == "REFUSED", raw
+    for raw in ("something_new", "", None, 42, {"x": 1}):
         assert normalize_verdict(raw) == "UNMEASURABLE", raw
     html = render_decision_log_html([_entry(verdict="escalate", receipt_id="r-1")])
-    assert ">UNMEASURABLE</span>" in html
+    assert ">REFUSED</span>" in html
     assert ">ALLOW</span>" not in html
 
 
