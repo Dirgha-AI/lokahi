@@ -176,6 +176,19 @@ def tool_result(result: DecideResult) -> dict[str, Any]:
     # the gateway's receipt dict.
     if result.obligations and isinstance(data, dict):
         data = {**data, "obligations": [dict(o) for o in result.obligations]}
+    # T-179: a policy-compliant call whose execution was refused (no sandbox
+    # on this host, unregistered tool, ...) is a tool-execution error. The
+    # policy verdict in the receipt is unchanged; what failed is the run,
+    # and MCP surfaces must not render "the tool ran" for a call that never
+    # executed. Only present when a ToolExecutor is configured.
+    execution = data.get("execution") if isinstance(data, dict) else None
+    if isinstance(execution, dict) and execution.get("ok") is False:
+        reason = str(execution.get("reason") or "execution_refused")
+        return {
+            "content": [{"type": "text", "text": f"LOKAHI_EXECUTION_REFUSED: {reason}"}],
+            "isError": True,
+            "_meta": {"lokahi": data},
+        }
     if result.allowed:
         digest = result.action_digest or ""
         return {

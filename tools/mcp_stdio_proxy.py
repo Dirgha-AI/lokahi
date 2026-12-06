@@ -18,8 +18,11 @@ Security model:
   * A manifest verification key is mandatory. Without one the CLI refuses to
     start and the library class refuses to construct.
 
-Not yet: this is a decision filter, not a forwarding proxy. It does not launch
-or relay to the tool server and does not inspect tool results.
+By default this is a decision filter, not a forwarding proxy. When a
+``tool_executor`` is configured (see ``lokahi_executor``), a call the policy
+allows is executed through that one interface — WASI or a sandboxed
+subprocess, selected by capability — and the outcome rides in the receipt;
+execution never changes the policy verdict that was already ledgered.
 
 Experimental (off by default): `--decisions experimental` (or
 `experimental_decisions=True` in Python) adds a small learned model after
@@ -422,9 +425,21 @@ class LokahiMCPGateway:
         notifier: Any = None,
         operator_roles: dict[str, str] | None = None,
         kill_switch: Any = None,
+        tool_executor: Any = None,
     ) -> None:
         if signer is None:
             raise GatewayConfigError("a manifest verification key is required; refusing to start without one")
+        # Tool execution (T-179): optional, and strictly downstream of the
+        # policy decision. With no executor the gateway keeps its legacy
+        # decide-and-forward shape; with one, an allowed call runs through
+        # that single interface (lokahi_executor) and the forwarded request
+        # is not handed downstream for a second, unsandboxed run.
+        if tool_executor is not None and not callable(getattr(tool_executor, "execute", None)):
+            raise GatewayConfigError(
+                "tool_executor must provide execute(tool, args); refusing an "
+                "executor that cannot be called uniformly"
+            )
+        self.tool_executor = tool_executor
         # Tool pinning: refuse calls to tools whose policy changed after review.
         _check_manifest, _verify_pins, _toolpin_available = _import_toolpin()
         self.tool_pins = tool_pins
@@ -1148,7 +1163,23 @@ class LokahiMCPGateway:
             extra["approval_fingerprints"] = list(approval_fingerprints)
         if self.decision_tier is not None and decision.verdict == COMPLIANT:
             decision, extra["decisions"] = self._apply_decision_tier(decision, tool_name, arguments, policy, action)
-        return self._record(rpc_msg, decision, action, now, extra)
+        # Execution (T-179) is downstream of every policy layer above and
+        # never changes the verdict: it runs only a COMPLIANT call, with the
+        # clamped arguments when a sequence budget clamped them, and its
+        # outcome is receipt data next to the decision — the ledger entry
+        # still records the policy verdict and nothing else.
+        execution: dict[str, Any] | None = None
+        if decision.verdict == COMPLIANT and getattr(self, "tool_executor", None) is not None:
+            execution = self._execute_via_executor(tool_name, forwarded_arguments)
+            extra["execution"] = execution
+        recorded = self._record(rpc_msg, decision, action, now, extra)
+        if execution is not None:
+            recorded["execution"] = execution
+            # The gateway executed this call itself; handing the same
+            # request downstream would run it a second time, outside the
+            # sandbox the executor just used.
+            recorded.pop("forwarded_request", None)
+        return recorded
 
     def _approval_fingerprints(
         self, digest: str, consents: list[Consent], consent_result: Any
@@ -1193,6 +1224,59 @@ class LokahiMCPGateway:
             actuator_interlock=self._hold,  # as Lokahi does for its own escalations and refusals
         )
         return stricter, review
+
+    def _execute_via_executor(self, tool_name: str, arguments: dict) -> dict[str, Any]:
+        """Run one policy-allowed call through the configured ToolExecutor.
+
+        The executor's failures are data, not exceptions: a raising or
+        misbehaving executor yields a refused execution record, so an
+        execution-layer fault can never surface as a silently forwarded
+        request. Results are normalised to plain dicts (ExecutionResult
+        ``to_dict()`` when offered, a mapping as-is, anything else wrapped).
+        """
+        def refused(reason: str, backend: str = "executor-error") -> dict[str, Any]:
+            return {
+                "ok": False,
+                "tool": tool_name,
+                "backend": backend,
+                "capability": "",
+                "sandboxed": False,
+                "exit_code": None,
+                "stdout": "",
+                "stderr": "",
+                "output": "",
+                "reason": reason,
+                "duration_seconds": 0.0,
+            }
+
+        try:
+            result = self.tool_executor.execute(tool_name, dict(arguments))
+        except Exception as exc:  # noqa: BLE001 - an executor fault refuses, never forwards
+            return refused(f"executor_error:{type(exc).__name__}:{exc}")
+        to_dict = getattr(result, "to_dict", None)
+        try:
+            if callable(to_dict):
+                data = dict(to_dict())
+            elif isinstance(result, dict):
+                data = dict(result)
+            else:
+                data = {
+                    "ok": bool(getattr(result, "ok", False)),
+                    "tool": str(getattr(result, "tool", tool_name)),
+                    "backend": str(getattr(result, "backend", "executor")),
+                    "capability": str(getattr(result, "capability", "") or ""),
+                    "sandboxed": bool(getattr(result, "sandboxed", False)),
+                    "exit_code": getattr(result, "exit_code", None),
+                    "stdout": str(getattr(result, "stdout", "") or ""),
+                    "stderr": str(getattr(result, "stderr", "") or ""),
+                    "reason": str(getattr(result, "reason", "") or ""),
+                }
+        except Exception as exc:  # noqa: BLE001 - an unserialisable result refuses too
+            return refused(f"executor_error:{type(exc).__name__}:{exc}")
+        data.setdefault("ok", False)
+        data.setdefault("tool", tool_name)
+        data.setdefault("reason", "" if data.get("ok") else "execution_refused")
+        return data
 
 
 # ----------------------------------------------------------------------
@@ -1451,6 +1535,14 @@ def main(argv: list[str] | None = None) -> int:
         help="Require a tool pin set; refuse to start without one (fail closed).",
     )
     parser.add_argument(
+        "--tool-executor-config",
+        help="JSON file registering tools for execution behind the ToolExecutor "
+             "interface (lokahi_executor): {\"tools\": {name: {kind: wasm|command, "
+             "module_path|argv, ...}}}. Policy-allowed calls then execute through "
+             "the sandbox the registration selects; without this flag the gateway "
+             "decides and forwards, as before.",
+    )
+    parser.add_argument(
         "--mcp-surface",
         choices=["legacy", "fastmcp"],
         default="legacy",
@@ -1689,6 +1781,17 @@ def main(argv: list[str] | None = None) -> int:
         except (OSError, ValueError) as exc:
             return refuse(f"cannot read tool pin set: {exc}")
 
+    # Tool execution (T-179): registrations select the sandbox per tool.
+    tool_executor = None
+    if args.tool_executor_config:
+        try:
+            from lokahi_executor import build_tool_executor, load_registrations
+
+            with open(args.tool_executor_config, encoding="utf-8") as f:
+                tool_executor = build_tool_executor(load_registrations(json.load(f)).values())
+        except (OSError, ValueError) as exc:
+            return refuse(f"cannot load tool executor config: {exc}")
+
     try:
         gw = LokahiMCPGateway(
             manifest,
@@ -1710,6 +1813,7 @@ def main(argv: list[str] | None = None) -> int:
             telemetry=telemetry,
             notifier=notifier,
             operator_roles=operator_roles,
+            tool_executor=tool_executor,
         )
     except GatewayConfigError as exc:
         # Includes a ledger file that cannot be rebuilt/verifies broken:

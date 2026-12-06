@@ -76,6 +76,7 @@ def make_handler(
     receipt_viewer_manifest_key: Optional[str] = None,
     receipt_viewer_pack_key: Optional[str] = None,
     receipt_viewer_validators=None,
+    tool_executor=None,
 ):
     """Build a request handler class bound to one gateway.
 
@@ -120,6 +121,13 @@ def make_handler(
     and POSTs it to the evaluation endpoint above. It is gated by the
     same `_auth_consumer` check as the decision log and receipt viewer;
     set `authzen_console_enabled=False` to refuse the route with 404.
+
+    Tool execution (optional, T-179): `tool_executor` (a
+    ``lokahi_executor.ToolExecutor``) is bound onto the gateway, taking
+    precedence over an executor the gateway was constructed with. Policy
+    still decides first, unchanged; a compliant call then executes through
+    that one interface — WASI or a sandboxed subprocess by capability —
+    and a refused execution renders as a tool error, never a forward.
     """
     tokens = set(bearer_tokens or [])
     decision_lock = threading.Lock()
@@ -130,6 +138,19 @@ def make_handler(
     def bump(key: str) -> None:
         with stats_lock:
             stats[key] = stats.get(key, 0) + 1
+
+    # -- tool execution wiring (T-179; inactive unless configured) -------
+    if tool_executor is not None:
+        if not callable(getattr(tool_executor, "execute", None)):
+            raise HttpTransportError(
+                "tool_executor must provide execute(tool, args)"
+            )
+        try:
+            gateway.tool_executor = tool_executor  # type: ignore[attr-defined]
+        except Exception as exc:  # noqa: BLE001 - an unbindable executor must not silently not-execute
+            raise HttpTransportError(
+                f"tool_executor cannot be bound to the gateway: {exc}"
+            ) from exc
 
     # -- DAK hook wiring (inactive unless configured) -------------------
     if dak_mode not in ("off", "shadow", "enforce"):
@@ -848,6 +869,7 @@ def build_server(
     receipt_viewer_manifest_key: Optional[str] = None,
     receipt_viewer_pack_key: Optional[str] = None,
     receipt_viewer_validators=None,
+    tool_executor=None,
 ) -> ThreadingHTTPServer:
     """Create (but do not start) a Streamable HTTP server for `gateway`."""
     if not isinstance(port, int) or not (0 <= port < 65536):
@@ -874,6 +896,7 @@ def build_server(
         receipt_viewer_manifest_key=receipt_viewer_manifest_key,
         receipt_viewer_pack_key=receipt_viewer_pack_key,
         receipt_viewer_validators=receipt_viewer_validators,
+        tool_executor=tool_executor,
     )
     server = ThreadingHTTPServer((host, port), handler)
     server.daemon_threads = True
@@ -905,6 +928,7 @@ def serve(
     receipt_viewer_manifest_key: Optional[str] = None,
     receipt_viewer_pack_key: Optional[str] = None,
     receipt_viewer_validators=None,
+    tool_executor=None,
 ) -> None:
     """Run until interrupted."""
     server = build_server(
@@ -931,6 +955,7 @@ def serve(
         receipt_viewer_manifest_key=receipt_viewer_manifest_key,
         receipt_viewer_pack_key=receipt_viewer_pack_key,
         receipt_viewer_validators=receipt_viewer_validators,
+        tool_executor=tool_executor,
     )
     try:
         print(f"lokahi: listening on http://{host}:{port}{path}", flush=True)
