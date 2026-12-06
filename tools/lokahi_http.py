@@ -36,6 +36,7 @@ import lokahi_authzen
 import lokahi_dak
 import lokahi_decision_log_ui
 import lokahi_ops
+import lokahi_receipt_viewer
 
 DEFAULT_PATH = "/mcp"
 AUTHZEN_PATH = lokahi_authzen.AUTHZEN_PATH
@@ -66,6 +67,12 @@ def make_handler(
     dak_hmac_key: Optional[bytes] = None,
     dak_signer=None,
     dak_key_id: str = "dak-hmac-v1",
+    receipt_viewer_enabled: bool = True,
+    receipt_viewer_keys=None,
+    receipt_viewer_hmac_key=None,
+    receipt_viewer_manifest_key: Optional[str] = None,
+    receipt_viewer_pack_key: Optional[str] = None,
+    receipt_viewer_validators=None,
 ):
     """Build a request handler class bound to one gateway.
 
@@ -94,6 +101,15 @@ def make_handler(
     optional Ed25519/HMAC `dak_signer`); otherwise evaluations are logged on
     the evaluator/stats only. With no DAK configuration the transport
     behaves exactly as before.
+
+    Receipt viewer (optional, on by default): `GET`/`POST
+    /receipts/verify` (see `lokahi_receipt_viewer`) verifies a submitted
+    receipt bundle against the *server-configured* trusted keys
+    (`receipt_viewer_keys` / `receipt_viewer_hmac_key` for SCITT/DAK
+    bundles, `receipt_viewer_manifest_key` / `receipt_viewer_pack_key` /
+    `receipt_viewer_validators` for evidence packs). Keys are never taken
+    from the bundle. Set `receipt_viewer_enabled=False` to refuse the
+    routes with 404.
     """
     tokens = set(bearer_tokens or [])
     decision_lock = threading.Lock()
@@ -203,6 +219,17 @@ def make_handler(
             ledger, default_policy_version=policy_version
         )
 
+    def _receipt_result(bundle) -> dict:
+        """Verify one submitted receipt bundle with the configured keys."""
+        return lokahi_receipt_viewer.verify_receipt_bundle(
+            bundle,
+            keys=receipt_viewer_keys,
+            hmac_key=receipt_viewer_hmac_key,
+            manifest_key=receipt_viewer_manifest_key,
+            pack_key=receipt_viewer_pack_key,
+            validators=receipt_viewer_validators,
+        )
+
     class Handler(BaseHTTPRequestHandler):
         server_version = "Lokahi/1.1"
         protocol_version = "HTTP/1.1"
@@ -305,6 +332,107 @@ def make_handler(
                              "action_digest": record.action_digest,
                              "decision": record.decision})
 
+        # -- receipt viewer (Lokahi UI L3) --------------------------------
+        def _receipt_viewer_wants_json(self, fmt_hint: Optional[str]) -> bool:
+            if fmt_hint == "json":
+                return True
+            if fmt_hint == "html":
+                return False
+            return "application/json" in self.headers.get("Accept", "")
+
+        def _receipt_viewer_respond(self, result: dict, fmt_hint: Optional[str] = None) -> None:
+            """Send a verification result as JSON or HTML; malformed -> 400."""
+            status = 400 if result.get("malformed") else 200
+            if self._receipt_viewer_wants_json(fmt_hint):
+                body = dict(result)
+                if result.get("malformed"):
+                    body["error"] = "malformed_bundle"
+                    body["detail"] = "; ".join(result.get("errors") or []) or "unrecognised bundle"
+                self._json(status, body)
+                return
+            page = lokahi_receipt_viewer.render_receipt_result_html(result)
+            self._send(status, page.encode("utf-8"), "text/html; charset=utf-8")
+
+        def _handle_receipt_viewer_post(self) -> None:
+            bump("requests")
+            _consumer, auth_headers, auth_error, auth_status = self._auth_consumer()
+            if auth_status is not None:
+                self._json(auth_status, auth_error or {"error": "unauthorized"},
+                           extra_headers=auth_headers)
+                return
+
+            length_header = self.headers.get("Content-Length")
+            if length_header is None:
+                result = lokahi_receipt_viewer.malformed_result("length_required: send a bundle body")
+                self._receipt_viewer_respond(result)
+                return
+            try:
+                length = int(length_header)
+            except ValueError:
+                result = lokahi_receipt_viewer.malformed_result("bad_length: invalid Content-Length")
+                self._receipt_viewer_respond(result)
+                return
+            if length <= 0:
+                result = lokahi_receipt_viewer.malformed_result("empty_body: no bundle submitted")
+                self._receipt_viewer_respond(result)
+                return
+            if length > MAX_BODY_BYTES:
+                self._json(413, {"error": "body_too_large", "limit": MAX_BODY_BYTES})
+                return
+
+            raw = self.rfile.read(length)
+            from urllib.parse import parse_qs, urlparse
+
+            fmt_hint = (parse_qs(urlparse(self.path).query).get("format") or [None])[0]
+            if fmt_hint not in ("html", "json"):
+                fmt_hint = None
+            bundle: Any = None
+            parse_error: Optional[str] = None
+            content_type = self.headers.get("Content-Type", "").split(";", 1)[0].strip().lower()
+            if content_type == "application/x-www-form-urlencoded":
+                try:
+                    fields = parse_qs(raw.decode("utf-8"))
+                except (UnicodeDecodeError, ValueError):
+                    fields = {}
+                    parse_error = "form body is not valid UTF-8"
+                if parse_error is None:
+                    if fmt_hint is None:
+                        field_hint = (fields.get("format") or [None])[0]
+                        fmt_hint = field_hint if field_hint in ("html", "json") else None
+                    bundle_text = (fields.get("bundle") or [None])[0]
+                    if bundle_text is None:
+                        parse_error = "form field 'bundle' (JSON text) is required"
+                    else:
+                        try:
+                            bundle = json.loads(bundle_text)
+                        except (ValueError, RecursionError):
+                            parse_error = "bundle field is not valid JSON"
+            else:
+                try:
+                    payload = json.loads(raw.decode("utf-8"))
+                except (UnicodeDecodeError, ValueError, RecursionError):
+                    parse_error = "request body is not valid JSON"
+                else:
+                    if isinstance(payload, dict) and "bundle" in payload and set(payload) <= {"bundle", "format"}:
+                        if fmt_hint is None and payload.get("format") in ("html", "json"):
+                            fmt_hint = payload["format"]
+                        inner = payload.get("bundle")
+                        if isinstance(inner, str):
+                            try:
+                                bundle = json.loads(inner)
+                            except (ValueError, RecursionError):
+                                parse_error = "wrapped bundle is not valid JSON"
+                        else:
+                            bundle = inner
+                    else:
+                        bundle = payload
+
+            if parse_error is not None:
+                result = lokahi_receipt_viewer.malformed_result(parse_error)
+                self._receipt_viewer_respond(result, fmt_hint)
+                return
+            self._receipt_viewer_respond(_receipt_result(bundle), fmt_hint)
+
         def log_message(self, fmt: str, *args: Any) -> None:  # quieter default
             if os.environ.get("LOKAHI_HTTP_VERBOSE"):
                 super().log_message(fmt, *args)
@@ -405,6 +533,40 @@ def make_handler(
                     self._json(500, {"error": "decision_log_unavailable"})
                     return
                 self._send(200, page.encode("utf-8"), "text/html; charset=utf-8")
+                return
+            if receipt_viewer_enabled and self.path.split("?", 1)[0] == lokahi_receipt_viewer.RECEIPT_VIEWER_PATH:
+                _consumer, auth_headers, auth_error, auth_status = self._auth_consumer()
+                if auth_status is not None:
+                    self._json(auth_status, auth_error or {"error": "unauthorized"},
+                               extra_headers=auth_headers)
+                    return
+                from urllib.parse import parse_qs, urlparse
+
+                query = parse_qs(urlparse(self.path).query)
+                fmt_hint = (query.get("format") or [None])[0]
+                if fmt_hint not in ("html", "json"):
+                    fmt_hint = None
+                bundle_text = (query.get("bundle") or [None])[0]
+                if bundle_text is None:
+                    bump("requests")
+                    if self._receipt_viewer_wants_json(fmt_hint):
+                        self._json(200, {
+                            "path": lokahi_receipt_viewer.RECEIPT_VIEWER_PATH,
+                            "usage": "GET ?bundle=<url-encoded JSON>&format=json, "
+                                     "or POST a JSON bundle to this path",
+                        })
+                        return
+                    page = lokahi_receipt_viewer.render_receipt_viewer_form_html()
+                    self._send(200, page.encode("utf-8"), "text/html; charset=utf-8")
+                    return
+                bump("requests")
+                try:
+                    bundle = json.loads(bundle_text)
+                except (ValueError, RecursionError):
+                    result = lokahi_receipt_viewer.malformed_result("query bundle is not valid JSON")
+                    self._receipt_viewer_respond(result, fmt_hint)
+                    return
+                self._receipt_viewer_respond(_receipt_result(bundle), fmt_hint)
                 return
             if self.path == path:
                 self._json(405, {"error": "method_not_allowed",
@@ -525,6 +687,9 @@ def make_handler(
             if self.path == AUTHZEN_PATH:
                 self._handle_authzen()
                 return
+            if receipt_viewer_enabled and self.path.split("?", 1)[0] == lokahi_receipt_viewer.RECEIPT_VIEWER_PATH:
+                self._handle_receipt_viewer_post()
+                return
             if self.path != path:
                 self._json(404, {"error": "not_found"})
                 return
@@ -624,6 +789,12 @@ def build_server(
     dak_hmac_key: Optional[bytes] = None,
     dak_signer=None,
     dak_key_id: str = "dak-hmac-v1",
+    receipt_viewer_enabled: bool = True,
+    receipt_viewer_keys=None,
+    receipt_viewer_hmac_key=None,
+    receipt_viewer_manifest_key: Optional[str] = None,
+    receipt_viewer_pack_key: Optional[str] = None,
+    receipt_viewer_validators=None,
 ) -> ThreadingHTTPServer:
     """Create (but do not start) a Streamable HTTP server for `gateway`."""
     if not isinstance(port, int) or not (0 <= port < 65536):
@@ -643,6 +814,12 @@ def build_server(
         dak_hmac_key=dak_hmac_key,
         dak_signer=dak_signer,
         dak_key_id=dak_key_id,
+        receipt_viewer_enabled=receipt_viewer_enabled,
+        receipt_viewer_keys=receipt_viewer_keys,
+        receipt_viewer_hmac_key=receipt_viewer_hmac_key,
+        receipt_viewer_manifest_key=receipt_viewer_manifest_key,
+        receipt_viewer_pack_key=receipt_viewer_pack_key,
+        receipt_viewer_validators=receipt_viewer_validators,
     )
     server = ThreadingHTTPServer((host, port), handler)
     server.daemon_threads = True
@@ -667,6 +844,12 @@ def serve(
     dak_hmac_key: Optional[bytes] = None,
     dak_signer=None,
     dak_key_id: str = "dak-hmac-v1",
+    receipt_viewer_enabled: bool = True,
+    receipt_viewer_keys=None,
+    receipt_viewer_hmac_key=None,
+    receipt_viewer_manifest_key: Optional[str] = None,
+    receipt_viewer_pack_key: Optional[str] = None,
+    receipt_viewer_validators=None,
 ) -> None:
     """Run until interrupted."""
     server = build_server(
@@ -686,6 +869,12 @@ def serve(
         dak_hmac_key=dak_hmac_key,
         dak_signer=dak_signer,
         dak_key_id=dak_key_id,
+        receipt_viewer_enabled=receipt_viewer_enabled,
+        receipt_viewer_keys=receipt_viewer_keys,
+        receipt_viewer_hmac_key=receipt_viewer_hmac_key,
+        receipt_viewer_manifest_key=receipt_viewer_manifest_key,
+        receipt_viewer_pack_key=receipt_viewer_pack_key,
+        receipt_viewer_validators=receipt_viewer_validators,
     )
     try:
         print(f"lokahi: listening on http://{host}:{port}{path}", flush=True)
