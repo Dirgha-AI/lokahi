@@ -1,0 +1,16 @@
+Lokahi
+Copyright 2026 Salik Shah / Dirgha-AI
+
+Licensed under the Apache License, Version 2.0 (see LICENSE).
+
+Vendored code
+-------------
+
+One minimal adaptation is vendored, in tools/vla/cbf_qp.py: the CBF-QP
+formulation of CBFKit (https://github.com/bardhh/cbfkit, by Mitchell
+Black, Georgios Fainekos, Bardh Hoxha, Hideki Okamoto and Danil
+Prokhorov; arXiv:2404.07158), copyright (c) 2023, TMNA, used under the
+BSD 3-Clause License.  The full licence text is reproduced in the header
+of that file.  CBFKit's JAX/OSQP solver stack is not vendored and is not
+a dependency of this package; no new runtime dependency was added.
+See CREDITS.md for the vendored-code entry.

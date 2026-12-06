@@ -4,12 +4,20 @@ Lokahi is Apache-2.0. This file records the external work the VLA safety gate
 builds on, what each one contributes, and how it is linked, so a licence review
 does not have to reconstruct it from imports.
 
-**Nothing here is vendored.** No source file from these projects is copied into
-this repository. Where a project is used at runtime it is an *optional* extra:
-the core gate imports only the standard library, every primitive it needs has an
-analytic implementation in `tools/vla/`, and a manifest that names something only
-an extra can check is refused with a message naming that extra. A refused
-manifest is loud; a silently skipped check would not be.
+**One minimal adaptation is vendored**, recorded in the next section (the
+CBFKit CBF-QP formulation in `tools/vla/cbf_qp.py`, BSD-3-Clause). Nothing else
+from these projects is copied into this repository. Where a project is used at
+runtime it is an *optional* extra: the core gate imports only the standard
+library, every primitive it needs has an analytic implementation in
+`tools/vla/`, and a manifest that names something only an extra can check is
+refused with a message naming that extra. A refused manifest is loud; a
+silently skipped check would not be.
+
+## Vendored (minimal adaptations)
+
+| Project | Licence | Contributes | Where |
+|---|---|---|---|
+| [CBFKit](https://github.com/bardhh/cbfkit) (`bardhh/cbfkit`) | BSD-3-Clause (Copyright (c) 2023, TMNA; full text in the file header and `NOTICE`) | The zeroing-CBF QP formulation — `L_f h + L_g h u + alpha(h) >= 0` with `alpha(h) = alpha*h`, minimising departure from the nominal control — used to decide the gate's kinematics check (check 7 of 9) and to emit its KKT feasibility certificate. CBFKit's JAX interior-point/OSQP stack is **not** vendored and not a dependency; the pure-Python projection solver in the same file is written for the gate's decoupled single-integrator dynamics. | `tools/vla/cbf_qp.py` |
 
 ## Runtime backends (optional extras)
 

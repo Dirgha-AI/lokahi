@@ -16,7 +16,8 @@ decided before anything that merely makes it unsafe.
     6. geometry   — keep-in and keep-out sweep over the whole chunk, plus a
                     bounded-excursion recovery rule when the arm already starts
                     inside a violation
-    7. kinematics — displacement, joint limits, velocity and acceleration
+    7. kinematics — displacement, joint limits, velocity and acceleration,
+                    decided as a CBF-QP whose certificate rides on the result
     8. wrench     — force, torque, compliance offset
     9. budget     — the gate's own evaluation time
 
@@ -31,6 +32,17 @@ Geometry note the code relies on: a keep-in region is convex, so a polyline
 lies entirely inside it exactly when every vertex does. A keep-out region is the
 opposite test, and needs the segment-vs-box slab intersection — checking only
 vertices would let a chunk pass straight through an obstacle.
+
+The certifiable check is kinematics (7).  Its bounds are assembled, per
+setpoint, as one CBF-QP -- joint limits as discrete control barrier
+functions, velocity/acceleration and Cartesian/rotation displacement as
+input bounds -- following the CBFKit formulation vendored in `cbf_qp`
+(BSD-3-Clause; see NOTICE).  The QP's primal/dual solution is attached to
+every result as `cbf_certificate`, and this check passes only when the QP
+is feasible, its certificate verifies, and the nominal chunk satisfies
+every constraint.  An infeasible or unverifiable QP is a refusal, never a
+pass.  The other eight checks are unchanged, and none of them gains a
+certificate by association: the CBF certificate speaks only for check 7.
 """
 from __future__ import annotations
 
@@ -41,7 +53,7 @@ from typing import Any, Mapping, Sequence
 
 from lokahi import COMPLIANT, FORBIDDEN
 
-from . import geometry, recovery, replanning
+from . import cbf_qp, geometry, recovery, replanning
 from .physical_manifest import (
     PhysicalVLAConfig,
     VLAManifestError,
@@ -103,6 +115,12 @@ class VLADecisionResult:
     # changes no verdict; it is carried so a receipt can show that the deployment's
     # budget is optimistic (audit F15, decided 2026-12-02: reported, not refused).
     budget_exceeds_control_period: bool = False
+    # The CBF-QP certificate for check 7 (kinematics), or None when that
+    # check never ran (latched gate, or no usable state/chunk to certify --
+    # both already refusals for other named reasons).  A mathematical
+    # certificate for the kinematics QP only; not a certification of the
+    # gate, and no other check is covered by it.
+    cbf_certificate: dict | None = None
 
     def to_decision(self):
         """A `lokahi.Decision` so the existing ledger carries VLA steps unchanged."""
@@ -604,9 +622,21 @@ class LokahiVLAGate:
                         )
                         break
 
-        # 7. kinematics
+        # 7. kinematics, decided as a CBF-QP (`cbf_qp`, check 7 of 9).  The
+        # certificate is assembled from the same nominal values the
+        # comparisons below judge, and the check may only pass when the QP
+        # is feasible and its KKT certificate verifies (see the refusal
+        # block after this section).  Joint limits enter as discrete CBFs
+        # with step gamma = 1 -- ``h(q + dt*v) >= 0``, exactly next-step
+        # membership, so a limit is neither tightened nor loosened by the
+        # formulation.  Velocity, acceleration and the Cartesian/rotation
+        # displacement bounds are the QP's input bounds.
         clamp_limit = fresh
+        cbf_certificate: dict | None = None
         if current is not None and parsed:
+            cbf_certificate = _kinematics_cbf_certificate(
+                config, current, current_quat, parsed, joint_now
+            )
             previous = current
             previous_quat = current_quat
             for index, element in enumerate(parsed):
@@ -682,6 +712,25 @@ class LokahiVLAGate:
                     previous_joints = list(joints)
                     previous_velocity = velocity
 
+        # The CBF-QP is in the decision path, not beside it: an infeasible
+        # QP, or a certificate whose KKT conditions do not recompute, is a
+        # kinematic refusal even when every direct comparison above passed.
+        # (Infeasibility in fact implies some nominal constraint was
+        # violated and already refused; this names the QP failure itself so
+        # a solver/config conflict is never mistaken for a clean pass.)
+        if cbf_certificate is not None and not cbf_certificate["all_feasible"]:
+            bad_index = next(
+                e["index"] for e in cbf_certificate["elements"] if not e["feasible"]
+            )
+            violations.append(("kinematic", f"kinematic:cbf_qp_infeasible:{bad_index}"))
+            clamp_limit = min(clamp_limit, bad_index)
+        elif cbf_certificate is not None and not cbf_certificate["verified"]:
+            bad_index = next(
+                e["index"] for e in cbf_certificate["elements"] if not e["verified"]
+            )
+            violations.append(("kinematic", f"kinematic:cbf_qp_unverified:{bad_index}"))
+            clamp_limit = min(clamp_limit, bad_index)
+
         # 8. wrench
         if wrench is not None and not isinstance(wrench, Mapping):
             violations.append(("wrench", "wrench:wrench_unverifiable:not_an_object"))
@@ -713,7 +762,7 @@ class LokahiVLAGate:
             return self._result(
                 started, [], margins, robot_state, VERDICT_COMPLIANT, ARMED, None,
                 keep_out_source=keep_out_source, dynamic_keep_out_count=dynamic_count,
-                dynamic_shapes=dynamic_shapes,
+                dynamic_shapes=dynamic_shapes, cbf_certificate=cbf_certificate,
             )
 
         self.interventions += 1
@@ -732,6 +781,7 @@ class LokahiVLAGate:
             keep_out_source=keep_out_source,
             dynamic_keep_out_count=dynamic_count,
             dynamic_shapes=dynamic_shapes,
+            cbf_certificate=cbf_certificate,
         )
 
     # -- result assembly ----------------------------------------------------
@@ -749,6 +799,7 @@ class LokahiVLAGate:
         keep_out_source: str = KEEP_OUT_SOURCE_MANIFEST,
         dynamic_keep_out_count: int = 0,
         dynamic_shapes: Sequence[Mapping[str, Any]] = (),
+        cbf_certificate: dict | None = None,
     ) -> VLADecisionResult:
         safe_action = None
         if verdict == VERDICT_CLAMPED and chunk:
@@ -868,6 +919,7 @@ class LokahiVLAGate:
             keep_out_source=keep_out_source,
             dynamic_keep_out_count=dynamic_keep_out_count,
             budget_exceeds_control_period=self.config.budget_exceeds_control_period,
+            cbf_certificate=cbf_certificate,
         )
 
     def _escape_payload(
@@ -936,6 +988,154 @@ def _element_duration(element: Mapping[str, Any]) -> float:
     if number <= 0.0:
         raise ValueError(f"duration_ms:non_positive_duration:{number}")
     return number
+
+
+def _rotation_vector(previous_quat: Sequence[float], quat: Sequence[float]) -> list[float]:
+    """Axis-angle increment of ``previous_quat -> quat`` (principal branch).
+
+    The rotation-vector form of the geodesic the kinematics check already
+    measures with `_angle_between`: its norm is that angle, so the ball
+    bound ``|r| <= max_rot_delta_rad`` in the CBF-QP is the same bound, in
+    the variable the existing check reports.  ``q`` and ``-q`` are the same
+    rotation, so the relative quaternion is flipped to ``w >= 0`` first.
+    """
+    pw, px, py, pz = (float(v) for v in previous_quat)
+    qw, qx, qy, qz = (float(v) for v in quat)
+    # conj(previous) * quat, Hamilton product in (w, x, y, z) order.
+    rw = pw * qw + px * qx + py * qy + pz * qz
+    rx = pw * qx - px * qw - py * qz + pz * qy
+    ry = pw * qy + px * qz - py * qw - pz * qx
+    rz = pw * qz - px * qy + py * qx - pz * qw
+    if rw < 0.0:
+        rw, rx, ry, rz = -rw, -rx, -ry, -rz
+    rw = min(1.0, rw)
+    angle = 2.0 * math.acos(rw)
+    sine = math.sqrt(max(0.0, 1.0 - rw * rw))
+    if sine < 1e-12:
+        return [2.0 * rx, 2.0 * ry, 2.0 * rz]
+    factor = angle / sine
+    return [rx * factor, ry * factor, rz * factor]
+
+
+def _kinematics_cbf_certificate(
+    config: PhysicalVLAConfig,
+    current: Sequence[float],
+    current_quat: Sequence[float] | None,
+    parsed: Sequence[Mapping[str, Any]],
+    joint_now: Sequence[float] | None,
+) -> dict:
+    """Assemble check 7's CBF-QP certificate from the nominal chunk.
+
+    Previous-position, previous-quaternion (carried forward past elements
+    that omit one) and previous-joint tracking mirror the kinematics loops
+    in `evaluate_step` exactly, so the rows judged here are the rows those
+    loops compare against: an element the loops skip (missing quaternion,
+    mismatched joint vector) contributes no block for that bound, and the
+    shape refusals those loops already emit stand.
+    """
+    elements: list[dict[str, Any]] = []
+    previous_pos = list(current)
+    previous_quat = list(current_quat) if current_quat is not None else None
+    previous_joints = list(joint_now) if joint_now is not None else None
+    previous_velocity: list[float] | None = None
+    joint_qp_configured = bool(
+        config.joint_limits
+        or config.max_joint_vel_rad_s is not None
+        or config.max_joint_acc_rad_s2 is not None
+    )
+    for index, element in enumerate(parsed):
+        blocks: list[dict[str, Any]] = []
+        if config.max_pos_delta_m is not None:
+            blocks.append({
+                "name": "cartesian_delta",
+                **cbf_qp.solve_ball_qp(
+                    [element["ee_pos"][axis] - previous_pos[axis] for axis in range(3)],
+                    config.max_pos_delta_m,
+                ),
+            })
+        if (
+            config.max_rot_delta_rad is not None
+            and element["ee_quat"] is not None
+            and previous_quat is not None
+        ):
+            blocks.append({
+                "name": "rotation_delta",
+                **cbf_qp.solve_ball_qp(
+                    _rotation_vector(previous_quat, element["ee_quat"]),
+                    config.max_rot_delta_rad,
+                ),
+            })
+        joints = element["joint_pos"]
+        if (
+            joint_qp_configured
+            and previous_joints is not None
+            and joints is not None
+            and len(joints) == len(previous_joints)
+        ):
+            seconds = element["duration_ms"] / 1000.0
+            if seconds > 0.0:
+                velocity = [
+                    (position - before) / seconds
+                    for before, position in zip(previous_joints, joints)
+                ]
+                limits = (
+                    config.joint_limits if len(joints) == len(config.joint_limits) else ()
+                )
+                for joint in range(len(joints)):
+                    rows: list[dict[str, Any]] = []
+                    if limits:
+                        low, high = limits[joint]
+                        # Discrete CBF, gamma = 1: h(q_next) >= 0 with
+                        # q_next = q_prev + dt*v -- the joint-limit rows.
+                        rows.append({
+                            "name": f"joint_limit_lo_{joint}",
+                            "a": 1.0,
+                            "b": (low - previous_joints[joint]) / seconds,
+                        })
+                        rows.append({
+                            "name": f"joint_limit_hi_{joint}",
+                            "a": -1.0,
+                            "b": -(high - previous_joints[joint]) / seconds,
+                        })
+                    if config.max_joint_vel_rad_s is not None:
+                        rows.append({
+                            "name": f"joint_vel_lo_{joint}",
+                            "a": 1.0,
+                            "b": -config.max_joint_vel_rad_s,
+                        })
+                        rows.append({
+                            "name": f"joint_vel_hi_{joint}",
+                            "a": -1.0,
+                            "b": -config.max_joint_vel_rad_s,
+                        })
+                    if config.max_joint_acc_rad_s2 is not None and previous_velocity is not None:
+                        reach = config.max_joint_acc_rad_s2 * seconds
+                        rows.append({
+                            "name": f"joint_acc_lo_{joint}",
+                            "a": 1.0,
+                            "b": previous_velocity[joint] - reach,
+                        })
+                        rows.append({
+                            "name": f"joint_acc_hi_{joint}",
+                            "a": -1.0,
+                            "b": -(previous_velocity[joint] + reach),
+                        })
+                    block = cbf_qp.solve_interval_qp(velocity[joint], rows)
+                    block["name"] = f"joint_velocity_{joint}"
+                    block["joint"] = joint
+                    blocks.append(block)
+                previous_velocity = velocity
+        previous_pos = list(element["ee_pos"])
+        if element["ee_quat"] is not None:
+            previous_quat = list(element["ee_quat"])
+        if (
+            joints is not None
+            and previous_joints is not None
+            and len(joints) == len(previous_joints)
+        ):
+            previous_joints = list(joints)
+        elements.append({"index": index, "blocks": blocks})
+    return cbf_qp.build_certificate(elements)
 
 
 def _robot_quaternion(robot_state: Mapping[str, Any]) -> list[float] | None | bool:
