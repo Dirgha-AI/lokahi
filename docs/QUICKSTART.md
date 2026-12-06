@@ -6,14 +6,38 @@ approval round, an evidence pack, and the failure path.
 Requires Python 3.10+ and, for the WebAssembly pre-flight, Rust. The engine
 alone needs neither Rust nor any third-party package.
 
-## 1. Install
+## 1. First success — stdlib only, nothing to install
+
+The core engine has zero third-party dependencies, so the first proof
+needs no `pip install` at all:
 
 ```bash
 git clone https://github.com/Dirgha-AI/lokahi.git
 cd lokahi
+python3 tools/mcp_stdio_proxy.py --self-test        # 10/10 expected, stdlib only
+lokahi --version   # installed package; from a source checkout use the next line
+python3 tools/mcp_stdio_proxy.py --version          # same version, no install needed
+```
 
+Then allow one call and refuse another, with the Cedar frontend
+(standard library only, robot profile):
+
+```bash
+PYTHONPATH=tools python3 - <<'PY'
+from lokahi_policy_frontends import parse_cedar_to_ir, evaluate_ir
+ir = parse_cedar_to_ir('permit(principal, action == Action::"read_meter", resource) when { context.meter_id == "M-104" }; forbid(principal, action == Action::"cutoff_water_valve", resource);', profile="robot")
+print(evaluate_ir(ir, principal="User::alice", action="Action::read_meter", resource="Meter::M-104", context={"meter_id": "M-104"}))  # ALLOW
+print(evaluate_ir(ir, principal="User::alice", action="Action::cutoff_water_valve", resource="Meter::M-104", context={"meter_id": "M-104"}))  # REFUSE: forbid always wins
+PY
+```
+
+## 2. Install the extras for signing and WASM preflight
+
+Only the signing path (Ed25519 keys, signed manifests and approvals) and
+the WASM pre-flight need third-party packages:
+
+```bash
 python3 -m pip install "cryptography>=42.0" "wasmtime>=15.0"
-python3 tools/mcp_stdio_proxy.py --self-test        # 10/10 expected
 ```
 
 Optional: build the pre-flight kernel.
@@ -23,7 +47,7 @@ rustup target add wasm32-unknown-unknown
 (cd tools/wasm_preflight && cargo build --target wasm32-unknown-unknown --release)
 ```
 
-## 2. Create a steward key and sign a manifest
+## 3. Create a steward key and sign a manifest
 
 ```bash
 python3 tools/lokahi_sign.py keygen --ed25519 --out steward.key
@@ -34,7 +58,7 @@ python3 tools/lokahi_sign.py manifest --key-file steward.key \
 
 `steward.key.pub` is written alongside. The gateway only needs the public key.
 
-## 3. Create the consent ring
+## 4. Create the consent ring
 
 Two of three stewards must sign an irreversible action.
 
@@ -43,7 +67,7 @@ python3 tools/lokahi_sign.py keygen --threshold 2 --n 3 --out-dir validators
 # validators/0.key … 2.key  +  validators/approvers.json
 ```
 
-## 4. Start the gateway
+## 5. Start the gateway
 
 ```bash
 python3 tools/mcp_stdio_proxy.py \
@@ -63,7 +87,7 @@ curl -s localhost:8787/healthz
 curl -s localhost:8787/readyz
 ```
 
-## 5. Make a decision
+## 6. Make a decision
 
 A read is allowed immediately:
 
@@ -102,7 +126,7 @@ Repeat the same call; it is now `allowed: true` with `quorum_met`.
 If nobody signs within the approval window, the retry is refused with
 `non_response`. Silence is never consent.
 
-## 6. Produce evidence an auditor can verify
+## 7. Produce evidence an auditor can verify
 
 ```bash
 python3 tools/lokahi_evidence.py build \
@@ -117,7 +141,7 @@ python3 tools/lokahi_evidence.py verify evidence.json \
 You should see every check pass. Tamper with `verdict` in `evidence.json` and
 verification fails.
 
-## 7. Prove the failure path
+## 8. Prove the failure path
 
 ```bash
 python3 tools/lokahi_demo_lock.py
@@ -130,7 +154,7 @@ In normal operation the lock engages by itself on any exception; the HTTP
 `/readyz` endpoint then returns 503 and every call is refused with
 `secure_state_active` until a human re-arms.
 
-## 8. Run the conformance suite
+## 9. Run the conformance suite
 
 ```bash
 python3 tools/conformance.py
@@ -142,6 +166,9 @@ All checks should pass. This suite is the compatibility contract.
 ## Where to go next
 
 - `docs/CONCEPTS.md` — the mental model in ten minutes.
+- `tools/lokahi_policy_frontends.py` — compile the supported Cedar and Rego
+  subsets into Lokahi rule IR; in the `robot` profile any erroring policy
+  refuses (never skip-on-error). Covered by `tests/test_policy_frontends.py`.
 - `docs/LOKAHI_VLA.md` — the VLA gate, for chunked robot policies, with a runnable example and the nine checks in order.
 - `policies/` — sector starting points.
 - `ROADMAP.md` — what is finished and what is not.
