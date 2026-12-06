@@ -13,6 +13,15 @@ These entries remove no refusal: both changes only refuse more.
   A ledger that fails verification refuses startup rather than truncating.
   Prefix truncation of the file is still undetectable without an external
   anchor (tracked separately as signed checkpoint anchoring).
+- Evidence exporter v2 (T-314): range packs for ledger seq A..B
+  (`lokahi_evidence.py build-range`/`verify-range`) reusing the per-decision
+  pack checks per entry, ZIP bundles (`export`/`verify-zip`) with a signed
+  manifest-of-files (per-file SHA-256), `policy_sha256`, and EN/DE/FR
+  regulator tables (AI Act Art. 12, DORA register rows, NIS2 Art. 21/23)
+  rendered from `tools/evidence_templates/` JSON with every row traced to a
+  ledger seq/hash. Export is read-only over the ledger. A range pack covers
+  one manifest; events the ledger does not record render a localized
+  "not recorded" marker rather than invented values.
 - Explicit kill switch (T-315): per-agent and per-tool operator pauses
   (`LokahiMCPGateway.pause_agent`/`pause_tool` and resumes) checked
   pre-forward in the one gateway decision path all transports share,

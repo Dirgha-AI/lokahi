@@ -1,0 +1,51 @@
+{
+  "id": "ai-act-art12",
+  "regulation": {
+    "en": "EU AI Act — Regulation (EU) 2024/1689, Article 12 (record-keeping)",
+    "de": "EU-KI-Verordnung — Verordnung (EU) 2024/1689, Artikel 12 (Aufzeichnungspflicht)",
+    "fr": "Règlement européen sur l'IA — Règlement (UE) 2024/1689, article 12 (archivage)"
+  },
+  "missing": {
+    "en": "not recorded in the ledger",
+    "de": "nicht im Ledger aufgezeichnet",
+    "fr": "non enregistré dans le registre"
+  },
+  "sections": [
+    {
+      "id": "records",
+      "kind": "entries",
+      "title": {
+        "en": "Article 12 records per decision",
+        "de": "Aufzeichnungen nach Artikel 12 pro Entscheidung",
+        "fr": "Archives selon l'article 12 par décision"
+      },
+      "columns": [
+        {"key": "seq", "source": "$seq", "label": {"en": "Seq", "de": "Nr.", "fr": "N°"}},
+        {"key": "ts_iso", "source": "$ts_iso", "label": {"en": "Timestamp (UTC)", "de": "Zeitstempel (UTC)", "fr": "Horodatage (UTC)"}},
+        {"key": "node", "source": "entry:node", "label": {"en": "System / node", "de": "System / Knoten", "fr": "Système / nœud"}},
+        {"key": "requester", "source": "entry:requester", "label": {"en": "Requester", "de": "Anfragender", "fr": "Demandeur"}},
+        {"key": "tool", "source": "entry:tool", "label": {"en": "Tool", "de": "Werkzeug", "fr": "Outil"}},
+        {"key": "verdict", "source": "entry:verdict", "label": {"en": "Verdict", "de": "Entscheidung", "fr": "Décision"}},
+        {"key": "reasons", "source": "entry:reasons", "label": {"en": "Reasons", "de": "Begründung", "fr": "Motifs"}},
+        {"key": "action_digest", "source": "entry:action_digest", "label": {"en": "Action digest", "de": "Aktions-Digest", "fr": "Empreinte de l'action"}},
+        {"key": "policy_sha256", "source": "$policy_sha256", "label": {"en": "Policy SHA-256", "de": "Policy-SHA-256", "fr": "SHA-256 de la politique"}},
+        {"key": "hash", "source": "$hash", "label": {"en": "Entry hash", "de": "Eintrag-Hash", "fr": "Empreinte de l'entrée"}},
+        {"key": "prev", "source": "$prev", "label": {"en": "Previous hash", "de": "Vorgänger-Hash", "fr": "Empreinte précédente"}}
+      ]
+    }
+  ],
+  "notes": {
+    "en": [
+      "Article 12 requires automatic recording of events over the lifetime of a high-risk AI system. This table traces each recorded gate decision to its ledger sequence and hash; input payloads themselves are not stored in the ledger (only their bound action digest).",
+      "Mapping aid only — not legal advice; applicability depends on the system's classification."
+    ],
+    "de": [
+      "Artikel 12 verlangt die automatische Aufzeichnung von Ereignissen über den Lebenszyklus eines Hochrisiko-KI-Systems. Diese Tabelle führt jede aufgezeichnete Gate-Entscheidung auf ihre Ledger-Sequenz und ihren Hash zurück; die Eingabedaten selbst werden nicht im Ledger gespeichert (nur ihr gebundener Aktions-Digest).",
+      "Nur eine Zuordnungshilfe — keine Rechtsberatung; die Anwendbarkeit hängt von der Einstufung des Systems ab."
+    ],
+    "fr": [
+      "L'article 12 exige l'enregistrement automatique des événements tout au long du cycle de vie d'un système d'IA à haut risque. Ce tableau relie chaque décision de contrôle enregistrée à sa séquence et à son empreinte dans le registre ; les données d'entrée elles-mêmes ne sont pas stockées dans le registre (seule leur empreinte d'action liée y figure).",
+      "Aide à la correspondance uniquement — pas un avis juridique ; l'applicabilité dépend de la classification du système."
+    ]
+  }
+}

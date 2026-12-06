@@ -6,8 +6,8 @@ gateway, the FastMCP server, and the CLIs - is a thin adapter over the six
 functions in this module:
 
     decide      evaluate one tool call against the signed policy
-    receipt     build an offline evidence bundle for one ledger entry
-    verify      verify a receipt bundle offline
+    receipt     build an offline evidence bundle for one entry or a seq range
+    verify      verify a receipt bundle (single or range) offline
     compile     validate and compile a manifest into an enforced tool policy
     ratify      count signed approvals for one action digest
     conformance run the published conformance suite
@@ -222,6 +222,10 @@ class ReceiptRequest:
     action_digest: Optional[str] = None
     pack_key: Optional[str] = None
     created_at: Optional[float] = None
+    # Range export (T-314): when `to_seq` is set, build a range pack for
+    # `from_seq` (default: `seq`) .. `to_seq` instead of a single-entry pack.
+    from_seq: Optional[int] = None
+    to_seq: Optional[int] = None
 
 
 @dataclass(frozen=True)
@@ -235,12 +239,24 @@ class ReceiptResult:
 
 
 def receipt(request: ReceiptRequest) -> ReceiptResult:
-    """Build an offline evidence bundle for one ledger entry."""
+    """Build an offline evidence bundle for one ledger entry or a seq range."""
     from lokahi import Manifest, Signer
-    from lokahi_evidence import EVIDENCE_FORMAT, build_evidence
+    from lokahi_evidence import EVIDENCE_FORMAT, RANGE_FORMAT, build_evidence, build_range_evidence
 
     manifest = Manifest.from_dict(request.manifest)
     pack_signer = Signer(request.pack_key.encode("utf-8")) if request.pack_key else None
+    if request.to_seq is not None:
+        from_seq = request.from_seq if request.from_seq is not None else request.seq
+        bundle = build_range_evidence(
+            request.entries,
+            manifest,
+            from_seq,
+            request.to_seq,
+            approvals=request.approvals,
+            pack_signer=pack_signer,
+            created_at=request.created_at,
+        )
+        return ReceiptResult(format=RANGE_FORMAT, seq=int(from_seq), bundle=bundle)
     bundle = build_evidence(
         request.entries,
         request.seq,
@@ -297,10 +313,16 @@ class VerifyResult:
 
 
 def verify(request: VerifyRequest) -> VerifyResult:
-    """Verify a receipt bundle offline and expose the four headline answers."""
-    from lokahi_evidence import verify_evidence
+    """Verify a receipt bundle offline and expose the four headline answers.
 
-    report = verify_evidence(
+    Dispatches on the bundle format: single-entry packs use the v1 checks,
+    range packs (T-314) aggregate the same named checks across the range.
+    """
+    from lokahi_evidence import RANGE_FORMAT, verify_evidence, verify_range_evidence
+
+    bundle_format = request.bundle.get("format") if isinstance(request.bundle, dict) else None
+    verify_fn = verify_range_evidence if bundle_format == RANGE_FORMAT else verify_evidence
+    report = verify_fn(
         request.bundle,
         manifest_key=request.manifest_key,
         validators=request.validators,
@@ -315,6 +337,9 @@ def verify(request: VerifyRequest) -> VerifyResult:
 
     decision = request.bundle.get("decision") if isinstance(request.bundle, dict) else None
     verdict = decision.get("verdict") if isinstance(decision, dict) else None
+    if not verdict and bundle_format == RANGE_FORMAT and isinstance(request.bundle, dict):
+        rng = request.bundle.get("range") or {}
+        verdict = f"range {rng.get('from_seq')}..{rng.get('to_seq')}"
 
     return VerifyResult(
         ok=bool(report.ok),

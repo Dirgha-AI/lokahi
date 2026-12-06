@@ -81,4 +81,5 @@ package-dir = {"lokahi" = "tools"}
 packages = ["lokahi", "lokahi.decisions", "lokahi.vla", "lokahi.vla.adapters"]
 
 [tool.setuptools.package-data]
+"lokahi" = ["evidence_templates/*.json"]
 "lokahi.decisions" = ["model.json"]

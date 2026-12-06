@@ -358,6 +358,19 @@ def run_in_process(suite: Suite) -> None:
     suite.check("evidence pack verifies offline", lambda: verify_evidence(
         bundle, manifest_key=MANIFEST_KEY.decode()).ok)
 
+    from lokahi_evidence import build_range_evidence, verify_range_evidence
+
+    range_bundle = build_range_evidence(
+        gw_ledger.ledger.entries, manifest, 0, len(gw_ledger.ledger.entries) - 1,
+        pack_signer=signer,
+    )
+    suite.check("range evidence pack verifies offline", lambda: verify_range_evidence(
+        range_bundle, manifest_key=MANIFEST_KEY.decode(), pack_key=MANIFEST_KEY.decode()).ok)
+    tampered_range = json.loads(json.dumps(range_bundle))
+    tampered_range["entries"][0]["verdict"] = "forbidden"
+    suite.check("tampered range entry is detected", lambda: not verify_range_evidence(
+        tampered_range, manifest_key=MANIFEST_KEY.decode()).ok)
+
     # --- stateful sequence dimension (M2-temporal) ------------------------
     from lokahi_temporal import TemporalLedger
 

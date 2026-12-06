@@ -1,0 +1,49 @@
+{
+  "id": "dora-register",
+  "regulation": {
+    "en": "DORA — Regulation (EU) 2022/2554, Article 28(3) register of information",
+    "de": "DORA — Verordnung (EU) 2022/2554, Artikel 28(3) Informationsregister",
+    "fr": "DORA — Règlement (UE) 2022/2554, article 28(3) registre d'information"
+  },
+  "missing": {
+    "en": "not recorded in the ledger",
+    "de": "nicht im Ledger aufgezeichnet",
+    "fr": "non enregistré dans le registre"
+  },
+  "sections": [
+    {
+      "id": "register_rows",
+      "kind": "entries",
+      "title": {
+        "en": "Register rows per recorded ICT service decision",
+        "de": "Registerzeilen pro aufgezeichneter IKT-Service-Entscheidung",
+        "fr": "Lignes du registre par décision de service TIC enregistrée"
+      },
+      "columns": [
+        {"key": "seq", "source": "$seq", "label": {"en": "Register row ref (ledger seq)", "de": "Registerreferenz (Ledger-Nr.)", "fr": "Référence (seq du registre)"}},
+        {"key": "tool", "source": "entry:tool", "label": {"en": "ICT service / function", "de": "IKT-Service / Funktion", "fr": "Service TIC / fonction"}},
+        {"key": "node", "source": "entry:node", "label": {"en": "Provider node (operator side)", "de": "Anbieter-Knoten (Betreiberseite)", "fr": "Nœud du fournisseur (côté opérateur)"}},
+        {"key": "ts_iso", "source": "$ts_iso", "label": {"en": "Decision timestamp (UTC)", "de": "Entscheidungszeitpunkt (UTC)", "fr": "Date de la décision (UTC)"}},
+        {"key": "verdict", "source": "entry:verdict", "label": {"en": "Gate verdict", "de": "Gate-Entscheidung", "fr": "Décision du contrôle"}},
+        {"key": "policy_sha256", "source": "$policy_sha256", "label": {"en": "Governing policy SHA-256", "de": "Maßgebliche Policy-SHA-256", "fr": "SHA-256 de la politique applicable"}},
+        {"key": "contract_term", "source": "$missing", "label": {"en": "Contract start / end", "de": "Vertragsbeginn / -ende", "fr": "Début / fin du contrat"}},
+        {"key": "exit_strategy", "source": "$missing", "label": {"en": "Exit strategy", "de": "Exit-Strategie", "fr": "Stratégie de sortie"}},
+        {"key": "hash", "source": "$hash", "label": {"en": "Entry hash (trace)", "de": "Eintrag-Hash (Nachverfolgung)", "fr": "Empreinte de l'entrée (traçabilité)"}}
+      ]
+    }
+  ],
+  "notes": {
+    "en": [
+      "DORA's register of information is maintained per ICT third-party arrangement; rows here are per recorded gate decision and trace to a ledger seq/hash, so arrangements can be aggregated upstream by tool and provider node.",
+      "Contract dates and exit strategies are commercial records outside the ledger; those columns render the missing marker instead of inventing values."
+    ],
+    "de": [
+      "Das DORA-Informationsregister wird pro IKT-Drittprovider-Vereinbarung geführt; die Zeilen hier beziehen sich auf einzelne aufgezeichnete Gate-Entscheidungen und verweisen auf Ledger-Nr./Hash, so dass Vereinbarungen vorgelagert nach Werkzeug und Anbieter-Knoten aggregiert werden können.",
+      "Vertragsdaten und Exit-Strategien sind kommerzielle Aufzeichnungen außerhalb des Ledgers; diese Spalten zeigen die Fehlstellen-Markierung, statt Werte zu erfinden."
+    ],
+    "fr": [
+      "Le registre d'information DORA est tenu par arrangement avec un prestataire TIC tiers ; les lignes ici correspondent à des décisions de contrôle enregistrées et renvoient à la séquence/empreinte du registre, ce qui permet une agrégation en amont par outil et par nœud fournisseur.",
+      "Les dates de contrat et les stratégies de sortie sont des documents commerciaux extérieurs au registre ; ces colonnes affichent le marqueur d'absence au lieu d'inventer des valeurs."
+    ]
+  }
+}

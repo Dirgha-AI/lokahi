@@ -1,0 +1,99 @@
+{
+  "id": "nis2-art21-23",
+  "regulation": {
+    "en": "NIS2 — Directive (EU) 2022/2555, Articles 21 (risk-management measures) and 23 (reporting obligations)",
+    "de": "NIS2 — Richtlinie (EU) 2022/2555, Artikel 21 (Risikomanagementmaßnahmen) und 23 (Meldepflichten)",
+    "fr": "NIS2 — Directive (UE) 2022/2555, articles 21 (mesures de gestion des risques) et 23 (obligations de notification)"
+  },
+  "missing": {
+    "en": "not recorded in the ledger",
+    "de": "nicht im Ledger aufgezeichnet",
+    "fr": "non enregistré dans le registre"
+  },
+  "sections": [
+    {
+      "id": "measures",
+      "kind": "static",
+      "title": {
+        "en": "Article 21(2) security measures — ledger evidence",
+        "de": "Sicherheitsmaßnahmen nach Artikel 21(2) — Ledger-Nachweis",
+        "fr": "Mesures de sécurité de l'article 21(2) — preuve du registre"
+      },
+      "headers": {
+        "en": ["Measure", "What the ledger records"],
+        "de": ["Maßnahme", "Was das Ledger aufzeichnet"],
+        "fr": ["Mesure", "Ce que le registre enregistre"]
+      },
+      "rows": {
+        "en": [
+          {"id": "a", "measure": "Risk analysis and information system security policies", "evidence": "Signed manifest policy bound by policy_sha256; every allowed and refused call is hash-chained with its reasons."},
+          {"id": "b", "measure": "Incident handling", "evidence": "Fail-secure transitions and kill-switch pauses/resumes are ledger events; refusals carry explicit reasons."},
+          {"id": "c", "measure": "Business continuity, disaster recovery and crisis management", "evidence": "The ledger is append-only and hash-chained; a rebuilt ledger continues the same history after restart. Recovery procedures themselves sit outside the ledger."},
+          {"id": "d", "measure": "Supply-chain security (direct supplier relationships)", "evidence": "Per-tool policy in the signed manifest (class, jurisdiction, residency); tool pinning refuses catalogue drift."},
+          {"id": "e", "measure": "Secure acquisition, development and maintenance; vulnerability handling and disclosure", "evidence": "Manifest/policy changes alter the signature and policy digest; evidence packs verify offline against out-of-band keys."},
+          {"id": "f", "measure": "Assessing the effectiveness of risk-management measures", "evidence": "The conformance suite and sequence-budget replay give reproducible, dated checks over the same ledger."},
+          {"id": "g", "measure": "Basic cyber hygiene practices and staff training", "evidence": "Not recorded in the ledger: training records are organisational evidence held outside this export."},
+          {"id": "h", "measure": "Cryptography and encryption policies", "evidence": "Hash-chained records (SHA-256) and signed manifests/approvals; the pack claims state what signatures do and do not prove."},
+          {"id": "i", "measure": "Human resources security, access control and asset management", "evidence": "Per-consumer tool ACLs and operator roles gate who may invoke and approve; entries record the authenticated requester."},
+          {"id": "j", "measure": "Multifactor authentication, secure communications and continuous authentication", "evidence": "Out-of-band signed approvals bind approvers to the exact action digest; transport authentication is a deployment property outside the ledger."}
+        ],
+        "de": [
+          {"id": "a", "measure": "Risikoanalyse und Sicherheitsrichtlinien für Informationssysteme", "evidence": "Signierte Manifest-Policy, gebunden über Policy-SHA-256; jeder erlaubte und abgelehnte Aufruf ist mit Begründung hash-verkettet."},
+          {"id": "b", "measure": "Behandlung von Sicherheitsvorfällen", "evidence": "Fail-Secure-Übergänge und Kill-Switch-Pausierungen/-Wiederaufnahmen sind Ledger-Ereignisse; Ablehnungen tragen explizite Begründungen."},
+          {"id": "c", "measure": "Kontinuität, Wiederherstellung und Krisenmanagement", "evidence": "Das Ledger ist append-only und hash-verkettet; ein rekonstruiertes Ledger setzt dieselbe Historie nach einem Neustart fort. Wiederherstellungsverfahren selbst liegen außerhalb des Ledgers."},
+          {"id": "d", "measure": "Sicherheit der Lieferkette (direkte Lieferantenbeziehungen)", "evidence": "Werkzeugbezogene Policy im signierten Manifest (Klasse, Zuständigkeit, Datenresidenz); Tool-Pinning lehnt Katalog-Abweichungen ab."},
+          {"id": "e", "measure": "Sichere Beschaffung, Entwicklung und Wartung; Umgang mit Schwachstellen", "evidence": "Manifest-/Policy-Änderungen verändern Signatur und Policy-Digest; Nachweis-Pakete lassen sich offline gegen außerbandig übergebene Schlüssel prüfen."},
+          {"id": "f", "measure": "Bewertung der Wirksamkeit der Risikomanagementmaßnahmen", "evidence": "Die Konformitätssuite und die Replay-Prüfung der Sequenzbudgets liefern reproduzierbare, datierte Prüfungen über dasselbe Ledger."},
+          {"id": "g", "measure": "Grundlegende Cyber-Hygiene und Schulungen", "evidence": "Nicht im Ledger aufgezeichnet: Schulungsnachweise sind organisatorische Nachweise außerhalb dieses Exports."},
+          {"id": "h", "measure": "Kryptografie- und Verschlüsselungsrichtlinien", "evidence": "Hash-verkettete Aufzeichnungen (SHA-256) sowie signierte Manifeste und Freigaben; der Claims-Abschnitt des Pakets benennt, was Signaturen beweisen und was nicht."},
+          {"id": "i", "measure": "Personalsicherheit, Zugangskontrolle und Anlagenverwaltung", "evidence": "Werkzeug-ACLs pro Verbraucher und Operator-Rollen steuern, wer aufrufen und freigeben darf; Einträge zeichnen den authentifizierten Anfragenden auf."},
+          {"id": "j", "measure": "Multifaktor-Authentifizierung, sichere Kommunikation und kontinuierliche Authentifizierung", "evidence": "Außerbandig signierte Freigaben binden Freigebende an den exakten Aktions-Digest; Transport-Authentifizierung ist eine Bereitstellungseigenschaft außerhalb des Ledgers."}
+        ],
+        "fr": [
+          {"id": "a", "measure": "Analyse de risques et politiques de sécurité des systèmes d'information", "evidence": "Politique du manifeste signé, liée par SHA-256 de la politique ; chaque appel autorisé ou refusé est chaîné par empreinte avec ses motifs."},
+          {"id": "b", "measure": "Gestion des incidents", "evidence": "Les transitions fail-secure et les pauses/reprises du kill-switch sont des événements du registre ; les refus portent des motifs explicites."},
+          {"id": "c", "measure": "Continuité d'activité, reprise après sinistre et gestion de crise", "evidence": "Le registre est append-only et chaîné par empreinte ; un registre reconstruit poursuit le même historique après un redémarrage. Les procédures de reprise sont extérieures au registre."},
+          {"id": "d", "measure": "Sécurité de la chaîne d'approvisionnement (relations directes avec les fournisseurs)", "evidence": "Politique par outil dans le manifeste signé (classe, juridiction, résidence des données) ; l'épinglage d'outils refuse toute dérive du catalogue."},
+          {"id": "e", "measure": "Acquisition, développement et maintenance sécurisés ; gestion des vulnérabilités", "evidence": "Toute modification du manifeste ou de la politique change la signature et l'empreinte de la politique ; les packs de preuve se vérifient hors ligne avec des clés transmises hors bande."},
+          {"id": "f", "measure": "Évaluation de l'efficacité des mesures de gestion des risques", "evidence": "La suite de conformité et la relecture des budgets de séquence fournissent des contrôles reproductibles et datés sur le même registre."},
+          {"id": "g", "measure": "Hygiène cybernétique de base et formation du personnel", "evidence": "Non enregistré dans le registre : les preuves de formation sont des documents organisationnels extérieurs à cette exportation."},
+          {"id": "h", "measure": "Politiques de cryptographie et de chiffrement", "evidence": "Enregistrements chaînés par empreinte (SHA-256) et manifestes/approbations signés ; la section « claims » du pack indique ce que les signatures prouvent et ne prouvent pas."},
+          {"id": "i", "measure": "Sécurité des ressources humaines, contrôle d'accès et gestion des actifs", "evidence": "Les ACL par consommateur et les rôles d'opérateur contrôlent qui peut invoquer et approuver ; les entrées enregistrent le demandeur authentifié."},
+          {"id": "j", "measure": "Authentification multifactorielle, communications sécurisées et authentification continue", "evidence": "Les approbations signées hors bande lient les approbateurs à l'empreinte exacte de l'action ; l'authentification de transport est une propriété du déploiement extérieure au registre."}
+        ]
+      }
+    },
+    {
+      "id": "incidents",
+      "kind": "entries",
+      "title": {
+        "en": "Article 23 incident-notification fields per recorded decision",
+        "de": "Meldeangaben nach Artikel 23 pro aufgezeichneter Entscheidung",
+        "fr": "Champs de notification d'incident (article 23) par décision enregistrée"
+      },
+      "columns": [
+        {"key": "seq", "source": "$seq", "label": {"en": "Seq (incident ref)", "de": "Nr. (Vorfallsreferenz)", "fr": "N° (référence d'incident)"}},
+        {"key": "ts_iso", "source": "$ts_iso", "label": {"en": "Detection / decision time (UTC)", "de": "Erkennungs-/Entscheidungszeitpunkt (UTC)", "fr": "Heure de détection / décision (UTC)"}},
+        {"key": "tool", "source": "entry:tool", "label": {"en": "Affected service / tool", "de": "Betroffener Service / Werkzeug", "fr": "Service / outil concerné"}},
+        {"key": "verdict", "source": "entry:verdict", "label": {"en": "Verdict", "de": "Entscheidung", "fr": "Décision"}},
+        {"key": "reasons", "source": "entry:reasons", "label": {"en": "Incident nature (gate reasons)", "de": "Art des Vorfalls (Gate-Begründung)", "fr": "Nature de l'incident (motifs du contrôle)"}},
+        {"key": "severity", "source": "$missing", "label": {"en": "Severity classification", "de": "Schweregrad-Einstufung", "fr": "Classification de gravité"}},
+        {"key": "hash", "source": "$hash", "label": {"en": "Entry hash (trace)", "de": "Eintrag-Hash (Nachverfolgung)", "fr": "Empreinte de l'entrée (traçabilité)"}}
+      ]
+    }
+  ],
+  "notes": {
+    "en": [
+      "Article 23 notification deadlines (early warning within 24 hours, incident notification within 72 hours, final report within one month) run from awareness of the incident; the ledger timestamps here are gate-decision times and can evidence when a refusal, escalation or pause was recorded.",
+      "Severity classification is an organisational judgement outside the ledger and renders the missing marker."
+    ],
+    "de": [
+      "Die Meldefristen nach Artikel 23 (Frühwarnung binnen 24 Stunden, Meldung binnen 72 Stunden, Abschlussbericht binnen eines Monats) laufen ab der Kenntnis des Vorfalls; die Ledger-Zeitstempel hier sind Gate-Entscheidungszeiten und können belegen, wann eine Ablehnung, Eskalation oder Pausierung aufgezeichnet wurde.",
+      "Die Schweregrad-Einstufung ist eine organisatorische Beurteilung außerhalb des Ledgers und zeigt die Fehlstellen-Markierung."
+    ],
+    "fr": [
+      "Les délais de notification de l'article 23 (alerte précoce sous 24 heures, notification sous 72 heures, rapport final sous un mois) courent à partir de la prise de connaissance de l'incident ; les horodatages du registre ici sont des heures de décision du contrôle et peuvent établir quand un refus, une escalade ou une pause a été enregistré.",
+      "La classification de gravité est un jugement organisationnel extérieur au registre et affiche le marqueur d'absence."
+    ]
+  }
+}
