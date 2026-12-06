@@ -20,7 +20,7 @@ COPY pyproject.toml README.md LICENSE ./
 COPY tools ./tools
 COPY examples ./examples
 COPY docs ./docs
-COPY policies ./policies 2>/dev/null || true
+COPY policies ./policies
 
 # Install runtime deps only (no optional SLM backends in the base image).
 RUN pip install --no-cache-dir "cryptography>=42.0" "wasmtime>=15.0" \
