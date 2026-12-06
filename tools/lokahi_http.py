@@ -331,6 +331,25 @@ def make_handler(
                 self._json(400, {"error": "invalid_json"}, extra_headers=rid_headers)
                 return
 
+            # T-177 F4 merged-tree fix (38bf6bc server gate): some Python
+            # builds parse 5000-deep JSON successfully, so RecursionError
+            # never fires and rejection fell through to invalid_request.
+            # Reject excessive nesting explicitly, as invalid_json.
+            _stack = [(payload, 0)]
+            _too_deep = False
+            while _stack:
+                _node, _d = _stack.pop()
+                if _d > 100:
+                    _too_deep = True
+                    break
+                if isinstance(_node, dict):
+                    _stack.extend((v, _d + 1) for v in _node.values())
+                elif isinstance(_node, list):
+                    _stack.extend((v, _d + 1) for v in _node)
+            if _too_deep:
+                self._json(400, {"error": "invalid_json"}, extra_headers=rid_headers)
+                return
+
             try:
                 request = lokahi_authzen.parse_request(payload)
             except lokahi_authzen.AuthZENError as exc:
