@@ -52,8 +52,8 @@ masking actually replaced something, and carries types/paths only --
 never original values. With masking off/unset the arguments, digests
 and record shape are byte-identical to Phase 1a.
 
-Response scanning (Phase 1c, pure core only -- NOT wired): the egress
-complement of 1a/1b. ``scan_response_text`` walks string values in a tool
+Response scanning (Phase 1c; pure core wired via ``tools/mcp_relay.py``):
+the egress complement of 1a/1b. ``scan_response_text`` walks string values in a tool
 result / JSON-RPC response reusing the SAME ``PATTERNS`` table (never a
 second copy), but reports ``response_path`` instead of ``arg_path``.
 ``mask_response_text`` mirrors ``mask_arguments``: deep copy, span
@@ -70,40 +70,45 @@ fragment keeps its leading ``result.`` segment
 itself (path ``result``).
 
 Feasibility, inspected not guessed: there is NO response interception
-seam in this gateway today, so 1c ships core only and the proxy loop is
-deliberately not restructured in this slice. ``mcp_stdio_proxy`` is a
-decision filter, not a forwarding proxy -- its module docstring states
-it "does not launch or relay to the tool server and does not inspect
-tool results"; ``intercept`` only decides a request and ``_record``
-returns ``forwarded_request`` to the caller, nothing dispatches to a
-host tool server or reads a reply; the stdio loop in ``main`` reads
-agent lines from ``sys.stdin``, calls ``lokahi_ops.decide``, and writes
-the decision envelope to ``sys.stdout``. ``lokahi_ops.tool_result``
-renders Lokahi's OWN decision as an MCP result; it is not an upstream
-tool result. ``_record`` is likewise a pre-dispatch decision recorder
-(fixed evidence allowlist in ``evidence_extra``) with no post-dispatch
-record path, so recording response findings would require a new ledger
-path -- a parallel ledger is not invented here.
+seam in the gateway, so the proxy loop is deliberately not restructured
+for this wiring. ``mcp_stdio_proxy`` remains a decision filter, not a
+forwarding proxy -- its module docstring states it "does not launch or
+relay to the tool server and does not inspect tool results";
+``intercept`` only decides a request and ``_record`` returns
+``forwarded_request`` to the caller, nothing dispatches to a host tool
+server or reads a reply; ``lokahi_ops.tool_result`` renders Lokahi's
+OWN decision as an MCP result, not an upstream tool result. Phase 1c is
+instead wired in a NEW module, ``tools/mcp_relay.py``: a bidirectional
+relay supervising a host tool server that reuses ``lokahi_ops.decide``
+for the agent->host direction and only then has host replies to scan.
+The relay's post-dispatch record mirrors ``_record``'s
+evidence-allowlist mechanics -- one new top-level evidence key,
+``content_classifier_response``, appended via ``Ledger.append`` on the
+gateway's own hash-chained ledger and persisted with the proxy's
+``append_ledger_line`` -- so there is no parallel ledger and the proxy
+decision path is untouched.
 
-Future wiring, when the loop becomes a real bidirectional relay:
-(1) launch/supervise the host server and correlate its replies to the
-forwarded ``tools/call`` by JSON-RPC id; (2) hook AFTER parsing a host
-response and BEFORE writing its bytes to the agent: scan the ``result``
-subtree with ``scan_response_text`` and -- only in enforce mode with
-``LOKAHI_CONTENT_MASK`` on (validated exactly as in 1b) -- forward the
-``mask_response_text`` copy with ``jsonrpc``/``id``/framing preserved,
-otherwise forward the original bytes untouched (not a re-serialisation);
-(3) record types/``response_path``s only (capped like 1a, plus a digest
-of the scanned result via ``input_digest``) through a post-dispatch
-append on the existing hash-chained ledger -- e.g. extending
-``_record``'s evidence allowlist -- before the (possibly masked) bytes
+Wiring (``tools/mcp_relay.py``): (1) launch/supervise the host server
+and correlate its replies to the forwarded ``tools/call`` by JSON-RPC
+id (registered before the request bytes reach the host); (2) hook
+AFTER parsing a host response and BEFORE writing its bytes to the
+agent: scan the ``result`` subtree with ``scan_response_text`` and --
+only in enforce mode with ``LOKAHI_CONTENT_MASK`` on (validated exactly
+as in 1b) -- forward the ``mask_response_text`` copy with
+``jsonrpc``/``id``/framing preserved, otherwise forward the original
+bytes untouched (not a re-serialisation); (3) record
+types/``response_path``s only (capped like 1a, plus a digest of the
+scanned result via ``input_digest``) through a post-dispatch append on
+the existing hash-chained ledger, before the (possibly masked) bytes
 are forwarded, so record and forwarded bytes agree. Defaults stay
 record-only because a result can legitimately carry credential-shaped
 data an authorised tool was asked to return, and rewriting bytes by
 default would break clients that parse or hash ``content`` /
 ``structuredContent``; generic assignments are config-like and are
-never masked (see 1b). Until that relay exists this core is pure: no
-gateway path calls it, and classifier-off behaviour is unchanged.
+never masked (see 1b). The proxy alone still never sees a result: this
+core is pure and is called by the relay around the gateway, not by any
+gateway path, and classifier-off behaviour is unchanged (no scan, no
+record, in either direction).
 
 Receipt hygiene (design doc section 3): a record carries the classifier
 name/version/profile, its verdict, finding *types* with arg paths and
@@ -121,9 +126,10 @@ Scope limits, deliberate for 1a:
     opt-in and operates on a deep copy; with it off the host still
     executes the original bytes on a ``compliant`` verdict and findings
     only tighten the verdict.
-  * Tool results: Phase 1c ships the pure response scanner/masker above
-    but does NOT wire it into the gateway -- the gateway is a decision
-    filter and never sees a result (see the Phase 1c note above).
+  * Tool results: Phase 1c's pure response scanner/masker is wired
+    through ``tools/mcp_relay.py`` only -- the gateway/proxy decision
+    path is a decision filter and never sees a result (see the Phase 1c
+    note above), so running the proxy alone scans arguments only.
 """
 from __future__ import annotations
 
@@ -452,8 +458,9 @@ def scan_response_text(text: Any) -> list[dict[str, Any]]:
     ``result.structuredContent.token``, bare text at ``result``) instead of
     ``arg_path``. One finding per (pattern, response_path), like 1a, and
     matched text is never included. Non-string leaves (and dict keys,
-    mirroring the 1a scope limits) are not scanned. Pure: nothing here is
-    wired into the gateway (see the Phase 1c module-docstring note).
+    mirroring the 1a scope limits) are not scanned. Pure: the gateway
+    itself never calls this -- ``tools/mcp_relay.py`` calls it on
+    correlated host results (see the Phase 1c module-docstring note).
     """
     findings: list[dict[str, Any]] = []
     seen: set[tuple[str, str]] = set()
