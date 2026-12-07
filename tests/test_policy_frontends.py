@@ -292,6 +292,138 @@ def test_rego_deny_with_message_capture():
     assert [r["verdict"] for r in ir["rules"]] == ["REFUSE"]
 
 
+def test_rego_default_assign_operator_spelling():
+    # Rego v1 writes `default allow := false`; it is the same statement.
+    source = VALID_REGO.replace("default allow = false", "default allow := false")
+    ir = parse_rego_to_ir(source)
+    assert ir["errors"] == [], ir
+    assert ir["summary"] == {"ALLOW": 1, "REFUSE": 1, "errors": 0}
+    assert evaluate_ir(ir, principal="User::alice", action="read_meter",
+                       resource="Meter::M-104") == "ALLOW"
+
+
+def test_rego_default_deny_assign_still_refused():
+    # Only the fail-closed default is supported, in either spelling.
+    ir = parse_rego_to_ir(
+        "package lokahi\ndefault deny := false\n"
+        'allow if { input.action == "read" }')
+    assert_robot_refuses(ir, action="read")
+
+
+def test_rego_package_bracket_segments():
+    ir = parse_rego_to_ir(
+        'package policy["pr-check"]\n'
+        "default allow = false\n"
+        'allow if { input.action == "read" }\n')
+    assert ir["errors"] == [], ir
+    assert ir["rules"][0]["detail"] == {"package": "policy.pr-check"}
+    assert evaluate_ir(ir, action="read") == "ALLOW"
+
+
+def test_rego_import_alias_accepted():
+    ir = parse_rego_to_ir(
+        "package lokahi\n"
+        "import data.lib.defaults as defaults\n"
+        "default allow = false\n"
+        'allow if { input.action == "read" }\n')
+    assert ir["errors"] == [], ir
+    assert evaluate_ir(ir, action="read") == "ALLOW"
+
+
+def test_rego_bracket_ref_operands():
+    ir = parse_rego_to_ir(
+        "package lokahi\n"
+        "default allow = false\n"
+        'allow if { input["action"] == "read_meter"\n'
+        '           input["user"].role == "crew" }\n')
+    assert ir["errors"] == [], ir
+    allow = ir["rules"][0]
+    assert allow["action"] == {"operator": "==", "value": "read_meter"}
+    assert {c["operand"] for c in allow["conditions"]} == {
+        "input.action", "input.user.role"}
+    assert evaluate_ir(ir, action="read_meter",
+                       context={"input": {"user": {"role": "crew"}}}) == "ALLOW"
+    assert evaluate_ir(ir, action="read_meter",
+                       context={"input": {"user": {"role": "guest"}}}) == "REFUSE"
+
+
+def test_rego_bracket_ref_non_identifier_segment_refused():
+    # A quoted segment that is not a plain identifier cannot be a dotted
+    # operand; the condition must refuse, never guess.
+    ir = parse_rego_to_ir(
+        "package lokahi\n"
+        'allow if { input["x-y"] == "a" }\n')
+    assert_robot_refuses(ir, action="read")
+
+
+def test_rego_deny_contains_message_capture():
+    ir = parse_rego_to_ir(
+        "package lokahi\n"
+        "default allow = false\n"
+        'allow if { input.action == "read_meter" }\n'
+        "deny contains msg if {\n"
+        '    input.action == "cutoff_water_valve"\n'
+        '    msg := "valve cutoff requires a quorum"\n'
+        "}\n")
+    assert ir["errors"] == [], ir
+    assert [r["kind"] for r in ir["rules"]] == ["deny", "allow"]
+    assert evaluate_ir(ir, action="cutoff_water_valve") == "REFUSE"
+
+
+def test_rego_deny_contains_literal_one_liner_eval_and_missing_operand():
+    ir = parse_rego_to_ir(
+        "package lokahi\n"
+        "default allow := false\n"
+        'allow if { input.action == "read" }\n'
+        'deny contains "under 18" if input.age < 18\n')
+    assert ir["errors"] == [], ir
+    assert evaluate_ir(ir, action="read",
+                       context={"input": {"age": 30}}) == "ALLOW"
+    assert evaluate_ir(ir, action="read",
+                       context={"input": {"age": 10}}) == "REFUSE"
+    # Missing operand on the deny condition is indeterminate, never a
+    # silent fall-through to the allow rule (fail closed).
+    assert evaluate_ir(ir, action="read", context={"input": {}}) == "INDETERMINATE"
+
+
+def test_rego_one_liner_allow_rule():
+    ir = parse_rego_to_ir(
+        "package lokahi\n"
+        "default allow := false\n"
+        'allow if input.role == "admin"\n')
+    assert ir["errors"] == [], ir
+    assert evaluate_ir(ir, context={"input": {"role": "admin"}}) == "ALLOW"
+    assert evaluate_ir(ir, context={"input": {"role": "guest"}}) == "REFUSE"
+
+
+def test_rego_deny_contains_template_element_refused():
+    ir = parse_rego_to_ir(
+        "package lokahi\n"
+        'deny contains $"tool {input.tool} denied" if { input.tool == "x" }\n')
+    assert_robot_refuses(ir, action="read")
+
+
+def test_rego_allow_contains_head_refused():
+    ir = parse_rego_to_ir(
+        "package lokahi\n"
+        'allow contains msg if { input.action == "read"\n'
+        '                      msg := "ok" }\n')
+    assert_robot_refuses(ir, action="read")
+
+
+def test_rego_raw_string_with_quote_is_refused_cleanly_not_internal_error():
+    # A backtick raw string containing a double quote must not wedge the
+    # lexer into one whole-file internal error: the offending statement
+    # refuses like any other unsupported construct, fail-closed.
+    ir = parse_rego_to_ir(
+        "package lokahi\n"
+        "default allow = false\n"
+        'allow if { input.action == "read" }\n'
+        'helper if { regex.match(`\\[[^"]`, input.action) }\n')
+    assert_robot_refuses(ir, action="read")
+    assert all("unparseable Rego policy" not in e["message"] for e in ir["errors"])
+
+
 def test_rego_is_deterministic():
     assert parse_rego_to_ir(VALID_REGO) == parse_rego_to_ir(VALID_REGO)
 

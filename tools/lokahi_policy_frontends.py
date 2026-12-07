@@ -5,8 +5,11 @@ Integrate-first note (factory POLICY.md): this module is *not* a policy
 language or a policy engine. It is a thin, deterministic, pure-Python
 compiler for the small, commonly used subsets of Cedar (``permit`` /
 ``forbid`` with principal/action/resource scopes and ``when`` / ``unless``
-conditions) and Rego (``package``, ``default allow = false``, ``allow`` /
-``deny`` rules) that existing deployments already write. Anything outside
+conditions) and Rego (``package`` incl. quoted bracket segments,
+``default allow = false``/``:=``, ``allow`` / ``deny`` rules with brace or
+one-liner bodies, ``deny[msg]`` / ``deny contains msg`` message capture,
+dotted and string-bracket ``input[...]`` refs) that existing deployments
+already write. Anything outside
 those subsets is reported as an error instead of being guessed at, and no
 third-party parser dependency is added.
 
@@ -145,24 +148,29 @@ def _validate_profile(profile: Any) -> str:
 
 def _strip_comments(source: str, line_marker: Optional[str],
                       block: bool = False) -> str:
-    """Remove comments outside string literals, preserving newlines."""
+    """Remove comments outside string literals, preserving newlines.
+
+    Both double-quoted strings (with backslash escapes) and backtick raw
+    strings (no escapes; Rego `` `...` `` literals may contain quotes)
+    are tracked, so a quote inside a raw string cannot open a phantom
+    string."""
     out: list[str] = []
     i = 0
-    in_string = False
+    quote: Optional[str] = None
     while i < len(source):
         ch = source[i]
-        if in_string:
+        if quote is not None:
             out.append(ch)
-            if ch == "\\" and i + 1 < len(source):
+            if quote == '"' and ch == "\\" and i + 1 < len(source):
                 out.append(source[i + 1])
                 i += 2
                 continue
-            if ch == '"':
-                in_string = False
+            if ch == quote:
+                quote = None
             i += 1
             continue
-        if ch == '"':
-            in_string = True
+        if ch == '"' or ch == "`":
+            quote = ch
             out.append(ch)
             i += 1
             continue
@@ -179,7 +187,7 @@ def _strip_comments(source: str, line_marker: Optional[str],
             continue
         out.append(ch)
         i += 1
-    if in_string:
+    if quote is not None:
         raise _Unmapped("unterminated string literal")
     return "".join(out)
 
@@ -188,21 +196,21 @@ def _split_top_level(text: str, separator: str) -> list[str]:
     """Split on ``separator`` outside strings and any bracket nesting."""
     parts: list[str] = []
     depth = 0
-    in_string = False
+    quote: Optional[str] = None
     start = 0
     i = 0
     while i < len(text):
         ch = text[i]
-        if in_string:
-            if ch == "\\":
+        if quote is not None:
+            if quote == '"' and ch == "\\":
                 i += 2
                 continue
-            if ch == '"':
-                in_string = False
+            if ch == quote:
+                quote = None
             i += 1
             continue
-        if ch == '"':
-            in_string = True
+        if ch == '"' or ch == "`":
+            quote = ch
         elif ch in "([{":
             depth += 1
         elif ch in ")]}":
@@ -215,7 +223,7 @@ def _split_top_level(text: str, separator: str) -> list[str]:
             start = i
             continue
         i += 1
-    if in_string:
+    if quote is not None:
         raise _Unmapped("unterminated string literal")
     if depth != 0:
         raise _Unmapped("unbalanced brackets")
@@ -225,20 +233,20 @@ def _split_top_level(text: str, separator: str) -> list[str]:
 
 def _contains_top_level(text: str, needle: str) -> bool:
     depth = 0
-    in_string = False
+    quote: Optional[str] = None
     i = 0
     while i < len(text):
         ch = text[i]
-        if in_string:
-            if ch == "\\":
+        if quote is not None:
+            if quote == '"' and ch == "\\":
                 i += 2
                 continue
-            if ch == '"':
-                in_string = False
+            if ch == quote:
+                quote = None
             i += 1
             continue
-        if ch == '"':
-            in_string = True
+        if ch == '"' or ch == "`":
+            quote = ch
         elif ch in "([{":
             depth += 1
         elif ch in ")]}":
@@ -252,20 +260,20 @@ def _contains_top_level(text: str, needle: str) -> bool:
 def _find_matching(text: str, start: int, open_ch: str, close_ch: str) -> int:
     """Index of the bracket matching ``text[start] == open_ch``."""
     depth = 0
-    in_string = False
+    quote: Optional[str] = None
     i = start
     while i < len(text):
         ch = text[i]
-        if in_string:
-            if ch == "\\":
+        if quote is not None:
+            if quote == '"' and ch == "\\":
                 i += 2
                 continue
-            if ch == '"':
-                in_string = False
+            if ch == quote:
+                quote = None
             i += 1
             continue
-        if ch == '"':
-            in_string = True
+        if ch == '"' or ch == "`":
+            quote = ch
         elif ch == open_ch:
             depth += 1
         elif ch == close_ch:
@@ -392,6 +400,42 @@ def _find_comparison(text: str) -> Optional[tuple[int, str]]:
     return None
 
 
+_REF_SEGMENT_RE = re.compile(
+    r"\.([A-Za-z_][A-Za-z0-9_]*)|\[\"((?:[^\"\\]|\\.)*)\"\]")
+
+
+def _normalize_operand(token: str) -> Optional[str]:
+    """Canonical dotted operand for ``token``, or None if not a plain ref.
+
+    Accepts dotted refs (``input.user.role``) and mixes them with
+    string-literal bracket segments (``input["user"].role``, ``input["a"]``)
+    whose unquoted segment is a plain identifier. Anything else (numeric
+    or variable indexes, hyphenated segments, calls) returns None so the
+    caller refuses the condition instead of guessing a mapping.
+    """
+    token = token.strip()
+    if _OPERAND_RE.fullmatch(token):
+        return token
+    match = re.fullmatch(
+        r"([A-Za-z_][A-Za-z0-9_]*)"
+        r"((?:\.[A-Za-z_][A-Za-z0-9_]*|\[\"(?:[^\"\\]|\\.)*\"\])*)", token)
+    if not match or not match.group(2):
+        return None
+    parts = [match.group(1)]
+    for segment in _REF_SEGMENT_RE.finditer(match.group(2)):
+        if segment.group(1) is not None:
+            parts.append(segment.group(1))
+            continue
+        try:
+            value = _parse_string_literal(f'"{segment.group(2)}"')
+        except _Unmapped:
+            return None
+        if not _IDENT_RE.fullmatch(value):
+            return None
+        parts.append(value)
+    return ".".join(parts)
+
+
 def _parse_condition(text: str, negated: bool = False) -> dict:
     """Parse one comparison into a canonical condition, or raise _Unmapped."""
     stripped = text.strip()
@@ -400,8 +444,9 @@ def _parse_condition(text: str, negated: bool = False) -> dict:
     found = _find_comparison(stripped)
     if found is None:
         # Bare boolean operand, e.g. `context.admin` or Rego `input.admin`.
-        if _OPERAND_RE.fullmatch(stripped):
-            return {"operand": stripped, "operator": "==", "value": True,
+        operand = _normalize_operand(stripped)
+        if operand is not None:
+            return {"operand": operand, "operator": "==", "value": True,
                     "negated": negated}
         raise _Unmapped(f"unmapped condition {text!r}")
     pos, operator = found
@@ -409,20 +454,24 @@ def _parse_condition(text: str, negated: bool = False) -> dict:
     right = stripped[pos + len(operator):].strip()
     if operator == "in":
         # `operand in [literals]` or `"literal" in operand.list`.
-        if _OPERAND_RE.fullmatch(left):
-            return {"operand": left, "operator": "in",
+        left_operand = _normalize_operand(left)
+        if left_operand is not None:
+            return {"operand": left_operand, "operator": "in",
                     "value": _parse_literal(right), "negated": negated}
-        if _OPERAND_RE.fullmatch(right):
-            return {"operand": right, "operator": "contains",
+        right_operand = _normalize_operand(right)
+        if right_operand is not None:
+            return {"operand": right_operand, "operator": "contains",
                     "value": _parse_literal(left), "negated": negated}
         raise _Unmapped(f"unmapped 'in' condition {text!r}")
-    if _OPERAND_RE.fullmatch(left):
-        return {"operand": left, "operator": operator,
+    left_operand = _normalize_operand(left)
+    if left_operand is not None:
+        return {"operand": left_operand, "operator": operator,
                 "value": _parse_literal(right), "negated": negated}
-    if _OPERAND_RE.fullmatch(right):
+    right_operand = _normalize_operand(right)
+    if right_operand is not None:
         flipped = {"<": ">", ">": "<", "<=": ">=", ">=": "<=",
                    "==": "==", "!=": "!="}[operator]
-        return {"operand": right, "operator": flipped,
+        return {"operand": right_operand, "operator": flipped,
                 "value": _parse_literal(left), "negated": negated}
     raise _Unmapped(f"unmapped condition {text!r}")
 
@@ -696,6 +745,26 @@ def _parse_rego_body(body: str, head_var: Optional[str]) -> list[dict]:
     return conditions
 
 
+def _normalize_package_path(raw: str) -> str:
+    """Dotted package name for ``a.b["c-d"].e``-style paths.
+
+    Quoted bracket segments are unquoted (``policy["pr-check"]`` becomes
+    ``policy.pr-check``); the result is metadata recorded on each rule,
+    never matched against, so a segment containing a dot stays readable
+    only as detail text.
+    """
+    parts: list[str] = []
+    for segment in re.finditer(
+            r"([A-Za-z_][A-Za-z0-9_]*)|\[\"((?:[^\"\\]|\\.)*)\"\]", raw):
+        if segment.group(1) is not None:
+            parts.append(segment.group(1))
+        else:
+            parts.append(_parse_string_literal(f'"{segment.group(2)}"'))
+    if not parts:
+        raise _Unmapped("malformed package declaration")
+    return ".".join(parts)
+
+
 def _parse_rego(source: str) -> tuple[list[dict], list[dict]]:
     text = _strip_comments(source, "#")
     rules: list[dict] = []
@@ -718,20 +787,27 @@ def _parse_rego(source: str) -> tuple[list[dict], list[dict]]:
         try:
             rest = text[pos:]
             if re.match(r"package\b", rest):
-                match = re.match(r"package\s+([A-Za-z_][A-Za-z0-9_]*(?:\.[A-Za-z_][A-Za-z0-9_]*)*)\s*(?:\n|$)", rest)
+                match = re.match(
+                    r"package\s+([A-Za-z_][A-Za-z0-9_]*"
+                    r"(?:\.[A-Za-z_][A-Za-z0-9_]*|\[\"(?:[^\"\\]|\\.)*\"\])*)\s*(?:\n|$)",
+                    rest)
                 if not match:
                     raise _Unmapped("malformed package declaration")
                 if package_name is not None:
                     raise _Unmapped("duplicate package declaration")
                 if rules or seen_default_allow:
                     raise _Unmapped("package declaration must precede the rules")
-                package_name = match.group(1)
+                try:
+                    package_name = _normalize_package_path(match.group(1))
+                except _Unmapped:
+                    raise _Unmapped("malformed package declaration") from None
                 pos += match.end()
                 continue
             if re.match(r"import\b", rest):
                 newline = text.find("\n", pos)
                 line = text[pos:newline if newline != -1 else len(text)].strip()
-                if not re.fullmatch(r"import\s+\S+", line):
+                if not re.fullmatch(
+                        r"import\s+\S+(?:\s+as\s+[A-Za-z_][A-Za-z0-9_]*)?", line):
                     raise _Unmapped(f"malformed import {line!r}")
                 # Imports naming only future/redundant keywords (rego.v1,
                 # future.keywords.*) do not change the subset semantics:
@@ -741,7 +817,7 @@ def _parse_rego(source: str) -> tuple[list[dict], list[dict]]:
             if re.match(r"default\b", rest):
                 newline = text.find("\n", pos)
                 line = text[pos:newline if newline != -1 else len(text)].strip()
-                match = re.fullmatch(r"default\s+(allow|deny)\s*=\s*(true|false)", line)
+                match = re.fullmatch(r"default\s+(allow|deny)\s*(?::=|=)\s*(true|false)", line)
                 if not match:
                     raise _Unmapped(f"unsupported default statement {line!r}")
                 if match.group(1) != "allow" or match.group(2) != "false":
@@ -751,22 +827,65 @@ def _parse_rego(source: str) -> tuple[list[dict], list[dict]]:
                 seen_default_allow = True
                 pos = len(text) if newline == -1 else newline + 1
                 continue
+            # Brace-bodied head: allow/deny, optional [var] capture or
+            # `contains <var-or-string-literal>` capture (the partial-set
+            # spelling of deny[msg]), optional = true, optional `if`, `{`.
             head = re.match(
-                r"(allow|deny)\b\s*(?:\[\s*([A-Za-z_][A-Za-z0-9_]*)\s*\])?"
-                r"\s*(?:=\s*(true|false)\b)?\s*(?:if\b)?\s*\{", rest)
+                r"(allow|deny)\b\s*"
+                r"(?:\[\s*([A-Za-z_][A-Za-z0-9_]*)\s*\]"
+                r"|contains\s+(?:([A-Za-z_][A-Za-z0-9_]*)"
+                r"|(\"(?:[^\"\\]|\\.)*\")))?"
+                r"\s*(?:(?::=|=)\s*(true|false)\b)?\s*(?:if\b)?\s*\{", rest)
+            # One-liner head: same forms, `if <expr>` on one line, no braces.
+            # Horizontal whitespace only, so the body cannot swallow the
+            # following statement.
+            oneline = None
             if not head:
+                oneline = re.match(
+                    r"(allow|deny)\b[ \t]*"
+                    r"(?:\[\s*([A-Za-z_][A-Za-z0-9_]*)\s*\][ \t]*"
+                    r"|contains[ \t]+(?:([A-Za-z_][A-Za-z0-9_]*)"
+                    r"|(\"(?:[^\"\\]|\\.)*\"))[ \t]*)?"
+                    r"(?:(?::=|=)[ \t]*(true|false)\b)?[ \t]*\bif\b[ \t]+"
+                    r"([^\n]*?)[ \t]*(?:\n|\Z)", rest)
+            if not head and not oneline:
+                contains_head = re.match(r"(allow|deny)\s+contains\b", rest)
+                if contains_head:
+                    raise _Unmapped(
+                        f"'{contains_head.group(1)} contains' with a template or call "
+                        "element is outside the supported subset")
                 raise _Unmapped(f"unexpected top-level text {rest[:24]!r}")
-            kind, head_var, explicit = head.group(1), head.group(2), head.group(3)
-            if kind == "allow" and head_var is not None:
+            matched = head if head is not None else oneline
+            assert matched is not None  # for type checkers; guarded above
+            kind = matched.group(1)
+            bracket_var, contains_var = matched.group(2), matched.group(3)
+            contains_literal, explicit = matched.group(4), matched.group(5)
+            head_var = bracket_var or contains_var
+            if contains_literal is not None:
+                # Literal set element: validated, but its value does not
+                # affect the verdict, so it is not kept in the IR.
+                _parse_string_literal(contains_literal)
+            if kind == "allow" and bracket_var is not None:
                 raise _Unmapped("allow with a [value] head is outside the supported subset")
+            if kind == "allow" and (contains_var is not None or contains_literal is not None):
+                raise _Unmapped(
+                    "'allow contains ...' heads are outside the supported subset; "
+                    "use allow if {...}")
             if kind == "allow" and explicit == "false":
                 raise _Unmapped("'allow = false' heads are outside the supported subset; use deny")
             if kind == "deny" and explicit is not None:
                 raise _Unmapped("'deny = ...' heads are outside the supported subset; use deny[drink] if {...}")
-            brace_at = pos + head.end() - 1
-            block_end = _find_matching(text, brace_at, "{", "}")
-            body = text[brace_at + 1:block_end]
-            pos = block_end + 1
+            if head is not None:
+                brace_at = pos + head.end() - 1
+                block_end = _find_matching(text, brace_at, "{", "}")
+                body = text[brace_at + 1:block_end]
+                pos = block_end + 1
+            else:
+                assert oneline is not None
+                body = oneline.group(6)
+                if body.strip().startswith("{"):
+                    raise _Unmapped(f"unexpected top-level text {rest[:24]!r}")
+                pos += oneline.end()
             conditions = _parse_rego_body(body, head_var)
             principal, action, resource = _rego_scope_from_conditions(conditions)
             verdict = REFUSE if kind == "deny" else ALLOW
@@ -792,7 +911,9 @@ def parse_rego_to_ir(source: str, profile: str = "robot") -> dict:
 
     ``deny`` rules become REFUSE rules and take precedence over ``allow``
     rules. In the ``robot`` profile any error returns a fail-closed REFUSE
-    IR with no ALLOW rules (see module docstring).
+    IR with no ALLOW rules (see module docstring). Coverage of the wider
+    Rego language (OPA's corpus) is measured by
+    ``tools/measure_rego_coverage.py`` -- see ``docs/REGO-COVERAGE.md``.
     """
     _validate_profile(profile)
     invalid = _source_error(source, "rego", profile)
