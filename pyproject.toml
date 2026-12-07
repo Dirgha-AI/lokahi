@@ -75,6 +75,7 @@ lokahi-vla-verify = "lokahi.vla.rollout_receipt:main"
 lokahi-receipt = "lokahi.lokahi_receipt_compat:main"
 lokahi-policy = "lokahi.lokahi_policy_dryrun:policy_main"
 lokahi-simulate = "lokahi.lokahi_policy_dryrun:simulate_main"
+lokahi-scan-mcp = "lokahi.lokahi_mcp_scan:main"
 
 [tool.setuptools]
 package-dir = {"lokahi" = "tools"}
