@@ -203,7 +203,90 @@ exceeds that. Options for that slice, none chosen here: keep server-side
 lookup by a short nonce and put only an opaque reference in the button
 (signature then verified server-side over stored fields), or dual-encode
 without truncating the MAC below 128 bits. Truncating the signature to fit
-is a decision to make explicitly, not silently.
+is a decision to make explicitly, not silently. **Resolved in slice 2
+(ux9) by the first option — see section 3.1.** The `lg1` form above is
+unchanged and remains available to transports without the cap.
+
+### 3.1 Compact registry callbacks (`lg2`, slice 2)
+
+Slice 2 ships the opaque-reference option, additively: the ux8 HMAC API
+(`sign_callback`/`verify_callback`/`render_card`/`handle_callback`) is
+untouched, and a parallel compact path sits beside it.
+
+**Encoding.** Each button carries only:
+
+```
+lg2|<token>|<decision>        token = 16 lowercase hex chars (default)
+```
+
+At most 44 bytes by construction (tokens are capped at 32 hex chars) —
+inside the 64-byte cap with room to spare. It carries no card id, no tool
+name, no summary: the token is a pure lookup key into Gateway-held state.
+
+**Token design.** `Gateway.issue_callback(card_id, decision, now,
+ttl=None)` registers `(card, decision, expiry)` server-side and returns
+the bare token. Default minting is `secrets.token_hex(8)` — 64-bit
+CSPRNG tokens (floor enforced in code: 12 hex chars / 48 bits; default
+16 / 64 bits). A random token needs no HMAC: with a registry lookup the
+token *is* the credential, there is no payload to forge, and an
+HMAC-derived token would additionally need a persistent counter kept in
+sync with the registry across restarts (slice-1 restarts already forget
+the registry fail-closed — every pre-restart token resolves as
+`unknown_token`). Tokens are never reissued within a process, including
+after burning/expiry. `Gateway(..., token_factory=...)` exists solely so
+tests can inject deterministic tokens; production must use the default.
+`ttl` may only *tighten* expiry (record expiry = `min(card.expires_at,
+now + ttl)`), never extend past the card. `render_card_compact(card,
+gateway, now)` mints one token per button (Approve ≠ Deny tokens — unlike
+`render_card`'s shared nonce) and reuses `render_card`'s exact text.
+
+**Verification and burn semantics.** `Gateway.handle_compact_callback(
+callback_data, now)` never raises on hostile input. The registry record
+is authoritative for card, decision and expiry; the payload decision is
+a convenience hint that must match it. Checks, in order (mirroring
+`handle_callback`):
+
+1. Malformed shape/non-string/non-finite `now` → `malformed_callback`.
+2. Token not registered → `unknown_token` (new reason).
+3. Decision outside approve/deny → `invalid_decision`; decision ≠
+   registry decision → `decision_mismatch` (new). **Neither burns the
+   token** — a forged decision-flip cannot spend the legitimate button
+   (the compact analogue of lg1's "bad signature does not spend the
+   nonce").
+4. Token already presented successfully → `replayed_token` (new; the
+   compact analogue of `replayed_nonce`).
+5. **Burn:** a valid token presented with its matching decision is spent
+   here, *before* the expiry/status checks — even if the card turns out
+   already decided or expired. A token gets exactly one authenticated
+   presentation, whatever its outcome.
+6. Expiry → `expired_card`: card already expired, or pending at/after
+   the token expiry. A pending card past its *own* expiry transitions to
+   `expired` (the one mutating failure, as in lg1); a card killed only
+   by a short token `ttl` stays pending.
+7. Card no longer pending → `not_pending` (token already burned).
+8. Apply the *registry* decision → `approved` / `denied`.
+
+**Why registry + short token is acceptable.** The token is a
+single-decision, single-card, single-use, expiring credential whose
+entire meaning lives in trusted-side state: possession authorises
+exactly one decision on exactly one card, bounded by the card expiry
+and the card-once state machine, and the result still enters only as
+evidence through the normal gate path (section 2). Its 64-bit entropy
+puts online guessing out of reach (transport rate-limiting per section
+5 is still required before any live endpoint). This is the same bearer
+shape as a captured `lg1` payload in section 4's replay row, minus the
+bytes Telegram cannot carry.
+
+**Residual risks.** (a) *Leakage = one click:* a token copied from chat
+logs, screenshots or provider retention approves/denies that one card
+within its TTL — mitigation is short card TTLs (minutes, per tool
+class), one render per card (re-rendering mints additional live tokens;
+the card-once guard bounds, but does not erase, the extra surface), and
+never logging `callback_data`. (b) *Registry read access is
+mint-equivalent* for live tokens: whoever can read the issued-callback
+store can lift unburned tokens — the persistence slice must protect it
+like the nonce log. (c) *In-memory only* (slice-1 limit, unchanged):
+restart forgets cards and tokens fail-closed as `unknown_token`.
 
 ## 4. Threat model
 
