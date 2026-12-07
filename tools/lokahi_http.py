@@ -36,6 +36,7 @@ import lokahi_authzen
 import lokahi_authzen_console
 import lokahi_bundle
 import lokahi_dak
+import lokahi_decision_log
 import lokahi_decision_log_ui
 import lokahi_discovery
 import lokahi_ops
@@ -86,6 +87,12 @@ def make_handler(
     discovery_trusted_keys=None,
     discovery_poll_interval: float = 60.0,
     discovery_fetcher=None,
+    decision_log_sink=None,
+    decision_log_path=None,
+    decision_log_max_bytes: int = 10 * 1024 * 1024,
+    decision_log_max_files: int = 3,
+    decision_log_mask_keys=None,
+    decision_logger=None,
 ):
     """Build a request handler class bound to one gateway.
 
@@ -168,6 +175,23 @@ def make_handler(
     `Handler.discovery_client` for the caller to start/stop. When
     `bundle_path` is also configured, its verified bundle seeds the
     client's active slot.
+
+    Decision-log streaming (optional, off by default): supply exactly one
+    of `decision_logger` (a prebuilt `lokahi_decision_log.DecisionLogger`),
+    `decision_log_sink` (anything with ``write(line: str)``), or
+    `decision_log_path` (a `RotatingFileSink` file, bounded by
+    `decision_log_max_bytes`/`decision_log_max_files`). More than one
+    source -- or `decision_log_mask_keys` with no source, or mask keys
+    alongside a prebuilt logger, which owns its own config -- refuses
+    construction. When configured, every PDP decision (``tools/call`` on
+    this endpoint and AuthZEN evaluations; non-decision passthrough
+    protocol messages are not recorded) is emitted as one masked NDJSON
+    line (see `lokahi_decision_log`), with `decision_log_mask_keys` adding
+    operator key patterns on top of the credential defaults. Logging is
+    fail-open: a sink/transport failure is counted on the logger's stats
+    and never changes a verdict or a response. The logger is reachable as
+    `Handler.decision_logger` (and `server.decision_logger` via
+    `build_server`); it is ``None`` while streaming is not configured.
     """
     tokens = set(bearer_tokens or [])
     decision_lock = threading.Lock()
@@ -322,6 +346,53 @@ def make_handler(
         except lokahi_discovery.DiscoveryError as exc:
             raise HttpTransportError(f"discovery configuration refused: {exc}") from exc
 
+    # -- decision-log streaming wiring (inactive unless configured) -----
+    # Presence of exactly one source turns streaming on (the house pattern
+    # for bundle/discovery); with none, decision_stream_logger stays None
+    # and no per-request logging work happens beyond the None check.
+    decision_stream_logger = None
+    _stream_sources = sum(
+        source is not None
+        for source in (decision_logger, decision_log_sink, decision_log_path)
+    )
+    if _stream_sources > 1:
+        raise HttpTransportError(
+            "decision log streaming: configure exactly one of "
+            "decision_logger, decision_log_sink, decision_log_path"
+        )
+    if decision_logger is not None and decision_log_mask_keys is not None:
+        raise HttpTransportError(
+            "decision_log_mask_keys cannot be combined with a prebuilt "
+            "decision_logger; the logger carries its own masking config"
+        )
+    if decision_log_mask_keys is not None and _stream_sources == 0:
+        raise HttpTransportError(
+            "decision_log_mask_keys requires a configured decision log "
+            "sink (decision_log_sink, decision_log_path, or decision_logger)"
+        )
+    if decision_logger is not None:
+        if not callable(getattr(decision_logger, "emit", None)):
+            raise HttpTransportError(
+                "decision_logger must provide emit(entry)"
+            )
+        decision_stream_logger = decision_logger
+    elif decision_log_sink is not None or decision_log_path is not None:
+        stream_sink = decision_log_sink
+        try:
+            if decision_log_path is not None:
+                stream_sink = lokahi_decision_log.RotatingFileSink(
+                    decision_log_path,
+                    max_bytes=decision_log_max_bytes,
+                    max_files=decision_log_max_files,
+                )
+            decision_stream_logger = lokahi_decision_log.DecisionLogger(
+                stream_sink, mask_keys=decision_log_mask_keys
+            )
+        except lokahi_decision_log.DecisionLogError as exc:
+            raise HttpTransportError(
+                f"decision log streaming configuration refused: {exc}"
+            ) from exc
+
     def _dak_evaluate(message, consumer, decision):
         """Evaluate DAK for a tools/call; None when inactive or not a tool call."""
         if dak_active is None or dak_pack_obj is None:
@@ -366,6 +437,80 @@ def make_handler(
                 return version
         manifest = getattr(gateway, "manifest", None)
         return str(getattr(manifest, "policy_version", "") or "")
+
+    def _stream_decision_log(entry) -> None:
+        """Emit one decision to the streaming sink. Fail-open, always.
+
+        ``entry`` may be the prepared mapping or a zero-argument factory
+        producing it; the factory runs inside the try, so building the
+        entry is fail-open too. The built-in logger already swallows sink
+        failures; this wrapper also swallows a caller-supplied logger's,
+        so logging can never change a verdict, a response, or propagate
+        into the handler.
+        """
+        if decision_stream_logger is None:
+            return
+        try:
+            prepared = entry() if callable(entry) else entry
+            decision_stream_logger.emit(
+                prepared, policy_version=_policy_version() or None
+            )
+        except Exception:  # noqa: BLE001 - logging must never break a decision
+            bump("decision_log_failures")
+
+    def _pdp_entry_from_decision(decision, *, tool=None, arguments=None,
+                                 consumer=None, resource=None, context=None,
+                                 extra=None) -> dict:
+        """The ledger-shaped entry the decision logger consumes.
+
+        Layered, most authoritative last: the receipt data, the semantic
+        ``DecideResult`` dict, then the gateway's own ledger entry for
+        this sequence (``ts``/``requester``/``tool``/``on_fail``/``hash``
+        live only there), then the transport facts the ledger never sees
+        (arguments, AuthZEN resource/context). ``extra`` applies last so
+        an enforced DAK refusal can replace the gateway verdict while
+        preserving it under ``gateway_decision``.
+        """
+        entry: dict = {}
+        try:
+            data = decision.data() or {}
+        except Exception:  # noqa: BLE001 - a data-less result still logs
+            data = {}
+        if isinstance(data, dict):
+            entry.update(data)
+        try:
+            entry.update(decision.to_dict())
+        except Exception:  # noqa: BLE001 - see above
+            pass
+        try:
+            seq = decision.ledger_seq
+            entries = getattr(getattr(gateway, "ledger", None), "entries", None)
+            if (
+                isinstance(seq, int) and not isinstance(seq, bool)
+                and entries is not None and 0 <= seq < len(entries)
+                and isinstance(entries[seq], dict)
+                and entries[seq].get("seq") == seq
+            ):
+                entry.update(dict(entries[seq]))
+        except Exception:  # noqa: BLE001 - the ledger is best-effort enrichment here
+            pass
+        if tool and entry.get("tool") in (None, "", "unknown"):
+            entry["tool"] = tool
+        if consumer and not any(
+            entry.get(key) for key in ("principal", "requester", "consumer")
+        ):
+            entry["principal"] = consumer
+        if resource:
+            entry["resource"] = resource
+        if arguments is not None:
+            entry["arguments"] = arguments
+        if context is not None:
+            entry["context"] = context
+        if extra:
+            entry.update(extra)
+        if not any(entry.get(key) for key in ("ts", "timestamp", "time")):
+            entry["ts"] = time.time()
+        return entry
 
     def _dak_refusal_result(message, evaluation):
         detail = evaluation.decision
@@ -911,6 +1056,22 @@ def make_handler(
                 bump("decisions")
             else:
                 bump("refusals")
+            # Decision-log streaming (off unless configured): an AuthZEN
+            # evaluation is a PDP decision. Fail-open inside the helper.
+            if decision_stream_logger is not None:
+                _stream_decision_log(lambda: _pdp_entry_from_decision(
+                    result,
+                    tool=request.action_name,
+                    arguments=dict(request.action_properties),
+                    consumer=request.subject_id,
+                    resource=request.resource_id,
+                    context=dict(request.context),
+                    extra={
+                        "resource_type": request.resource_type,
+                        "subject_type": request.subject_type,
+                        "request_id": request_id,
+                    },
+                ))
             headers = {"X-Request-ID": request_id} if request_id is not None else None
             self._json(200, response, extra_headers=headers)
 
@@ -962,6 +1123,7 @@ def make_handler(
                 return
 
             dak_blocked = False
+            dak_evaluation = None
             try:
                 with decision_lock:
                     decision = lokahi_ops.decide(
@@ -994,6 +1156,37 @@ def make_handler(
             else:
                 bump("decisions")
 
+            # Decision-log streaming (off unless configured): record this
+            # PDP decision. Passthrough is not a decision -- no policy was
+            # evaluated for protocol methods -- so it is not recorded.
+            # Fail-open inside the helper: this cannot change the response.
+            if decision_stream_logger is not None and decision.verdict != lokahi_ops.PASSTHROUGH:
+                def _stream_entry() -> dict:
+                    _params = message.get("params") if isinstance(message, dict) else None
+                    _params = _params if isinstance(_params, dict) else {}
+                    _extra: dict = {}
+                    if dak_evaluation is not None:
+                        _extra["dak_evaluation"] = dak_evaluation.to_dict()
+                        if dak_blocked:
+                            _extra["gateway_decision"] = {
+                                "verdict": decision.verdict,
+                                "outcome": decision.outcome,
+                                "reasons": list(decision.reasons),
+                                "allowed": bool(decision.allowed),
+                            }
+                            _extra["verdict"] = dak_evaluation.decision.decision
+                            _extra["outcome"] = dak_evaluation.decision.outcome
+                            _extra["reasons"] = list(dak_evaluation.decision.reasons)
+                    return _pdp_entry_from_decision(
+                        decision,
+                        tool=_params.get("name") if isinstance(_params.get("name"), str) else None,
+                        arguments=_params.get("arguments") if isinstance(_params.get("arguments"), dict) else {},
+                        consumer=consumer,
+                        extra=_extra,
+                    )
+
+                _stream_decision_log(_stream_entry)
+
             accept = self.headers.get("Accept", "")
             if "text/event-stream" in accept:
                 payload = _json_bytes(result)
@@ -1005,6 +1198,10 @@ def make_handler(
     # Reachable for lifecycle management (build_server starts/stops it;
     # direct make_handler callers may start/stop it themselves).
     Handler.discovery_client = discovery_client  # type: ignore[attr-defined]
+    # Decision-log streaming logger (None while off by default). The caller
+    # owns the sink's lifecycle; the built-in file sink holds no open
+    # handle between writes, so there is nothing to stop on close.
+    Handler.decision_logger = decision_stream_logger  # type: ignore[attr-defined]
     return Handler
 
 
@@ -1040,11 +1237,19 @@ def build_server(
     discovery_trusted_keys=None,
     discovery_poll_interval: float = 60.0,
     discovery_fetcher=None,
+    decision_log_sink=None,
+    decision_log_path=None,
+    decision_log_max_bytes: int = 10 * 1024 * 1024,
+    decision_log_max_files: int = 3,
+    decision_log_mask_keys=None,
+    decision_logger=None,
 ) -> ThreadingHTTPServer:
     """Create (but do not start) a Streamable HTTP server for `gateway`.
 
     When discovery is configured, its poll thread starts here and is
     stopped by `server_close()`; the client is also `server.discovery_client`.
+    When decision-log streaming is configured, `server.decision_logger`
+    is the logger (``None`` while off by default).
     """
     if not isinstance(port, int) or not (0 <= port < 65536):
         raise HttpTransportError(f"invalid port: {port!r}")
@@ -1077,11 +1282,18 @@ def build_server(
         discovery_trusted_keys=discovery_trusted_keys,
         discovery_poll_interval=discovery_poll_interval,
         discovery_fetcher=discovery_fetcher,
+        decision_log_sink=decision_log_sink,
+        decision_log_path=decision_log_path,
+        decision_log_max_bytes=decision_log_max_bytes,
+        decision_log_max_files=decision_log_max_files,
+        decision_log_mask_keys=decision_log_mask_keys,
+        decision_logger=decision_logger,
     )
     server = ThreadingHTTPServer((host, port), handler)
     server.daemon_threads = True
     client = getattr(handler, "discovery_client", None)
     server.discovery_client = client  # type: ignore[attr-defined]
+    server.decision_logger = getattr(handler, "decision_logger", None)  # type: ignore[attr-defined]
     if client is not None:
         client.start()
         _orig_close = server.server_close
@@ -1128,6 +1340,12 @@ def serve(
     discovery_trusted_keys=None,
     discovery_poll_interval: float = 60.0,
     discovery_fetcher=None,
+    decision_log_sink=None,
+    decision_log_path=None,
+    decision_log_max_bytes: int = 10 * 1024 * 1024,
+    decision_log_max_files: int = 3,
+    decision_log_mask_keys=None,
+    decision_logger=None,
 ) -> None:
     """Run until interrupted. Discovery, when configured, polls for the
     life of the server and stops with it (via `build_server`'s close hook).
@@ -1163,6 +1381,12 @@ def serve(
         discovery_trusted_keys=discovery_trusted_keys,
         discovery_poll_interval=discovery_poll_interval,
         discovery_fetcher=discovery_fetcher,
+        decision_log_sink=decision_log_sink,
+        decision_log_path=decision_log_path,
+        decision_log_max_bytes=decision_log_max_bytes,
+        decision_log_max_files=decision_log_max_files,
+        decision_log_mask_keys=decision_log_mask_keys,
+        decision_logger=decision_logger,
     )
     try:
         print(f"lokahi: listening on http://{host}:{port}{path}", flush=True)
