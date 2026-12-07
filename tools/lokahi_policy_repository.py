@@ -398,6 +398,27 @@ class PolicyRepository(abc.ABC):
             self._last_reload_error = None
             return self._apply_candidate(candidate)
 
+    def read_candidate(self) -> dict:
+        """Return a full candidate snapshot from the backing source without
+        swapping it in: the active snapshot and revision do not change.
+
+        This is the validate-first half of ``reload()`` -- a caller (the
+        admin API) can parse/evaluate the candidate and only then call
+        ``reload()`` to swap, so a semantically invalid candidate is refused
+        while the last good revision stays active. Raises the same typed
+        ``RepositoryError`` subclasses as ``reload()`` on a malformed or
+        unverifiable source. Note the file driver commits its stat/hash scan
+        cache on a clean read (the cache is derived from disk truth, never
+        from the active snapshot), so a later ``reload()`` reuses it.
+        """
+        with self._lock:
+            try:
+                return self._read_source()
+            except RepositoryError:
+                raise
+            except Exception as exc:  # noqa: BLE001 - normalised like reload()
+                raise PolicySourceError(f"source read failed: {exc}") from exc
+
     @property
     def last_reload_error(self) -> Optional[str]:
         with self._lock:

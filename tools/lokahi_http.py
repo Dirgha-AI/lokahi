@@ -25,6 +25,9 @@ item; this server is for a single node.
 """
 from __future__ import annotations
 
+import copy
+import hashlib
+import hmac
 import json
 import os
 import threading
@@ -32,6 +35,7 @@ import time
 from collections.abc import Mapping
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from typing import Any, Optional
+from urllib.parse import unquote, urlparse
 
 import lokahi_authzen
 import lokahi_authzen_console
@@ -55,6 +59,14 @@ MAX_BODY_BYTES = 1 * 1024 * 1024
 
 class HttpTransportError(RuntimeError):
     """The transport was configured in a way that cannot be served safely."""
+
+
+class _AdminPolicyInvalid(ValueError):
+    """An admin-API candidate policy snapshot failed validation.
+
+    Raised only before any mutation: the active revision stays in place and
+    the admin route answers 422 with the current revision attached.
+    """
 
 
 def _json_bytes(obj: Any) -> bytes:
@@ -103,6 +115,8 @@ def make_handler(
     policy_live_reload_interval: Optional[float] = None,
     policy_live_reload_scanner=None,
     policy_live_reload_clock=None,
+    admin_enabled: bool = False,
+    admin_bearer_tokens=None,
 ):
     """Build a request handler class bound to one gateway.
 
@@ -234,6 +248,23 @@ def make_handler(
     discovery is configured. `build_server` starts the watcher and
     stops it on `server_close()`; `make_handler` alone exposes
     `Handler.policy_live_reload_watcher` for the caller to start/stop.
+
+    Admin API (optional, off by default): `admin_enabled=True` requires a
+    `policy_repository` and a non-empty `admin_bearer_tokens` allowlist
+    (a separate Bearer allowlist, pattern-matched to `bearer_tokens` but
+    never satisfied by a consumer token or an OAuth consumer), or
+    construction refuses. While enabled it serves `GET /admin/policies`,
+    `GET`/`PUT`/`DELETE /admin/policies/<id>`, `GET /admin/revision`,
+    `POST /admin/reload`, and `GET /admin/audit`; while disabled every
+    `/admin/*` route answers 404. Mutations run validate-first under the
+    decision lock: the candidate snapshot must parse (every pack-shaped
+    document a valid DAK pack) and smoke-evaluate before the repository
+    is mutated and the DAK evaluator swapped, so a refused mutation
+    (400/422) leaves the active revision untouched. Every applied
+    mutation returns the new revision and appends an in-memory audit
+    record (who/what/when/revision), reachable at `GET /admin/audit`
+    and as `Handler.admin_audit`. The PDP decision path is unchanged:
+    decisions keep reading the active evaluator under `decision_lock`.
     """
     tokens = set(bearer_tokens or [])
     # Query planning (optional): active only with IR configured in.
@@ -243,6 +274,33 @@ def make_handler(
             "lokahi_policy_frontends) or None"
         )
     planner_active = planner_enabled and planner_ir is not None
+    # Admin API (optional): a separate bearer allowlist, never empty-string
+    # tokens, and enabling the API without a repository or an admin token
+    # refuses construction rather than serving unauthenticated routes.
+    if isinstance(admin_bearer_tokens, (str, bytes)):
+        admin_token_list = [admin_bearer_tokens]
+    elif admin_bearer_tokens is None:
+        admin_token_list = []
+    else:
+        try:
+            admin_token_list = list(admin_bearer_tokens)
+        except TypeError as exc:
+            raise HttpTransportError(
+                "admin_bearer_tokens must be a token string or iterable of token strings"
+            ) from exc
+    if any(not isinstance(tok, str) or not tok for tok in admin_token_list):
+        raise HttpTransportError("admin_bearer_tokens entries must be non-empty strings")
+    admin_tokens = set(admin_token_list)
+    if admin_enabled and policy_repository is None:
+        raise HttpTransportError(
+            "admin_enabled requires policy_repository; the admin API has no "
+            "policy source to manage without one"
+        )
+    if admin_enabled and not admin_tokens:
+        raise HttpTransportError(
+            "admin_bearer_tokens is required when admin_enabled is set; "
+            "refusing to serve an unauthenticated admin API"
+        )
     decision_lock = threading.Lock()
     started_at = time.time()
     stats = {"requests": 0, "decisions": 0, "refusals": 0, "errors": 0, "auth_failures": 0}
@@ -428,6 +486,109 @@ def make_handler(
     dak_pack_obj = getattr(dak_active, "pack", None) or dak_pack
     if dak_fact_resolver is not None and not callable(dak_fact_resolver):
         raise HttpTransportError("dak_fact_resolver must be callable")
+
+    # -- admin API wiring (inactive unless configured) -------------------
+    # Active only with admin_enabled + a (validated above) repository + at
+    # least one admin bearer token. Validation is validate-first: a
+    # candidate snapshot must parse (every pack-shaped document strictly,
+    # via the same PolicyPack loader the startup/live-reload adoption uses)
+    # and smoke-evaluate before any repository mutation, and the evaluator
+    # swap happens under decision_lock alongside the mutation, so PDP
+    # decisions never observe a half-swapped revision.
+    admin_active = bool(
+        admin_enabled and policy_repository is not None and admin_tokens
+    )
+    admin_audit: list[dict] = []
+    admin_audit_lock = threading.Lock()
+
+    def _validate_admin_candidate(candidate):
+        """(pack, evaluator) for a candidate snapshot, or _AdminPolicyInvalid.
+
+        Generic JSON documents are valid repository policies (the loader
+        adopts only the first DAK pack), but any document naming DAK pack
+        fields must parse as a pack -- a malformed pack-shaped document is
+        refused wherever it sits in id order, not just when it would be the
+        adopted one. The adopted pack is then smoke-evaluated on a throwaway
+        shadow evaluator with no issuer (no receipt nonces consumed, no log
+        side effects on the live evaluator).
+        """
+        if not isinstance(candidate, Mapping):
+            raise _AdminPolicyInvalid("policy snapshot must be an object")
+        for policy_id in sorted(candidate):
+            document = candidate[policy_id]
+            if not isinstance(document, Mapping):
+                raise _AdminPolicyInvalid(
+                    f"policy {policy_id!r} must be a JSON object"
+                )
+            if document.keys() & {"pack_id", "tool_class_map"}:
+                try:
+                    lokahi_dak.PolicyPack.from_dict(document)
+                except (ValueError, TypeError) as exc:
+                    raise _AdminPolicyInvalid(
+                        f"policy {policy_id!r} is not a valid DAK policy pack: {exc}"
+                    ) from exc
+        try:
+            pack = _dak_pack_from_policies(candidate, source_label="policy repository")
+        except HttpTransportError as exc:
+            raise _AdminPolicyInvalid(str(exc)) from exc
+        evaluator = None
+        if pack is not None:
+            try:
+                evaluator = _evaluator_for_pack(pack)
+            except Exception as exc:  # noqa: BLE001 - construction refusal is a validation refusal
+                raise _AdminPolicyInvalid(
+                    f"policy pack failed evaluator construction: {exc}"
+                ) from exc
+            try:
+                smoke_tool = sorted(pack.tool_class_map)[0] if pack.tool_class_map else "admin-smoke"
+                smoke = lokahi_dak.DAKEvaluator(pack, shadow=True)
+                outcome = smoke.evaluate(
+                    lokahi_dak.Facts(
+                        tool_name=smoke_tool,
+                        tool_class=pack.tool_class_for(smoke_tool) or "read",
+                        principal_kind="agent",
+                        approval="missing",
+                        residency="allowed",
+                        provenance="none",
+                        args_schema_valid="yes",
+                        tenant_id="default",
+                    ),
+                    args={},
+                    now=time.time(),
+                )
+                if outcome is None or getattr(outcome, "decision", None) is None:
+                    raise _AdminPolicyInvalid("policy pack smoke evaluation returned no decision")
+            except _AdminPolicyInvalid:
+                raise
+            except Exception as exc:  # noqa: BLE001 - any smoke failure refuses the swap
+                raise _AdminPolicyInvalid(
+                    f"policy pack failed smoke evaluation: {exc}"
+                ) from exc
+        return pack, evaluator
+
+    def _admin_swap_evaluator(pack, evaluator) -> None:
+        """Swap the active DAK evaluator. Caller holds decision_lock."""
+        nonlocal dak_active, dak_enforce, dak_pack_obj
+        if dak_externally_configured:
+            return
+        dak_active = evaluator
+        dak_pack_obj = pack
+        dak_enforce = dak_mode == "enforce" and evaluator is not None
+
+    def _record_admin_audit(who: str, action: str, policy_id, revision: int, changed: bool = True) -> None:
+        """Append one applied-mutation record. Caller holds decision_lock."""
+        now = time.time()
+        with admin_audit_lock:
+            admin_audit.append({
+                "seq": len(admin_audit) + 1,
+                "who": who,
+                "action": action,
+                "policy_id": policy_id,
+                "revision": revision,
+                "changed": changed,
+                "at": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(now)),
+                "timestamp": now,
+            })
 
     # -- discovery wiring (inactive unless configured) -------------------
     # The poll thread itself is single-flight (DiscoveryClient.check_once);
@@ -935,6 +1096,312 @@ def make_handler(
                 return None, None, {"error": "unauthorized"}, 401
             return None, None, None, None
 
+        # -- admin API (optional, off by default; see make_handler) -----
+        def _auth_admin(self) -> tuple[Optional[str], Optional[dict], Optional[dict], Optional[int]]:
+            """Return (who, extra_headers, error_body, error_status).
+
+            Separate admin bearer allowlist only: a consumer bearer token
+            (or an OAuth consumer identity) never satisfies this check.
+            `who` is a token fingerprint, never the token itself.
+            """
+            header = self.headers.get("Authorization", "")
+            token = header[len("Bearer "):].strip() if header.startswith("Bearer ") else ""
+            matched = False
+            for known in admin_tokens:
+                if hmac.compare_digest(token.encode("utf-8"), known.encode("utf-8")):
+                    matched = True
+            if not matched:
+                bump("auth_failures")
+                return None, {"WWW-Authenticate": "Bearer"}, {"error": "unauthorized"}, 401
+            who = "admin:" + hashlib.sha256(token.encode("utf-8")).hexdigest()[:12]
+            return who, None, None, None
+
+        def _admin_gate(self) -> Optional[str]:
+            """Send the disabled/auth response when gated off; else the who."""
+            if not admin_active:
+                self._json(404, {"error": "admin_not_configured"})
+                return None
+            who, auth_headers, auth_error, auth_status = self._auth_admin()
+            if auth_status is not None:
+                self._json(auth_status, auth_error or {"error": "unauthorized"},
+                           extra_headers=auth_headers)
+                return None
+            return who
+
+        def _admin_path(self) -> str:
+            parsed = unquote(urlparse(self.path).path)
+            if len(parsed) > 1:
+                parsed = parsed.rstrip("/") or "/"
+            return parsed
+
+        def _admin_route(self) -> tuple[Optional[str], Optional[str]]:
+            """(route, policy_id): policies/policy/revision/reload/audit/root."""
+            admin_path = self._admin_path()
+            if admin_path == "/admin/policies":
+                return "policies", None
+            if admin_path.startswith("/admin/policies/"):
+                return "policy", admin_path[len("/admin/policies/"):]
+            if admin_path == "/admin/revision":
+                return "revision", None
+            if admin_path == "/admin/reload":
+                return "reload", None
+            if admin_path == "/admin/audit":
+                return "audit", None
+            if admin_path == "/admin":
+                return "root", None
+            return None, None
+
+        def _admin_repository_error(self, exc: Exception) -> tuple[int, dict]:
+            """Map a repository refusal to (status, body) with the live revision."""
+            revision = policy_repository.revision() if policy_repository is not None else 0
+            if isinstance(exc, lokahi_policy_repository.InvalidPolicyIdError):
+                return 400, {"error": "invalid_policy_id", "detail": str(exc), "revision": revision}
+            if isinstance(exc, lokahi_policy_repository.PolicyNotFoundError):
+                return 404, {"error": "policy_not_found", "detail": str(exc), "revision": revision}
+            if isinstance(exc, lokahi_policy_repository.RepositoryReadOnlyError):
+                return 409, {"error": "repository_read_only", "detail": str(exc), "revision": revision}
+            if isinstance(exc, lokahi_policy_repository.BundleVerificationError):
+                return 422, {"error": "policy_source_refused", "detail": str(exc), "revision": revision}
+            if isinstance(exc, lokahi_policy_repository.PolicySourceError):
+                bump("errors")
+                return 500, {"error": "repository_error", "detail": str(exc), "revision": revision}
+            if isinstance(exc, lokahi_policy_repository.RepositoryError):
+                return 422, {"error": "invalid_policy", "detail": str(exc), "revision": revision}
+            bump("errors")
+            return 500, {"error": "repository_error", "detail": str(exc), "revision": revision}
+
+        def _discard_admin_body(self) -> bool:
+            """Consume a reload/delete body (usually empty). False if replied."""
+            length_header = self.headers.get("Content-Length")
+            if length_header is None:
+                return True
+            try:
+                length = int(length_header)
+            except ValueError:
+                return True
+            if length > MAX_BODY_BYTES:
+                self._json(413, {"error": "body_too_large", "limit": MAX_BODY_BYTES})
+                return False
+            if length > 0:
+                self.rfile.read(length)
+            return True
+
+        def _handle_admin_get(self) -> None:
+            bump("requests")
+            who = self._admin_gate()
+            if who is None:
+                return
+            route, policy_id = self._admin_route()
+            repo = policy_repository
+            if route == "policies":
+                revision = repo.revision()
+                snapshot = repo.snapshot()
+                self._json(200, {
+                    "revision": revision,
+                    "driver": repo.driver_name,
+                    "policy_count": len(snapshot),
+                    "policies": [
+                        {"id": pid, "revision": revision, "policy": snapshot[pid]}
+                        for pid in sorted(snapshot)
+                    ],
+                })
+                return
+            if route == "policy":
+                try:
+                    document = repo.get(policy_id or "")
+                except lokahi_policy_repository.RepositoryError as exc:
+                    status, body = self._admin_repository_error(exc)
+                    self._json(status, body)
+                    return
+                self._json(200, {"id": policy_id, "revision": repo.revision(), "policy": document})
+                return
+            if route == "revision":
+                body = dict(repo.status())
+                body["policies"] = repo.list()
+                self._json(200, body)
+                return
+            if route == "audit":
+                with admin_audit_lock:
+                    records = copy.deepcopy(admin_audit)
+                self._json(200, {"audit": records, "count": len(records),
+                                 "revision": repo.revision()})
+                return
+            if route == "reload":
+                self._json(405, {"error": "method_not_allowed", "detail": "POST /admin/reload"})
+                return
+            if route == "root":
+                self._json(404, {"error": "not_found"})
+                return
+            self._json(404, {"error": "not_found"})
+
+        def _handle_admin_put(self, policy_id: str) -> None:
+            bump("requests")
+            who = self._admin_gate()
+            if who is None:
+                return
+            repo = policy_repository
+            length_header = self.headers.get("Content-Length")
+            if length_header is None:
+                self._json(411, {"error": "length_required", "revision": repo.revision()})
+                return
+            try:
+                length = int(length_header)
+            except ValueError:
+                self._json(400, {"error": "bad_length", "revision": repo.revision()})
+                return
+            if length <= 0:
+                self._json(400, {"error": "invalid_json", "revision": repo.revision()})
+                return
+            if length > MAX_BODY_BYTES:
+                self._json(413, {"error": "body_too_large", "limit": MAX_BODY_BYTES})
+                return
+            raw = self.rfile.read(length)
+            try:
+                payload = json.loads(raw.decode("utf-8"))
+            except (UnicodeDecodeError, ValueError, RecursionError):
+                self._json(400, {"error": "invalid_json", "revision": repo.revision()})
+                return
+            _stack = [(payload, 0)]
+            _too_deep = False
+            while _stack:
+                _node, _depth = _stack.pop()
+                if _depth > 100:
+                    _too_deep = True
+                    break
+                if isinstance(_node, dict):
+                    _stack.extend((v, _depth + 1) for v in _node.values())
+                elif isinstance(_node, list):
+                    _stack.extend((v, _depth + 1) for v in _node)
+            if _too_deep:
+                self._json(400, {"error": "invalid_json", "revision": repo.revision()})
+                return
+            if not isinstance(payload, dict):
+                self._json(400, {"error": "invalid_policy",
+                                 "detail": "policy body must be a JSON object",
+                                 "revision": repo.revision()})
+                return
+
+            status, body = 500, {"error": "repository_error", "revision": repo.revision()}
+            with decision_lock:
+                snapshot = repo.snapshot()
+                existed = policy_id in snapshot
+                candidate = copy.deepcopy(snapshot)
+                candidate[policy_id] = payload
+                try:
+                    pack, evaluator = _validate_admin_candidate(candidate)
+                except _AdminPolicyInvalid as exc:
+                    status, body = 422, {"error": "invalid_policy", "detail": str(exc),
+                                         "revision": repo.revision()}
+                else:
+                    try:
+                        if existed:
+                            revision = repo.update(policy_id, payload)
+                        else:
+                            try:
+                                revision = repo.add(policy_id, payload)
+                            except lokahi_policy_repository.PolicyExistsError:
+                                existed = True
+                                revision = repo.update(policy_id, payload)
+                    except (lokahi_policy_repository.RepositoryError, OSError) as exc:
+                        status, body = self._admin_repository_error(exc)
+                    else:
+                        _admin_swap_evaluator(pack, evaluator)
+                        _record_admin_audit(who, "put", policy_id, revision, True)
+                        status = 200 if existed else 201
+                        body = {"id": policy_id, "revision": revision,
+                                "created": not existed, "policy": payload}
+            self._json(status, body)
+
+        def _handle_admin_delete(self, policy_id: str) -> None:
+            bump("requests")
+            who = self._admin_gate()
+            if who is None:
+                return
+            if not self._discard_admin_body():
+                return
+            repo = policy_repository
+            status, body = 500, {"error": "repository_error", "revision": repo.revision()}
+            with decision_lock:
+                snapshot = repo.snapshot()
+                if policy_id not in snapshot:
+                    status, body = 404, {"error": "policy_not_found",
+                                         "detail": f"no policy {policy_id!r}",
+                                         "revision": repo.revision()}
+                else:
+                    candidate = copy.deepcopy(snapshot)
+                    del candidate[policy_id]
+                    try:
+                        pack, evaluator = _validate_admin_candidate(candidate)
+                    except _AdminPolicyInvalid as exc:
+                        status, body = 422, {"error": "invalid_policy", "detail": str(exc),
+                                             "revision": repo.revision()}
+                    else:
+                        try:
+                            revision = repo.delete(policy_id)
+                        except (lokahi_policy_repository.RepositoryError, OSError) as exc:
+                            status, body = self._admin_repository_error(exc)
+                        else:
+                            _admin_swap_evaluator(pack, evaluator)
+                            _record_admin_audit(who, "delete", policy_id, revision, True)
+                            status, body = 200, {"id": policy_id, "revision": revision,
+                                                  "deleted": True}
+            self._json(status, body)
+
+        def _handle_admin_post(self) -> None:
+            bump("requests")
+            who = self._admin_gate()
+            if who is None:
+                return
+            route, _policy_id = self._admin_route()
+            if route != "reload":
+                if route is None or route == "root":
+                    self._json(404, {"error": "not_found"})
+                else:
+                    self._json(405, {"error": "method_not_allowed"})
+                return
+            if not self._discard_admin_body():
+                return
+            repo = policy_repository
+            status, body = 500, {"error": "repository_error", "revision": repo.revision()}
+            with decision_lock:
+                try:
+                    candidate = repo.read_candidate()
+                    pack, evaluator = _validate_admin_candidate(candidate)
+                    report = repo.reload()
+                except _AdminPolicyInvalid as exc:
+                    status, body = 422, {"error": "invalid_policy", "detail": str(exc),
+                                         "revision": repo.revision()}
+                except lokahi_policy_repository.RepositoryError as exc:
+                    status, body = self._admin_repository_error(exc)
+                else:
+                    _admin_swap_evaluator(pack, evaluator)
+                    _record_admin_audit(who, "reload", None, report.revision, report.changed)
+                    status, body = 200, {
+                        "revision": report.revision,
+                        "changed": report.changed,
+                        "added": list(report.added),
+                        "updated": list(report.updated),
+                        "removed": list(report.removed),
+                    }
+            self._json(status, body)
+
+        def _handle_admin_write_route(self, method: str) -> None:
+            """PUT/DELETE dispatch: only the policy route is writable."""
+            route, policy_id = self._admin_route()
+            if route == "policy":
+                if method == "PUT":
+                    self._handle_admin_put(policy_id or "")
+                else:
+                    self._handle_admin_delete(policy_id or "")
+                return
+            bump("requests")
+            if self._admin_gate() is None:
+                return
+            if route is None or route == "root":
+                self._json(404, {"error": "not_found"})
+                return
+            self._json(405, {"error": "method_not_allowed"})
+
         # -- routes ----------------------------------------------------
         def do_GET(self) -> None:  # noqa: N802 - http.server API
             if self.path in ("/healthz", "/health"):
@@ -1080,13 +1547,28 @@ def make_handler(
                     return
                 self._receipt_viewer_respond(_receipt_result(bundle), fmt_hint)
                 return
+            admin_path = self._admin_path()
+            if admin_path == "/admin" or admin_path.startswith("/admin/"):
+                self._handle_admin_get()
+                return
             if self.path == path:
                 self._json(405, {"error": "method_not_allowed",
                                  "detail": "this server does not initiate streams"})
                 return
             self._json(404, {"error": "not_found"})
 
+        def do_PUT(self) -> None:  # noqa: N802
+            admin_path = self._admin_path()
+            if admin_path == "/admin" or admin_path.startswith("/admin/"):
+                self._handle_admin_write_route("PUT")
+                return
+            self._json(404, {"error": "not_found"})
+
         def do_DELETE(self) -> None:  # noqa: N802
+            admin_path = self._admin_path()
+            if admin_path == "/admin" or admin_path.startswith("/admin/"):
+                self._handle_admin_write_route("DELETE")
+                return
             if self.path == path:
                 self._json(405, {"error": "method_not_allowed",
                                  "detail": "stateless server; no session to delete"})
@@ -1327,6 +1809,10 @@ def make_handler(
             self._json(200, body, extra_headers=rid_headers)
 
         def do_POST(self) -> None:  # noqa: N802
+            admin_path = self._admin_path()
+            if admin_path == "/admin" or admin_path.startswith("/admin/"):
+                self._handle_admin_post()
+                return
             if self.path.startswith("/approve"):
                 self._handle_approve()
                 return
@@ -1463,6 +1949,10 @@ def make_handler(
     Handler.decision_logger = decision_stream_logger  # type: ignore[attr-defined]
     # Configured planner IR (None unless the plan route is active).
     Handler.planner_ir = planner_ir if planner_active else None  # type: ignore[attr-defined]
+    # Admin API state: whether the routes are active, and the live in-memory
+    # audit list (applied mutations only; see GET /admin/audit).
+    Handler.admin_enabled = admin_active  # type: ignore[attr-defined]
+    Handler.admin_audit = admin_audit  # type: ignore[attr-defined]
     return Handler
 
 
@@ -1510,6 +2000,8 @@ def build_server(
     policy_live_reload_interval: Optional[float] = None,
     policy_live_reload_scanner=None,
     policy_live_reload_clock=None,
+    admin_enabled: bool = False,
+    admin_bearer_tokens=None,
 ) -> ThreadingHTTPServer:
     """Create (but do not start) a Streamable HTTP server for `gateway`.
 
@@ -1519,7 +2011,9 @@ def build_server(
     is the logger (``None`` while off by default). When policy live
     reload is configured, its watcher likewise starts here, stops on
     `server_close()`, and is `server.policy_live_reload_watcher`
-    (``None`` while off by default).
+    (``None`` while off by default). When the admin API is enabled,
+    `server.admin_enabled` is True and `server.admin_audit` is the live
+    in-memory audit list.
     """
     if not isinstance(port, int) or not (0 <= port < 65536):
         raise HttpTransportError(f"invalid port: {port!r}")
@@ -1564,6 +2058,8 @@ def build_server(
         policy_live_reload_interval=policy_live_reload_interval,
         policy_live_reload_scanner=policy_live_reload_scanner,
         policy_live_reload_clock=policy_live_reload_clock,
+        admin_enabled=admin_enabled,
+        admin_bearer_tokens=admin_bearer_tokens,
     )
     server = ThreadingHTTPServer((host, port), handler)
     server.daemon_threads = True
@@ -1571,6 +2067,8 @@ def build_server(
     server.discovery_client = client  # type: ignore[attr-defined]
     server.decision_logger = getattr(handler, "decision_logger", None)  # type: ignore[attr-defined]
     server.policy_repository = getattr(handler, "policy_repository", None)  # type: ignore[attr-defined]
+    server.admin_enabled = getattr(handler, "admin_enabled", False)  # type: ignore[attr-defined]
+    server.admin_audit = getattr(handler, "admin_audit", [])  # type: ignore[attr-defined]
     watcher = getattr(handler, "policy_live_reload_watcher", None)
     server.policy_live_reload_watcher = watcher  # type: ignore[attr-defined]
     closables = []
@@ -1638,6 +2136,8 @@ def serve(
     policy_live_reload_interval: Optional[float] = None,
     policy_live_reload_scanner=None,
     policy_live_reload_clock=None,
+    admin_enabled: bool = False,
+    admin_bearer_tokens=None,
 ) -> None:
     """Run until interrupted. Discovery, when configured, polls for the
     life of the server and stops with it (via `build_server`'s close hook).
@@ -1685,6 +2185,8 @@ def serve(
         policy_live_reload_interval=policy_live_reload_interval,
         policy_live_reload_scanner=policy_live_reload_scanner,
         policy_live_reload_clock=policy_live_reload_clock,
+        admin_enabled=admin_enabled,
+        admin_bearer_tokens=admin_bearer_tokens,
     )
     try:
         print(f"lokahi: listening on http://{host}:{port}{path}", flush=True)
