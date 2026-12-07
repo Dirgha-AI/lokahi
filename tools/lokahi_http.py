@@ -48,6 +48,7 @@ import lokahi_ops
 import lokahi_planner
 import lokahi_policy_repository
 import lokahi_receipt_viewer
+import lokahi_schema
 import lokahi_xacml
 
 DEFAULT_PATH = "/mcp"
@@ -66,7 +67,13 @@ class _AdminPolicyInvalid(ValueError):
 
     Raised only before any mutation: the active revision stays in place and
     the admin route answers 422 with the current revision attached.
+    ``schema_findings`` carries serialised ``lokahi_schema`` findings when
+    the refusal came from the optional policy-schema gate.
     """
+
+    def __init__(self, message: str, schema_findings=None) -> None:
+        super().__init__(message)
+        self.schema_findings = list(schema_findings or [])
 
 
 def _json_bytes(obj: Any) -> bytes:
@@ -117,6 +124,7 @@ def make_handler(
     policy_live_reload_clock=None,
     admin_enabled: bool = False,
     admin_bearer_tokens=None,
+    policy_schema=None,
 ):
     """Build a request handler class bound to one gateway.
 
@@ -265,6 +273,18 @@ def make_handler(
     record (who/what/when/revision), reachable at `GET /admin/audit`
     and as `Handler.admin_audit`. The PDP decision path is unchanged:
     decisions keep reading the active evaluator under `decision_lock`.
+
+    Policy schema (optional, config-gated): `policy_schema` (a
+    `lokahi_schema` schema document, or a path to one) adds a
+    schema-validation gate to the Admin API ``PUT`` path only. A PUT
+    document that is rule IR or a DAK pack and fails schema validation
+    with error-severity findings is refused 422 with the findings
+    attached (``findings``) and the active revision untouched;
+    warning-only findings are attached to the success body as
+    ``schema_findings``. Generic JSON documents are not schema-checked
+    (they are not policies with attributes to check). An invalid
+    schema document refuses construction. With no `policy_schema`
+    configured the admin API behaves exactly as before.
     """
     tokens = set(bearer_tokens or [])
     # Query planning (optional): active only with IR configured in.
@@ -500,6 +520,57 @@ def make_handler(
     )
     admin_audit: list[dict] = []
     admin_audit_lock = threading.Lock()
+
+    # -- optional policy-schema gate (PUT path only; off by default) -----
+    # Normalised once at construction: a mapping is deep-copied, a path is
+    # loaded, and an invalid schema document refuses construction (bad
+    # config must fail fast, never silently disable the gate). The gate
+    # itself runs inside the PUT handler, under decision_lock, before any
+    # repository mutation.
+    policy_schema_doc = None
+    policy_schema_active = False
+    if policy_schema is not None:
+        if isinstance(policy_schema, (str, os.PathLike)):
+            try:
+                policy_schema_doc = lokahi_schema.load_schema(policy_schema)
+            except lokahi_schema.SchemaError as exc:
+                raise HttpTransportError(
+                    f"policy_schema cannot be loaded: {exc}"
+                ) from exc
+        elif isinstance(policy_schema, Mapping):
+            policy_schema_doc = copy.deepcopy(dict(policy_schema))
+        else:
+            raise HttpTransportError(
+                "policy_schema must be a lokahi_schema schema mapping or a "
+                "path to a schema JSON file"
+            )
+        _schema_errors = [
+            f for f in lokahi_schema.validate_schema(policy_schema_doc)
+            if f.severity == "error"
+        ]
+        if _schema_errors:
+            raise HttpTransportError(
+                "policy_schema is invalid: "
+                + "; ".join(f.message for f in _schema_errors)
+            )
+        policy_schema_active = True
+
+    def _admin_schema_findings(document):
+        """Schema findings for one PUT document ([] when not configured).
+
+        Only policy-shaped documents are checked: rule IR via
+        ``validate_policy`` and DAK packs via ``validate_pack``. Generic
+        JSON repository documents carry no attribute references and are
+        skipped, exactly as the pack loader skips them.
+        """
+        if not policy_schema_active:
+            return []
+        kind = lokahi_schema.document_kind(document)
+        if kind == "ir":
+            return lokahi_schema.validate_policy(document, policy_schema_doc)
+        if kind == "pack":
+            return lokahi_schema.validate_pack(document, policy_schema_doc)
+        return []
 
     def _validate_admin_candidate(candidate):
         """(pack, evaluator) for a candidate snapshot, or _AdminPolicyInvalid.
@@ -1292,24 +1363,45 @@ def make_handler(
                 except _AdminPolicyInvalid as exc:
                     status, body = 422, {"error": "invalid_policy", "detail": str(exc),
                                          "revision": repo.revision()}
+                    if exc.schema_findings:
+                        body["findings"] = exc.schema_findings
                 else:
-                    try:
-                        if existed:
-                            revision = repo.update(policy_id, payload)
-                        else:
-                            try:
-                                revision = repo.add(policy_id, payload)
-                            except lokahi_policy_repository.PolicyExistsError:
-                                existed = True
-                                revision = repo.update(policy_id, payload)
-                    except (lokahi_policy_repository.RepositoryError, OSError) as exc:
-                        status, body = self._admin_repository_error(exc)
+                    schema_findings = _admin_schema_findings(payload)
+                    schema_errors = [
+                        f for f in schema_findings if f.severity == "error"
+                    ]
+                    if schema_errors:
+                        # Config-gated schema refusal: no mutation, the old
+                        # revision stays active, findings ride along.
+                        status, body = 422, {
+                            "error": "invalid_policy",
+                            "detail": "policy failed schema validation: "
+                                      + "; ".join(f.message for f in schema_errors),
+                            "findings": [f.to_dict() for f in schema_findings],
+                            "revision": repo.revision(),
+                        }
                     else:
-                        _admin_swap_evaluator(pack, evaluator)
-                        _record_admin_audit(who, "put", policy_id, revision, True)
-                        status = 200 if existed else 201
-                        body = {"id": policy_id, "revision": revision,
-                                "created": not existed, "policy": payload}
+                        try:
+                            if existed:
+                                revision = repo.update(policy_id, payload)
+                            else:
+                                try:
+                                    revision = repo.add(policy_id, payload)
+                                except lokahi_policy_repository.PolicyExistsError:
+                                    existed = True
+                                    revision = repo.update(policy_id, payload)
+                        except (lokahi_policy_repository.RepositoryError, OSError) as exc:
+                            status, body = self._admin_repository_error(exc)
+                        else:
+                            _admin_swap_evaluator(pack, evaluator)
+                            _record_admin_audit(who, "put", policy_id, revision, True)
+                            status = 200 if existed else 201
+                            body = {"id": policy_id, "revision": revision,
+                                    "created": not existed, "policy": payload}
+                            if schema_findings:
+                                body["schema_findings"] = [
+                                    f.to_dict() for f in schema_findings
+                                ]
             self._json(status, body)
 
         def _handle_admin_delete(self, policy_id: str) -> None:
@@ -1335,6 +1427,8 @@ def make_handler(
                     except _AdminPolicyInvalid as exc:
                         status, body = 422, {"error": "invalid_policy", "detail": str(exc),
                                              "revision": repo.revision()}
+                        if exc.schema_findings:
+                            body["findings"] = exc.schema_findings
                     else:
                         try:
                             revision = repo.delete(policy_id)
@@ -1371,6 +1465,8 @@ def make_handler(
                 except _AdminPolicyInvalid as exc:
                     status, body = 422, {"error": "invalid_policy", "detail": str(exc),
                                          "revision": repo.revision()}
+                    if exc.schema_findings:
+                        body["findings"] = exc.schema_findings
                 except lokahi_policy_repository.RepositoryError as exc:
                     status, body = self._admin_repository_error(exc)
                 else:
@@ -1953,6 +2049,9 @@ def make_handler(
     # audit list (applied mutations only; see GET /admin/audit).
     Handler.admin_enabled = admin_active  # type: ignore[attr-defined]
     Handler.admin_audit = admin_audit  # type: ignore[attr-defined]
+    # Optional policy-schema gate for Admin PUT (None while off by default).
+    Handler.policy_schema = policy_schema_doc  # type: ignore[attr-defined]
+    Handler.policy_schema_active = policy_schema_active  # type: ignore[attr-defined]
     return Handler
 
 
@@ -2002,6 +2101,7 @@ def build_server(
     policy_live_reload_clock=None,
     admin_enabled: bool = False,
     admin_bearer_tokens=None,
+    policy_schema=None,
 ) -> ThreadingHTTPServer:
     """Create (but do not start) a Streamable HTTP server for `gateway`.
 
@@ -2013,7 +2113,9 @@ def build_server(
     `server_close()`, and is `server.policy_live_reload_watcher`
     (``None`` while off by default). When the admin API is enabled,
     `server.admin_enabled` is True and `server.admin_audit` is the live
-    in-memory audit list.
+    in-memory audit list. `policy_schema` (see `make_handler`) gates
+    Admin PUT mutations behind schema validation and is mirrored as
+    `server.policy_schema_active`.
     """
     if not isinstance(port, int) or not (0 <= port < 65536):
         raise HttpTransportError(f"invalid port: {port!r}")
@@ -2060,6 +2162,7 @@ def build_server(
         policy_live_reload_clock=policy_live_reload_clock,
         admin_enabled=admin_enabled,
         admin_bearer_tokens=admin_bearer_tokens,
+        policy_schema=policy_schema,
     )
     server = ThreadingHTTPServer((host, port), handler)
     server.daemon_threads = True
@@ -2069,6 +2172,7 @@ def build_server(
     server.policy_repository = getattr(handler, "policy_repository", None)  # type: ignore[attr-defined]
     server.admin_enabled = getattr(handler, "admin_enabled", False)  # type: ignore[attr-defined]
     server.admin_audit = getattr(handler, "admin_audit", [])  # type: ignore[attr-defined]
+    server.policy_schema_active = getattr(handler, "policy_schema_active", False)  # type: ignore[attr-defined]
     watcher = getattr(handler, "policy_live_reload_watcher", None)
     server.policy_live_reload_watcher = watcher  # type: ignore[attr-defined]
     closables = []
@@ -2138,6 +2242,7 @@ def serve(
     policy_live_reload_clock=None,
     admin_enabled: bool = False,
     admin_bearer_tokens=None,
+    policy_schema=None,
 ) -> None:
     """Run until interrupted. Discovery, when configured, polls for the
     life of the server and stops with it (via `build_server`'s close hook).
@@ -2187,6 +2292,7 @@ def serve(
         policy_live_reload_clock=policy_live_reload_clock,
         admin_enabled=admin_enabled,
         admin_bearer_tokens=admin_bearer_tokens,
+        policy_schema=policy_schema,
     )
     try:
         print(f"lokahi: listening on http://{host}:{port}{path}", flush=True)
