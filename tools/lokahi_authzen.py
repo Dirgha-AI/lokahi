@@ -47,6 +47,14 @@ an optional sub-object, or not an object at all, fails closed per entry as
 ``decision: false`` with error context, and a gateway failure on one entry
 never fails the whole request.
 
+Relationship gate (optional, config-gated, off by default): when a
+``RelationConfig`` is enabled, ``evaluate`` first consults the tuple graph
+(``lokahi_relations``) for subject -> relation -> resource, merging any
+ephemeral tuples the request carries in ``context["relation_tuples"]``
+for that evaluation only. A relation denial is FORBIDDEN and never reaches
+the gateway (so no compliant ledger entry is written for it); a relation
+pass still has to survive the gateway decision -- the gate only narrows.
+
 Trust model (explicit, T-177 review F1): the caller is a trusted PEP. Bearer or
 OAuth authentication proves the *PEP's* credentials; ``subject.id`` is the
 principal the PEP asserts and is always the ACL principal evaluated - it is
@@ -68,10 +76,11 @@ FORBIDDEN, REFUSED and NOT_APPLICABLE alike -- a passthrough
 """
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, replace as _dc_replace
 from typing import Any, Mapping, Optional
 
 import lokahi_ops
+import lokahi_relations
 import lokahi_xacml
 
 AUTHZEN_PATH = "/access/v1/evaluation"
@@ -81,6 +90,10 @@ AUTHZEN_SPEC = "https://openid.net/specs/authorization-api-1_0.html"
 SPEC_VERSION = "1.0"
 EXECUTE_ALL = "execute_all"
 MAX_REQUEST_ID_CHARS = 128
+# Relationship (tuple-graph) gate: request-context keys that may carry
+# ephemeral tuples for one evaluation only, and their bound.
+RELATION_TUPLES_CONTEXT_KEYS = ("relation_tuples", "contextual_tuples", "tuples")
+MAX_CONTEXTUAL_TUPLES = 1000
 
 
 class AuthZENError(ValueError):
@@ -306,24 +319,265 @@ def validate_request_id(value: Optional[str]) -> Optional[str]:
     return value
 
 
+@dataclass(frozen=True)
+class RelationConfig:
+    """Config gate for the optional relationship (tuple-graph) check.
+
+    Off by default: with ``enabled=False`` (or no config at all) AuthZEN
+    evaluation behaves exactly as before. When enabled, ``model`` is a
+    ``lokahi_relations`` authorization model (object or JSON dict) and
+    ``tuples`` is a tuple store or iterable of tuples. ``relation`` pins
+    the relation to check; when unset, ``context["relation"]`` wins, then
+    the action name. The check is an AND gate: it can only turn an allow
+    into a deny, never the reverse -- the gateway decision still applies.
+    """
+
+    enabled: bool = False
+    model: Any = None
+    tuples: Any = None
+    relation: Optional[str] = None
+    max_depth: int = lokahi_relations.DEFAULT_MAX_DEPTH
+    include_expand: bool = True
+
+    def __post_init__(self) -> None:
+        if not isinstance(self.enabled, bool):
+            raise AuthZENError("relations.enabled must be a boolean")
+        if self.relation is not None and (
+            not isinstance(self.relation, str) or not self.relation.strip()
+        ):
+            raise AuthZENError("relations.relation must be a non-empty string or None")
+        if isinstance(self.max_depth, bool) or not isinstance(self.max_depth, int) or self.max_depth < 0:
+            raise AuthZENError("relations.max_depth must be a non-negative integer")
+        if not isinstance(self.include_expand, bool):
+            raise AuthZENError("relations.include_expand must be a boolean")
+
+
+_RELATION_CONFIG_KEYS = {
+    "enabled", "model", "tuples", "store", "relation", "max_depth", "include_expand",
+}
+
+
+def normalize_relation_config(value: Any) -> Optional[RelationConfig]:
+    """Normalise a RelationConfig / mapping / attribute object, or None.
+
+    Raises AuthZENError on a malformed config: at HTTP construction that
+    refuses startup; inside ``evaluate`` it fails closed as a denial.
+    """
+    if value is None:
+        return None
+    if isinstance(value, RelationConfig):
+        return value
+    if isinstance(value, Mapping):
+        unknown = set(value) - _RELATION_CONFIG_KEYS
+        if unknown:
+            raise AuthZENError(f"unknown relations config key(s): {sorted(unknown)}")
+        tuples = value.get("tuples", value.get("store"))
+        return RelationConfig(
+            enabled=bool(value.get("enabled", False)),
+            model=value.get("model"),
+            tuples=tuples,
+            relation=value.get("relation"),
+            max_depth=value.get("max_depth", lokahi_relations.DEFAULT_MAX_DEPTH),
+            include_expand=bool(value.get("include_expand", True)),
+        )
+    if hasattr(value, "model") or hasattr(value, "enabled"):
+        return RelationConfig(
+            enabled=bool(getattr(value, "enabled", False)),
+            model=getattr(value, "model", None),
+            tuples=getattr(value, "tuples", getattr(value, "store", None)),
+            relation=getattr(value, "relation", None),
+            max_depth=getattr(value, "max_depth", lokahi_relations.DEFAULT_MAX_DEPTH),
+            include_expand=bool(getattr(value, "include_expand", True)),
+        )
+    raise AuthZENError("relations config must be a RelationConfig, an object, or None")
+
+
+def _candidate_forms(entity_type: str, entity_id: str) -> list[str]:
+    """Typed (``user:alice``) and bare (``alice``) spellings of one entity."""
+    forms: list[str] = []
+    typed = f"{entity_type}:{entity_id}" if entity_type else entity_id
+    for candidate in (typed, entity_id):
+        if candidate and candidate not in forms:
+            forms.append(candidate)
+    if entity_type and ":" in entity_id:
+        prefix, _, suffix = entity_id.partition(":")
+        if prefix == entity_type and suffix and suffix not in forms:
+            forms.append(suffix)
+    return forms
+
+
+def _contextual_relation_tuples(request: AuthZENRequest) -> list[lokahi_relations.Tuple]:
+    """Parse caller-supplied ephemeral tuples from the request context."""
+    raw: Any = None
+    for key in RELATION_TUPLES_CONTEXT_KEYS:
+        if key in request.context:
+            raw = request.context[key]
+            break
+    if raw is None:
+        return []
+    if not isinstance(raw, (list, tuple)):
+        raise AuthZENError(f"context.{RELATION_TUPLES_CONTEXT_KEYS[0]} must be an array of tuples")
+    if len(raw) > MAX_CONTEXTUAL_TUPLES:
+        raise AuthZENError(
+            f"context relation tuples exceed the bound of {MAX_CONTEXTUAL_TUPLES}"
+        )
+    return [lokahi_relations.parse_tuple(item) for item in raw]
+
+
+def relation_check_for_request(request: AuthZENRequest, config_value: Any) -> dict[str, Any]:
+    """Evaluate the relationship gate for one request; never raises.
+
+    Returns an evidence dict (``enabled``/``applicable``/``allowed``/...).
+    Every failure mode -- missing model, malformed contextual tuples, a
+    malformed model, a depth blow-out -- is ``allowed: False``: the gate
+    fails closed and can never widen a grant.
+
+    The subject's typed and bare spellings, and the resource's, are all
+    tried (``user:alice`` in a store answers an AuthZEN subject
+    ``{type: user, id: alice}`` and vice versa); the spelling that matched
+    is recorded in the evidence.
+    """
+    evidence: dict[str, Any] = {
+        "enabled": False,
+        "applicable": False,
+        "allowed": True,
+        "relation": None,
+        "object": f"{request.resource_type}:{request.resource_id}",
+        "user": request.subject_id,
+        "contextual_tuple_count": 0,
+        "reason": "relations_disabled",
+    }
+    try:
+        config = normalize_relation_config(config_value)
+    except AuthZENError as exc:
+        evidence.update(
+            enabled=True, applicable=True, allowed=False,
+            reason=f"relation_config_invalid:{exc}",
+        )
+        return evidence
+    if config is None or not config.enabled:
+        return evidence
+    evidence["enabled"] = True
+    evidence["applicable"] = True
+    relation = (
+        config.relation
+        or (request.context.get("relation") if isinstance(request.context.get("relation"), str) else None)
+        or request.action_name
+    )
+    evidence["relation"] = relation
+    if config.model is None:
+        evidence.update(allowed=False, reason="relation_model_not_configured")
+        return evidence
+    try:
+        contextual = _contextual_relation_tuples(request)
+    except (AuthZENError, lokahi_relations.RelationError) as exc:
+        evidence.update(allowed=False, reason=f"relation_context_invalid:{exc}")
+        return evidence
+    evidence["contextual_tuple_count"] = len(contextual)
+
+    matched_user: Optional[str] = None
+    matched_object: Optional[str] = None
+    try:
+        for obj in _candidate_forms(request.resource_type, request.resource_id):
+            for user in _candidate_forms(request.subject_type, request.subject_id):
+                if lokahi_relations.check(
+                    config.model, config.tuples, user, relation, obj,
+                    contextual_tuples=contextual, max_depth=config.max_depth,
+                ):
+                    matched_user, matched_object = user, obj
+                    break
+            if matched_user is not None:
+                break
+    except (lokahi_relations.RelationError, AuthZENError) as exc:
+        evidence.update(allowed=False, reason=f"relation_error:{exc}")
+        return evidence
+    if matched_user is None:
+        evidence.update(
+            allowed=False,
+            reason=f"relation_denied:{relation}:{evidence['object']}",
+        )
+        return evidence
+    evidence.update(
+        allowed=True,
+        reason=f"relation_allowed:{relation}:{matched_object}",
+        matched_user=matched_user,
+        matched_object=matched_object,
+    )
+    if config.include_expand:
+        try:
+            evidence["expand"] = lokahi_relations.expand(
+                config.model, config.tuples, matched_object, relation,
+                contextual_tuples=contextual, max_depth=config.max_depth,
+            )
+        except (lokahi_relations.RelationError, AuthZENError):
+            evidence["expand"] = None
+    return evidence
+
+
 def evaluate(
     gateway: Any,
     request: AuthZENRequest,
     *,
     now: Optional[float] = None,
+    relations: Any = None,
 ) -> lokahi_ops.DecideResult:
     """Call the one existing operation layer; never re-implement policy.
 
     The evaluated principal is always ``request.subject_id`` (see the module
     trust model). There is deliberately no ``consumer`` override parameter:
     transport credentials authenticate the PEP, they do not re-name the subject.
+
+    Relationship gate (optional, config-gated via ``relations``): when the
+    config is enabled, the tuple-graph check runs *before* the gateway --
+    a denial returns a FORBIDDEN result without touching the gateway, so
+    no compliant ledger entry is ever written for a relation-denied call,
+    and the gateway can only narrow (never widen) a relation pass.
     """
+    relation_evidence: Optional[dict[str, Any]] = None
+    config = None
+    if relations is not None:
+        try:
+            config = normalize_relation_config(relations)
+        except AuthZENError as exc:
+            config = None
+            relation_evidence = {
+                "enabled": True,
+                "applicable": True,
+                "allowed": False,
+                "relation": None,
+                "object": f"{request.resource_type}:{request.resource_id}",
+                "user": request.subject_id,
+                "contextual_tuple_count": 0,
+                "reason": f"relation_config_invalid:{exc}",
+            }
+    if relation_evidence is None and config is not None and config.enabled:
+        relation_evidence = relation_check_for_request(request, config)
+        if not relation_evidence["allowed"]:
+            return lokahi_ops.DecideResult(
+                allowed=False,
+                verdict=lokahi_ops.FORBIDDEN,
+                reasons=[str(relation_evidence["reason"])],
+                action_digest="",
+                ledger_seq=None,
+                ledger_hash="",
+                approval_status="refused",
+                response={"relations": relation_evidence},
+                outcome="FORBIDDEN",
+            )
+
     decide_request = request.decide_request()
     if now is not None:
-        from dataclasses import replace
-
-        decide_request = replace(decide_request, now=now)
-    return lokahi_ops.decide(gateway, decide_request)
+        decide_request = _dc_replace(decide_request, now=now)
+    result = lokahi_ops.decide(gateway, decide_request)
+    if relation_evidence is not None:
+        response = dict(result.response or {})
+        response["relations"] = relation_evidence
+        result = _dc_replace(
+            result,
+            response=response,
+            reasons=[*result.reasons, str(relation_evidence["reason"])],
+        )
+    return result
 
 
 def decision_response(
@@ -333,6 +587,7 @@ def decision_response(
     request_id: Optional[str] = None,
     policy_version: Optional[str] = None,
     determining_policies: Any = None,
+    relations_evidence: Any = None,
 ) -> dict[str, Any]:
     """Render an AuthZEN Decision, failing closed on every non-compliant path.
 
@@ -349,6 +604,15 @@ def decision_response(
     NOT_APPLICABLE (passthrough) is never an ALLOW.
     """
     allowed = bool(result.allowed and result.verdict in {lokahi_ops.COMPLIANT, "allow"})
+    # Relationship-gate evidence (see ``evaluate``): an explicit kwarg wins,
+    # otherwise the evidence ``evaluate`` attached to the result response.
+    # A denied relation gate forces the boolean false here too, so no
+    # rendering path can present a relation-denied call as an allow.
+    evidence = relations_evidence
+    if evidence is None and isinstance(result.response, Mapping):
+        evidence = result.response.get("relations")
+    if isinstance(evidence, Mapping) and evidence.get("allowed") is False:
+        allowed = False
     xacml = lokahi_xacml.decision_to_xacml(
         result, policy_version=policy_version,
         determining_policies=determining_policies,
@@ -367,6 +631,8 @@ def decision_response(
     }
     if request_id is not None:
         context["request_id"] = request_id
+    if isinstance(evidence, Mapping):
+        context["relations"] = dict(evidence)
     context["xacml"] = xacml
     return {"decision": allowed, "context": context}
 

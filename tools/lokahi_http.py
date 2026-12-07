@@ -128,6 +128,7 @@ def make_handler(
     admin_bearer_tokens=None,
     policy_schema=None,
     authzen_base_url: Optional[str] = None,
+    authzen_relations=None,
 ):
     """Build a request handler class bound to one gateway.
 
@@ -254,6 +255,19 @@ def make_handler(
     and batch evaluation endpoints only; search endpoints are absent
     because search is not implemented.
 
+    AuthZEN relationship gate (optional, off by default):
+    ``authzen_relations`` is a ``lokahi_authzen.RelationConfig`` (or an
+    equivalent mapping with ``enabled``/``model``/``tuples``/``relation``).
+    While enabled, every AuthZEN evaluation must first pass the
+    tuple-graph check in ``lokahi_relations`` for subject -> relation ->
+    resource, merging any tuples the request carries in
+    ``context["relation_tuples"]`` for that evaluation only; a relation
+    denial is FORBIDDEN and never reaches the gateway. Enabling it
+    without a model refuses construction. The config is reachable as
+    ``Handler.authzen_relations`` (and mirrored on the ``build_server``
+    return as ``server.authzen_relations`` /
+    ``server.authzen_relations_active``).
+
     Policy repository (optional, off by default): supply
     `policy_repository` (a `lokahi_policy_repository.PolicyRepository`)
     as the static policy source instead of `bundle_path` -- configuring
@@ -315,6 +329,20 @@ def make_handler(
                 "authzen_base_url must be a non-empty base URL with no query or fragment"
             )
         authzen_base = _candidate
+    # AuthZEN relationship gate (optional, off by default): a
+    # lokahi_authzen.RelationConfig (or equivalent mapping) enables the
+    # tuple-graph check on AuthZEN evaluations. An enabled config with no
+    # model refuses construction rather than denying every request at
+    # runtime; a malformed config refuses construction too.
+    try:
+        relations_config = lokahi_authzen.normalize_relation_config(authzen_relations)
+    except lokahi_authzen.AuthZENError as exc:
+        raise HttpTransportError(f"invalid authzen_relations config: {exc}") from exc
+    if relations_config is not None and relations_config.enabled and relations_config.model is None:
+        raise HttpTransportError(
+            "authzen_relations is enabled but carries no authorization model; "
+            "refusing to serve a relationship gate that cannot be evaluated"
+        )
     # Query planning (optional): active only with IR configured in.
     if planner_ir is not None and not isinstance(planner_ir, Mapping):
         raise HttpTransportError(
@@ -1794,7 +1822,7 @@ def make_handler(
 
             try:
                 with decision_lock:
-                    result = lokahi_authzen.evaluate(gateway, request)
+                    result = lokahi_authzen.evaluate(gateway, request, relations=relations_config)
                 response = lokahi_authzen.decision_response(
                     result, request, request_id=request_id,
                     policy_version=_policy_version() or None,
@@ -1923,7 +1951,7 @@ def make_handler(
                     return
                 try:
                     with decision_lock:
-                        result = lokahi_authzen.evaluate(gateway, request)
+                        result = lokahi_authzen.evaluate(gateway, request, relations=relations_config)
                     response = lokahi_authzen.decision_response(
                         result, request, request_id=request_id,
                         policy_version=_policy_version() or None,
@@ -1969,7 +1997,9 @@ def make_handler(
                         continue
                     entry_request = entry.request
                     try:
-                        entry_result = lokahi_authzen.evaluate(gateway, entry_request)
+                        entry_result = lokahi_authzen.evaluate(
+                            gateway, entry_request, relations=relations_config
+                        )
                         entry_response = lokahi_authzen.decision_response(
                             entry_result, entry_request, request_id=request_id,
                             policy_version=_policy_version() or None,
@@ -2274,6 +2304,11 @@ def make_handler(
     # Optional policy-schema gate for Admin PUT (None while off by default).
     Handler.policy_schema = policy_schema_doc  # type: ignore[attr-defined]
     Handler.policy_schema_active = policy_schema_active  # type: ignore[attr-defined]
+    # AuthZEN relationship gate config (None while off by default).
+    Handler.authzen_relations = relations_config  # type: ignore[attr-defined]
+    Handler.authzen_relations_active = bool(
+        relations_config is not None and relations_config.enabled
+    )  # type: ignore[attr-defined]
     return Handler
 
 
@@ -2325,6 +2360,7 @@ def build_server(
     admin_bearer_tokens=None,
     policy_schema=None,
     authzen_base_url: Optional[str] = None,
+    authzen_relations=None,
 ) -> ThreadingHTTPServer:
     """Create (but do not start) a Streamable HTTP server for `gateway`.
 
@@ -2387,6 +2423,7 @@ def build_server(
         admin_bearer_tokens=admin_bearer_tokens,
         policy_schema=policy_schema,
         authzen_base_url=authzen_base_url,
+        authzen_relations=authzen_relations,
     )
     server = ThreadingHTTPServer((host, port), handler)
     server.daemon_threads = True
@@ -2397,6 +2434,8 @@ def build_server(
     server.admin_enabled = getattr(handler, "admin_enabled", False)  # type: ignore[attr-defined]
     server.admin_audit = getattr(handler, "admin_audit", [])  # type: ignore[attr-defined]
     server.policy_schema_active = getattr(handler, "policy_schema_active", False)  # type: ignore[attr-defined]
+    server.authzen_relations = getattr(handler, "authzen_relations", None)  # type: ignore[attr-defined]
+    server.authzen_relations_active = getattr(handler, "authzen_relations_active", False)  # type: ignore[attr-defined]
     watcher = getattr(handler, "policy_live_reload_watcher", None)
     server.policy_live_reload_watcher = watcher  # type: ignore[attr-defined]
     closables = []
@@ -2468,6 +2507,7 @@ def serve(
     admin_bearer_tokens=None,
     policy_schema=None,
     authzen_base_url: Optional[str] = None,
+    authzen_relations=None,
 ) -> None:
     """Run until interrupted. Discovery, when configured, polls for the
     life of the server and stops with it (via `build_server`'s close hook).
@@ -2519,6 +2559,7 @@ def serve(
         admin_bearer_tokens=admin_bearer_tokens,
         policy_schema=policy_schema,
         authzen_base_url=authzen_base_url,
+        authzen_relations=authzen_relations,
     )
     try:
         print(f"lokahi: listening on http://{host}:{port}{path}", flush=True)
