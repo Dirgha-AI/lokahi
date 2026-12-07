@@ -1,0 +1,14 @@
+[package]
+name = "dak-evidence"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "DAK checkpointed receipts and offline verifier (placeholder until BRIEF step 5)"
+
+[dependencies]
+dak-facts = { path = "../dak-facts" }
+dak-policy = { path = "../dak-policy" }
+dak-monitor = { path = "../dak-monitor" }
+serde.workspace = true
+serde_json.workspace = true
+sha2.workspace = true

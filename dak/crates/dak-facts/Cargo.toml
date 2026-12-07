@@ -1,0 +1,11 @@
+[package]
+name = "dak-facts"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "DAK v0.1 finite fact classes (FINAL-EXECUTION-PLAN S5.1), extraction coverage, toolpin descriptor checks"
+
+[dependencies]
+serde.workspace = true
+serde_json.workspace = true
+sha2.workspace = true

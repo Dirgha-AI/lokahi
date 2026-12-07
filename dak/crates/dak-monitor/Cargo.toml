@@ -1,0 +1,12 @@
+[package]
+name = "dak-monitor"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "DAK tighten-only monitor predicates (placeholder until BRIEF step 4/7)"
+
+[dependencies]
+dak-facts = { path = "../dak-facts" }
+dak-policy = { path = "../dak-policy" }
+serde.workspace = true
+serde_json.workspace = true
