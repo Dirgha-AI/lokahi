@@ -26,6 +26,8 @@ fn real_main() -> i32 {
     let mut mode = Mode::Shadow;
     let mut host = HostFacts::default();
     let mut upstream: Vec<String> = Vec::new();
+    let mut receipt_key_file: Option<String> = None;
+    let mut receipt_key_id = "dak-hmac-v1".to_string();
     let mut i = 0;
     while i < args.len() {
         let a = &args[i];
@@ -47,6 +49,8 @@ fn real_main() -> i32 {
             "--residency" => host.residency = next(&mut i),
             "--provenance" => host.provenance = next(&mut i),
             "--tenant" => host.tenant_id = next(&mut i),
+            "--receipt-key-file" => receipt_key_file = Some(next(&mut i)),
+            "--receipt-key-id" => receipt_key_id = next(&mut i),
             "--upstream-cmd" => {
                 upstream = args[i + 1..].to_vec();
                 break;
@@ -77,6 +81,34 @@ fn real_main() -> i32 {
         }
     };
     let mut evaluator = Evaluator::new(pack, &mode);
+    if let Some(key_path) = &receipt_key_file {
+        match std::fs::read(key_path) {
+            Ok(raw) => {
+                let key: Vec<u8> = raw
+                    .into_iter()
+                    .skip_while(|b| b.is_ascii_whitespace())
+                    .collect::<Vec<_>>()
+                    .into_iter()
+                    .rev()
+                    .skip_while(|b| b.is_ascii_whitespace())
+                    .collect::<Vec<_>>()
+                    .into_iter()
+                    .rev()
+                    .collect();
+                match dak_evidence::ReceiptIssuer::new(&host.tenant_id, key, &receipt_key_id) {
+                    Ok(issuer) => evaluator.issuer = Some(issuer),
+                    Err(e) => {
+                        eprintln!("dak-gateway: receipt issuer: {e}");
+                        return 2;
+                    }
+                }
+            }
+            Err(e) => {
+                eprintln!("dak-gateway: --receipt-key-file: {e}");
+                return 2;
+            }
+        }
+    }
     let stdout = Arc::new(Mutex::new(std::io::stdout()));
 
     if upstream.is_empty() {
@@ -97,6 +129,7 @@ fn real_main() -> i32 {
             let _ = writeln!(w, "{out}");
             let _ = w.flush();
         }
+        dump_issuer(&mut evaluator);
         eprintln!(
             "dak-gateway: stats={}",
             evaluator.would_block_stats()
@@ -159,6 +192,19 @@ fn real_main() -> i32 {
     drop(child_in);
     let _ = child.wait();
     let _ = up_thread.join();
+    dump_issuer(&mut evaluator);
     eprintln!("dak-gateway: stats={}", evaluator.would_block_stats());
     0
+}
+
+fn dump_issuer(evaluator: &mut Evaluator) {
+    if let Some(issuer) = evaluator.issuer.as_mut() {
+        let now = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map(|d| d.as_secs() as i64)
+            .unwrap_or(0);
+        issuer.checkpoint(now, true);
+        eprintln!("dak-receipts={}", serde_json::json!(issuer.receipts()));
+        eprintln!("dak-checkpoints={}", serde_json::json!(issuer.checkpoints()));
+    }
 }

@@ -1,0 +1,359 @@
+{
+ "args": {
+  "dak-00000000000000000000": {
+   "path": "src/main.rs"
+  },
+  "dak-00000000000000000001": {
+   "amount_minor": 500,
+   "card": "4111"
+  },
+  "dak-00000000000000000002": {
+   "url": "https://example.invalid/x"
+  }
+ },
+ "checkpoints": [
+  {
+   "checkpoint_id": "ckpt-00000000000000000001-81e16f3cf5ccf759",
+   "hash": "f69e250815c2c9c77d6e9bb0f8371731e2f03a0acf40daf13e4d8e1783bc966a",
+   "head_hash": "81e16f3cf5ccf759ed00fe0e8702833f5b193b563c8167d1c85c0ed36924649e",
+   "key_id": "dak-test-1",
+   "seq": 1,
+   "sig": "d1636e15bc7ea2d4e6f400df3474c933814ebd50aaea883e99a591c05a1e6b6f",
+   "tenant_id": "default",
+   "ts": 1700000000
+  },
+  {
+   "checkpoint_id": "ckpt-00000000000000000002-a1035ebc38c6bfc5",
+   "hash": "6c81c6d6f766f68160233e3a4315ca6592a1321657527eba4c8e34eb68d759b2",
+   "head_hash": "a1035ebc38c6bfc57eb31d6345e892a02c860a646408ac0412e1251ce040595a",
+   "key_id": "dak-test-1",
+   "seq": 2,
+   "sig": "1a74cd75ee9319eebcebf3ec6ff9e695390de386962b6a07c009acf7538bdd43",
+   "tenant_id": "default",
+   "ts": 1700000010
+  }
+ ],
+ "issued_at": 1700000000,
+ "key": "dak-test-hmac-key-0123456789",
+ "key_id": "dak-test-1",
+ "now": 1700000100,
+ "receipts": [
+  {
+   "advisor_status": "not_used",
+   "args_extract": {
+    "path": {
+     "_hmac": "6013604a3be4dce38114fa524ecbe7e3e8b323d6644ab8d75eec4559e47024e7",
+     "_type": "str"
+    }
+   },
+   "checkpoint_id": null,
+   "decision": "ALLOW",
+   "decision_detail": {
+    "advisor_status": "not_used",
+    "decided_by": "pdp",
+    "decision": "ALLOW",
+    "extraction_coverage": {
+     "resolved": 6,
+     "unknown": []
+    },
+    "monitor_triggers": [],
+    "obligations": [
+     "log"
+    ],
+    "outcome": "ALLOW",
+    "reason": "allow",
+    "reasons": [
+     "allow"
+    ],
+    "step": 7
+   },
+   "enforcement_result": "enforced",
+   "expires_at": 1700000300,
+   "extraction_coverage": {
+    "resolved": 6,
+    "unknown": []
+   },
+   "facts": {
+    "approval": "verified",
+    "args_schema_valid": "yes",
+    "principal_kind": "agent",
+    "provenance": "capability_token",
+    "residency": "allowed",
+    "tenant_id": "default",
+    "tool_class": "read",
+    "tool_name": "read_file"
+   },
+   "hash": "142f0d892e012e569c57660b75da06a577aac75154e14cd1ce731b4f3afb688a",
+   "issued_at": 1700000000,
+   "key_id": "dak-test-1",
+   "monitor_digest": "05e8ba97f62b3455b963e3230c0c7d4f01646f799a78df9abda771206157ad0f",
+   "nonce": "nonce-1",
+   "obligations": [
+    "log"
+   ],
+   "outcome": "ALLOW",
+   "policy_digest": "5211c8cbae90b9b21b6d4f58d1cfdbf0e10c0d2bba40d1aa553ffa02bd12f2fc",
+   "policy_version": "1",
+   "prev_hash": "0000000000000000000000000000000000000000000000000000000000000000",
+   "receipt_id": "dak-00000000000000000000",
+   "request_digest": "edee2301f5449608191ba44d09e57bfc1c18d07c2bfe3be49cf6ef653b350e55",
+   "seq": 0,
+   "sig": "0f1d1145141c81803b9cf7f203df316cd21c7d324508fca50487fe1759d69f4e",
+   "tenant_id": "default",
+   "tool_class": "read",
+   "tool_name": "read_file",
+   "xacml_response": {
+    "advice": [
+     {
+      "attribute_assignments": [
+       {
+        "attribute_id": "lokahi_verdict",
+        "value": "ALLOW"
+       },
+       {
+        "attribute_id": "reason",
+        "value": "allow"
+       }
+      ],
+      "id": "lokahi:decision-reasons"
+     }
+    ],
+    "decision": "Permit",
+    "determining_policies": [
+     {
+      "policy_digest": "5211c8cbae90b9b21b6d4f58d1cfdbf0e10c0d2bba40d1aa553ffa02bd12f2fc",
+      "policy_id": "dak-coding-agent-mcp",
+      "policy_issuer": "default",
+      "policy_version": "1"
+     }
+    ],
+    "lokahi_outcome": "ALLOW",
+    "obligations": [
+     {
+      "attribute_assignments": [],
+      "fulfill_on": "Permit",
+      "id": "log"
+     }
+    ],
+    "on_fail": "noop",
+    "policy_version": "1",
+    "status": {
+     "code": "urn:oasis:names:tc:xacml:1.0:status:ok",
+     "detail": [],
+     "message": ""
+    }
+   }
+  },
+  {
+   "advisor_status": "not_used",
+   "args_extract": {
+    "amount_minor": {
+     "_hmac": "b349258812b8b00d033d70e91e78a48e5e1a8658d58b2ed07cb162a2aa4ded76",
+     "_type": "int"
+    },
+    "card": {
+     "_hmac": "59b1c3998af9f986947ae571ba9d282138ff91bec5b0e5ead6de59dbe007fc3d",
+     "_type": "str"
+    }
+   },
+   "checkpoint_id": null,
+   "decision": "REFUSE",
+   "decision_detail": {
+    "advisor_status": "not_used",
+    "decided_by": "pdp",
+    "decision": "REFUSE",
+    "extraction_coverage": {
+     "resolved": 6,
+     "unknown": []
+    },
+    "monitor_triggers": [],
+    "obligations": [],
+    "outcome": "REFUSED",
+    "reason": "money_approval_not_verified",
+    "reasons": [
+     "money_approval_not_verified"
+    ],
+    "step": 3
+   },
+   "enforcement_result": "enforced",
+   "expires_at": 1700000300,
+   "extraction_coverage": {
+    "resolved": 6,
+    "unknown": []
+   },
+   "facts": {
+    "approval": "missing",
+    "args_schema_valid": "yes",
+    "principal_kind": "agent",
+    "provenance": "capability_token",
+    "residency": "allowed",
+    "tenant_id": "default",
+    "tool_class": "money",
+    "tool_name": "charge_card"
+   },
+   "hash": "81e16f3cf5ccf759ed00fe0e8702833f5b193b563c8167d1c85c0ed36924649e",
+   "issued_at": 1700000000,
+   "key_id": "dak-test-1",
+   "monitor_digest": "05e8ba97f62b3455b963e3230c0c7d4f01646f799a78df9abda771206157ad0f",
+   "nonce": "nonce-2",
+   "obligations": [],
+   "outcome": "REFUSED",
+   "policy_digest": "5211c8cbae90b9b21b6d4f58d1cfdbf0e10c0d2bba40d1aa553ffa02bd12f2fc",
+   "policy_version": "1",
+   "prev_hash": "142f0d892e012e569c57660b75da06a577aac75154e14cd1ce731b4f3afb688a",
+   "receipt_id": "dak-00000000000000000001",
+   "request_digest": "4fcd22d1a8a6ce7be140cad22a290cacfe5d81ac3114ce8d56a447baf5b46ea0",
+   "seq": 1,
+   "sig": "65688190452b9c83bc5e6173f4a92db24d93ec2cbf06b79ce14c571675efc74e",
+   "tenant_id": "default",
+   "tool_class": "money",
+   "tool_name": "charge_card",
+   "xacml_response": {
+    "advice": [
+     {
+      "attribute_assignments": [
+       {
+        "attribute_id": "lokahi_verdict",
+        "value": "REFUSE"
+       },
+       {
+        "attribute_id": "reason",
+        "value": "money_approval_not_verified"
+       }
+      ],
+      "id": "lokahi:decision-reasons"
+     }
+    ],
+    "decision": "Indeterminate",
+    "determining_policies": [
+     {
+      "policy_digest": "5211c8cbae90b9b21b6d4f58d1cfdbf0e10c0d2bba40d1aa553ffa02bd12f2fc",
+      "policy_id": "dak-coding-agent-mcp",
+      "policy_issuer": "default",
+      "policy_version": "1"
+     }
+    ],
+    "lokahi_outcome": "REFUSED",
+    "obligations": [],
+    "on_fail": "exception",
+    "policy_version": "1",
+    "status": {
+     "code": "urn:oasis:names:tc:xacml:1.0:status:processing-error",
+     "detail": [
+      {
+       "attribute_id": "reason",
+       "value": "money_approval_not_verified"
+      }
+     ],
+     "message": "money_approval_not_verified"
+    }
+   }
+  },
+  {
+   "advisor_status": "not_used",
+   "args_extract": {
+    "url": {
+     "_hmac": "6bff4fdea6735a1ba98d51bdaba72c73d9e21ee13fc43cfa650458b1d2982a99",
+     "_type": "str"
+    }
+   },
+   "checkpoint_id": null,
+   "decision": "ALLOW",
+   "decision_detail": {
+    "advisor_status": "not_used",
+    "decided_by": "pdp",
+    "decision": "ALLOW",
+    "extraction_coverage": {
+     "resolved": 6,
+     "unknown": []
+    },
+    "monitor_triggers": [],
+    "obligations": [
+     "log"
+    ],
+    "outcome": "ALLOW",
+    "reason": "allow",
+    "reasons": [
+     "allow"
+    ],
+    "step": 7
+   },
+   "enforcement_result": "enforced",
+   "expires_at": 1700000300,
+   "extraction_coverage": {
+    "resolved": 6,
+    "unknown": []
+   },
+   "facts": {
+    "approval": "verified",
+    "args_schema_valid": "yes",
+    "principal_kind": "agent",
+    "provenance": "capability_token",
+    "residency": "allowed",
+    "tenant_id": "default",
+    "tool_class": "egress",
+    "tool_name": "fetch_url"
+   },
+   "hash": "a1035ebc38c6bfc57eb31d6345e892a02c860a646408ac0412e1251ce040595a",
+   "issued_at": 1700000000,
+   "key_id": "dak-test-1",
+   "monitor_digest": "05e8ba97f62b3455b963e3230c0c7d4f01646f799a78df9abda771206157ad0f",
+   "nonce": "nonce-3",
+   "obligations": [
+    "log"
+   ],
+   "outcome": "ALLOW",
+   "policy_digest": "5211c8cbae90b9b21b6d4f58d1cfdbf0e10c0d2bba40d1aa553ffa02bd12f2fc",
+   "policy_version": "1",
+   "prev_hash": "81e16f3cf5ccf759ed00fe0e8702833f5b193b563c8167d1c85c0ed36924649e",
+   "receipt_id": "dak-00000000000000000002",
+   "request_digest": "58fef45414477e38bcaa1d1a8b36504a1fe4a8e7028ce2927b1c4d68dc134dbb",
+   "seq": 2,
+   "sig": "51a8e46d02bca8a4ad525b8d500db1471b9076f815c320bb35fbbd0ba421189d",
+   "tenant_id": "default",
+   "tool_class": "egress",
+   "tool_name": "fetch_url",
+   "xacml_response": {
+    "advice": [
+     {
+      "attribute_assignments": [
+       {
+        "attribute_id": "lokahi_verdict",
+        "value": "ALLOW"
+       },
+       {
+        "attribute_id": "reason",
+        "value": "allow"
+       }
+      ],
+      "id": "lokahi:decision-reasons"
+     }
+    ],
+    "decision": "Permit",
+    "determining_policies": [
+     {
+      "policy_digest": "5211c8cbae90b9b21b6d4f58d1cfdbf0e10c0d2bba40d1aa553ffa02bd12f2fc",
+      "policy_id": "dak-coding-agent-mcp",
+      "policy_issuer": "default",
+      "policy_version": "1"
+     }
+    ],
+    "lokahi_outcome": "ALLOW",
+    "obligations": [
+     {
+      "attribute_assignments": [],
+      "fulfill_on": "Permit",
+      "id": "log"
+     }
+    ],
+    "on_fail": "noop",
+    "policy_version": "1",
+    "status": {
+     "code": "urn:oasis:names:tc:xacml:1.0:status:ok",
+     "detail": [],
+     "message": ""
+    }
+   }
+  }
+ ]
+}

@@ -75,13 +75,16 @@ impl EvalRecord {
     }
 }
 
-#[derive(Debug, Clone)]
 pub struct Evaluator {
     pub pack: PolicyPack,
     pub shadow: bool,
     pub log: Vec<EvalRecord>,
     /// Fixed-clock override for tests/replay; `None` uses wall time.
     pub now_override: Option<f64>,
+    /// Optional receipt issuer (BRIEF step 5): when set, `handle_line`
+    /// issues a signed receipt per `tools/call` (shadow audits included).
+    pub issuer: Option<dak_evidence::ReceiptIssuer>,
+    receipt_counter: u64,
 }
 
 impl Evaluator {
@@ -91,6 +94,8 @@ impl Evaluator {
             shadow: mode.is_shadow(),
             log: Vec::new(),
             now_override: None,
+            issuer: None,
+            receipt_counter: 0,
         }
     }
 
@@ -105,20 +110,75 @@ impl Evaluator {
     }
 
     pub fn evaluate(&mut self, facts: Facts) -> Decision {
+        self.evaluate_with_monitor(&facts).0
+    }
+
+    pub fn evaluate_with_monitor(
+        &mut self,
+        facts: &Facts,
+    ) -> (Decision, dak_monitor::MonitorVerdict) {
         // PDP + tighten-only monitors (expired bundle / expired approval /
         // flood budget). The combined decision is what gets logged and,
         // in enforce mode, acted on.
         let now = self.now();
-        let pdp = decide_pdp(&facts, &self.pack);
-        let monitor = dak_monitor::evaluate_monitors(&facts, &self.pack, Some(now), None);
-        let decision = dak_monitor::combine_decision(pdp, monitor);
+        let pdp = decide_pdp(facts, &self.pack);
+        let monitor = dak_monitor::evaluate_monitors(facts, &self.pack, Some(now), None);
+        let decision = dak_monitor::combine_decision(pdp, monitor.clone());
         self.log.push(EvalRecord {
             tool_name: facts.tool_name.clone(),
             tool_class: facts.tool_class.clone(),
             decision: decision.clone(),
             shadow: self.shadow,
         });
-        decision
+        (decision, monitor)
+    }
+
+    /// Issue a signed receipt for one evaluated call, if an issuer is set.
+    /// Nonce: session-unique counter + wall-clock micros — unique within
+    /// this gateway process (the issuer additionally rejects duplicates);
+    /// a production deployment should seed nonces from a CSPRNG.
+    pub fn issue_receipt(
+        &mut self,
+        facts: &Facts,
+        decision: &Decision,
+        monitor: dak_monitor::MonitorVerdict,
+        args: &Value,
+    ) {
+        if self.issuer.is_none() {
+            return;
+        }
+        self.receipt_counter += 1;
+        let counter = self.receipt_counter;
+        let nanos = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map(|d| d.as_nanos())
+            .unwrap_or(0);
+        let enforcement_result = if self.shadow {
+            "shadow_not_enforced".to_string()
+        } else if decision.decision == "ALLOW" {
+            "enforced_allow".to_string()
+        } else if decision.decision == "ESCALATE" {
+            "enforced_escalate".to_string()
+        } else {
+            "enforced_refuse".to_string()
+        };
+        let now = self.now() as i64;
+        let pack = self.pack.clone();
+        if let Some(issuer) = self.issuer.as_mut() {
+            let _ = issuer.issue_with_pack(
+                dak_evidence::IssueArgs {
+                    facts: facts.clone(),
+                    decision: decision.clone(),
+                    monitor,
+                    args: args.clone(),
+                    now,
+                    nonce: format!("gw-{nanos}-{counter}"),
+                    enforcement_result,
+                    receipt_id: None,
+                },
+                &pack,
+            );
+        }
     }
 
     /// Shadow would-block statistics by decision and tool class (BRIEF step 6).
@@ -188,7 +248,8 @@ pub fn handle_line(line: &str, evaluator: &mut Evaluator, host: &HostFacts) -> I
         tenant_id: host.tenant_id.clone(),
         ..Facts::default()
     };
-    let decision = evaluator.evaluate(facts);
+    let (decision, monitor) = evaluator.evaluate_with_monitor(&facts);
+    evaluator.issue_receipt(&facts, &decision, monitor, &arguments);
     if evaluator.shadow || decision.decision == "ALLOW" {
         return Intercept::Forward(line.to_string());
     }

@@ -37,7 +37,7 @@ pub fn evaluate_monitors(
     let mut floor: Option<String> = None;
     let mut alarm = false;
 
-    let mut raise = |level: &str, floor: &mut Option<String>| {
+    let raise = |level: &str, floor: &mut Option<String>| {
         let dominated = match floor {
             None => false,
             Some(current) => {

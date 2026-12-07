@@ -12,3 +12,7 @@ dak-monitor = { path = "../dak-monitor" }
 serde.workspace = true
 serde_json.workspace = true
 sha2.workspace = true
+
+[[bin]]
+name = "dak-verify"
+path = "src/main.rs"
