@@ -24,7 +24,7 @@ Steps:
      with scikit-learn on the full holdout and hard sets.
 
 Usage (Python 3.10+, from the repository root):
-  python -m pip install "scikit-learn>=1.5" numpy
+  python -m pip install "lokahi[decisions]"   # numpy + scikit-learn>=1.5
   python tools/decisions/train.py [--corrections review/corrections.jsonl] [--version ddm-0.1.1]
 """
 from __future__ import annotations
@@ -40,13 +40,26 @@ import statistics
 import sys
 import time
 
-import numpy as np
-import sklearn
-from sklearn.feature_extraction.text import TfidfVectorizer
-from sklearn.linear_model import LogisticRegression
-from sklearn.metrics import accuracy_score, confusion_matrix, precision_recall_fscore_support
-from sklearn.model_selection import StratifiedKFold, cross_val_predict, cross_val_score, train_test_split
-from sklearn.pipeline import FeatureUnion, Pipeline
+try:  # optional extra lokahi[decisions]; this module is never imported at runtime
+    import numpy as np
+    import sklearn
+    from sklearn.feature_extraction.text import TfidfVectorizer
+    from sklearn.linear_model import LogisticRegression
+    from sklearn.metrics import accuracy_score, confusion_matrix, precision_recall_fscore_support
+    from sklearn.model_selection import StratifiedKFold, cross_val_predict, cross_val_score, train_test_split
+    from sklearn.pipeline import FeatureUnion, Pipeline
+
+    _DECISIONS_TRAIN_DEPS_AVAILABLE = True
+    _DECISIONS_TRAIN_DEPS_ERROR = None
+except ImportError as _exc:  # pragma: no cover - exercised only where the extra is absent
+    np = None  # type: ignore
+    sklearn = None  # type: ignore
+    TfidfVectorizer = LogisticRegression = None  # type: ignore
+    accuracy_score = confusion_matrix = precision_recall_fscore_support = None  # type: ignore
+    StratifiedKFold = cross_val_predict = cross_val_score = train_test_split = None  # type: ignore
+    FeatureUnion = Pipeline = None  # type: ignore
+    _DECISIONS_TRAIN_DEPS_AVAILABLE = False
+    _DECISIONS_TRAIN_DEPS_ERROR = _exc
 
 ROOT = pathlib.Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / "tools"))
@@ -239,6 +252,11 @@ def parity(sk: SklearnDecisionModel, js: JsonDecisionModel, rows: list[dict]) ->
 
 
 def main(argv: list[str] | None = None) -> int:
+    if not _DECISIONS_TRAIN_DEPS_AVAILABLE:  # pragma: no cover - needs the extra
+        raise SystemExit(
+            "decisions training needs numpy + scikit-learn "
+            f"(install lokahi[decisions]): {_DECISIONS_TRAIN_DEPS_ERROR}"
+        )
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--version", default="ddm-0.1.1", help="model_version written into the JSON model")
     ap.add_argument("--corrections", help="JSONL of review corrections to apply before training (see decisions/corrections.py)")

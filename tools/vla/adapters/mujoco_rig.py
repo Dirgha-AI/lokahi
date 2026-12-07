@@ -20,6 +20,7 @@ module level (the adapters package stays stdlib-only at import time, the same
 discipline as `gym_wrapper`), and nothing here installs it:
 
     pip install mujoco        # CPU wheels exist; no GPU is used either way
+    # or, equivalently: pip install "lokahi[mujoco]"
 
 Without it, importing this module and using the pure-Python helpers
 (`forward_kinematics`, `rig_manifest`, `gate_chunk`) still works, building a
@@ -38,8 +39,9 @@ from ..vla_gate import LokahiVLAGate
 
 MUJOCO_INSTALL_HINT = (
     "mujoco is not installed in this interpreter; the MuJoCo rig is skipped, "
-    "not passed. Install it (pip install mujoco) to run the physics rig — "
-    "it is CPU-only and is not a lokahi runtime dependency."
+    "not passed. Install it (pip install mujoco, or the "
+    "lokahi[mujoco] extra) to run the physics rig — "
+    "it is CPU-only and is not a lokahi core dependency."
 )
 
 LINK1_M = 0.4

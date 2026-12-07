@@ -279,3 +279,46 @@ a human hand when the machine cannot be sure.
 | **Audit Ledger** | Application database log (mutable) | Audit API log | **Tamper-evident SHA-256 hash-chained, Ed25519-signed ledger** |
 | **Physical Safety** | None | None | **Physical safety envelopes & safe mechanical holds (stopping barriers)** |
 | **Deployment Posture** | Cloud-native / SaaS | Cloud Control Plane | **Air-gapped Public Digital Infrastructure (DPI) & zero-cloud local** |
+
+---
+
+## 11. Dependencies: four hard, everything else optional or a format (T-180)
+
+The core installs with the standard library only (`dependencies` is empty in
+`pyproject.toml`), so the gate runs zero-install and air-gapped. Exactly four
+heavy dependencies are approved — OpenTelemetry, SPIRE, Wasmtime and MuJoCo,
+all foundation-backed, CPU-only, with no root and no GPU — and none of them is
+a core requirement:
+
+| Hard dependency | Kind | How Lokahi uses it |
+|---|---|---|
+| OpenTelemetry | format | OTLP/HTTP JSON log records (`tools/lokahi_telemetry.py`) and GenAI/OpenInference span conventions (`tools/lokahi_trace_ingest.py`), both emitted with the stdlib. No OpenTelemetry package is imported. |
+| SPIRE | external system | SPIFFE x509-SVID workload identity, issued by a SPIRE server beside the deployment (see the identity row in `docs/ARCHITECTURE.md`). No Python import. |
+| Wasmtime | extra `wasm` (alias `wasmtime`) | `wasmtime>=15.0` for the WASM pre-flight bridge and the WASI executor; guarded at import (`tools/wasm_bridge.py`) or lazily (`tools/lokahi_executor.py`). |
+| MuJoCo | extra `mujoco` | CPU physics rig for the VLA gate (`tools/vla/adapters/mujoco_rig.py`); imported lazily, and the pure-Python helpers work without it. |
+
+Everything else third-party is an explicit optional extra, imported only
+behind a guard (`try`/`except ImportError` at the top of `lokahi_consent`,
+`lokahi_oauth`, `lokahi_receipt_compat`) or lazily inside the function that
+needs it (the VLA backends, the SLM backends, MuJoCo). A missing extra is a
+refusal that names the extra — never a silent pass:
+
+| Extra | Distribution(s) | Import root(s) | Used by |
+|---|---|---|---|
+| `signatures` | `cryptography` | `cryptography` | Ed25519 signing/verification |
+| `wasm` / `wasmtime` | `wasmtime` | `wasmtime` | WASM pre-flight, WASI executor |
+| `mujoco` | `mujoco` | `mujoco` | CPU-only MuJoCo rig |
+| `mcp` | `fastmcp` | `fastmcp` | FastMCP surface (`tools/lokahi_mcp.py`, the one whole-module surface, guarded by its importer) |
+| `vla-geometry` | `coal` | `coal` | Mesh keep-outs |
+| `vla-kinematics` | `pin` | `pinocchio` | Kinematics beyond a serial URDF chain |
+| `vla-replan` | `ruckig` | `ruckig` | Time-optimal stop profiles |
+| `slm` | `onnxruntime`, `llama-cpp-python`, `mlx-lm` | `onnxruntime`, `llama_cpp`, `mlx`, `mlx_lm` | Optional SLM backends |
+| `decisions` | `numpy`, `scikit-learn`, `jsonschema` | `numpy`, `sklearn`, `jsonschema` | Offline decisions-tier tooling only; never imported by the runtime |
+| `safety-gymnasium` | `safety-gymnasium` | `safety_gymnasium` | Benchmark runner only (lazy import in `benchmarks/`) |
+| `dev` | `pytest`, `hypothesis`, `tomli` | — | Tests only |
+
+Adding a third-party import means adding its row here, its extra in
+`pyproject.toml`, and its entry in the classification in
+`tests/test_dependency_discipline.py` — which fails the suite if an
+unapproved package is imported, or an approved one is imported
+unconditionally at module top level without a guard.

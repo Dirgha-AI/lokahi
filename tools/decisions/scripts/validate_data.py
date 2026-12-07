@@ -18,10 +18,16 @@ DATA = ROOT / "data" / "decisions"
 sys.path.insert(0, str(ROOT / "tools"))
 from decisions.charter import charter_problems  # noqa: E402,F401  (re-exported for callers)
 
-import jsonschema  # noqa: E402
+try:  # optional extra lokahi[decisions]; offline data tooling only
+    import jsonschema  # noqa: E402
+
+    _JSONSCHEMA_AVAILABLE = True
+except ImportError:  # pragma: no cover - exercised only where the extra is absent
+    jsonschema = None  # type: ignore
+    _JSONSCHEMA_AVAILABLE = False
 
 SCHEMA = json.loads((DATA / "schema.json").read_text(encoding="utf-8"))
-VALIDATOR = jsonschema.Draft202012Validator(SCHEMA)
+VALIDATOR = jsonschema.Draft202012Validator(SCHEMA) if _JSONSCHEMA_AVAILABLE else None
 
 SCRIPT_RANGES = {  # languages whose script we can check cheaply
     "hi": (0x0900, 0x097F), "bn": (0x0980, 0x09FF), "ar": (0x0600, 0x06FF),
@@ -56,6 +62,11 @@ def norm(s: str) -> str:
 
 
 def main() -> None:
+    if not _JSONSCHEMA_AVAILABLE:  # pragma: no cover - needs the extra
+        raise SystemExit(
+            "data validation needs jsonschema (install lokahi[decisions]); "
+            "nothing was written"
+        )
     drops = collections.Counter()
     kept, seen = [], set()
     hard_args = {norm(json.loads(l)["args_summary"]) for l in (DATA / "hard_test.jsonl").read_text(encoding="utf-8").splitlines() if l.strip()}

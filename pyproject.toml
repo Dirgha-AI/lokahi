@@ -30,11 +30,29 @@ keywords = [
   "boundaries",
   "mcp-gateway",
 ]
+# Dependency discipline (T-180; enforced by tests/test_dependency_discipline.py):
+# the core above installs with the standard library only, so `dependencies`
+# stays empty. The only approved heavy dependencies are the hard four --
+# OpenTelemetry, SPIRE, Wasmtime and MuJoCo (all foundation-backed, CPU-only,
+# no root, no GPU) -- and even they are never core requirements: Wasmtime and
+# MuJoCo are the `wasm`/`wasmtime` and `mujoco` extras below, while
+# OpenTelemetry is a wire format (OTLP/HTTP JSON and the GenAI semantic
+# conventions, emitted by the stdlib in tools/lokahi_telemetry.py and
+# tools/lokahi_trace_ingest.py) and SPIRE is an external workload-identity
+# system (SPIFFE x509 SVIDs; see docs/ARCHITECTURE.md). Neither of those two
+# is a Python package import in this repo, so neither gets a fake extra.
+# Everything else third-party is an explicit optional extra, imported only
+# behind a guard or lazily, and a missing extra is a refusal that names it.
 dependencies = []
 
 [project.optional-dependencies]
 signatures = ["cryptography>=42.0"]
 wasm = ["wasmtime>=15.0"]
+# Alias under the hard-four name, for discoverability; same requirement.
+wasmtime = ["wasmtime>=15.0"]
+# MuJoCo (CPU physics rig, tools/vla/adapters/mujoco_rig.py). Bare, like the
+# VLA backends below: no version floor is established in-tree.
+mujoco = ["mujoco"]
 # The typed operation layer is stdlib-only; FastMCP is needed only by the
 # `--mcp-surface fastmcp` server. Kept optional so the core stays installable
 # air-gapped with nothing but Python.
@@ -54,7 +72,11 @@ slm = [
   "llama-cpp-python>=0.2",
   "mlx-lm>=0.5",
 ]
-all = ["cryptography>=42.0", "wasmtime>=15.0"]
+# Offline decisions-tier tooling only (tools/decisions/train.py and
+# tools/decisions/scripts/validate_data.py). Nothing in the runtime imports
+# these modules; the pure-Python model they produce is the shipped artefact.
+decisions = ["numpy", "scikit-learn>=1.5", "jsonschema"]
+all = ["cryptography>=42.0", "wasmtime>=15.0", "mujoco"]
 dev = ["pytest>=7.0", "hypothesis>=6.0", "tomli>=2.0; python_version < '3.11'"]
 
 [project.urls]
