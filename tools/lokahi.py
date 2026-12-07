@@ -1535,12 +1535,24 @@ class Ledger:
     `canon` selects the canonical form for entries this ledger writes. An entry
     records `canon` only when it is not version 1, so every chain written before
     v1.3.1 hashes byte for byte as it always did and still verifies unchanged.
+
+    `signer` (default None) turns on opt-in per-entry signatures: when set,
+    `_seal` signs each entry over `canonical(entry without hash/signature)`
+    and seats the hex signature inside the entry hash, so `verify()` and
+    `tools.verify_ledger --key <pub>` both pass on the sealed entry. Any
+    object with `sign(payload: bytes) -> str` works; the gateway supplies a
+    `lokahi_consent.Ed25519Signer` (see `tools/ledger_signing.py`). With no
+    signer — the default — entries are unsigned and byte-identical to before.
+    The signer is per-instance configuration, never persisted in entries: a
+    ledger rebuilt by `from_entries`/`from_jsonl` starts unsigned until a
+    signer is attached again.
     """
 
-    def __init__(self, canon: int = CANON_PY) -> None:
+    def __init__(self, canon: int = CANON_PY, signer=None) -> None:
         if canon not in CANON_VERSIONS:
             raise ValueError(f"unknown canonical version: {canon}")
         self.canon = canon
+        self.signer = signer
         self.entries: list[dict] = []
 
     def _head(self) -> str:
@@ -1549,6 +1561,17 @@ class Ledger:
     def _seal(self, body: dict) -> dict:
         if self.canon != CANON_PY:
             body["canon"] = self.canon
+        if self.signer is not None:
+            # Opt-in entry signature, seated inside the hash: assigned here,
+            # before digest(), over canonical(entry minus hash/signature) —
+            # the exact payload tools.verify_ledger recomputes and
+            # tools.ledger_signing.sign_entry signs. Inlined rather than
+            # imported so this module stays cycle-free and stdlib-only at
+            # import; tests pin byte-equality with sign_entry (Ed25519 is
+            # deterministic, so any drift fails loudly).
+            body["signature"] = self.signer.sign(
+                canonical({k: v for k, v in body.items() if k not in ("hash", "signature")})
+            )
         body["hash"] = digest(self.canon, body)
         self.entries.append(body)
         return body

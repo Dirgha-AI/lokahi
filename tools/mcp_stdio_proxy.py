@@ -71,6 +71,8 @@ from lokahi import (  # noqa: E402
     manifest_status,
     validate_tool_policy,
 )
+import content_classifier  # noqa: E402 - Phase 1a regex secret scan of tool arguments (T-359)
+import ledger_signing  # noqa: E402 - opt-in Ed25519 ledger signing (LOKAHI_LEDGER_SIGN_KEY)
 import lokahi_ops  # noqa: E402 - the transport-agnostic operation layer
 from lokahi_temporal import (  # noqa: E402 - stateful sequence dimension
     CLAMPED as TEMPORAL_CLAMPED,
@@ -313,6 +315,21 @@ _LEDGER_FILE_LOCK = threading.Lock()
 # Set LOKAHI_LEDGER_FSYNC=0 to skip fsync on very high-volume deployments.
 _LEDGER_FSYNC = os.environ.get("LOKAHI_LEDGER_FSYNC", "1") != "0"
 
+# Opt-in Ed25519 ledger signing (tools/ledger_signing.py): set
+# LOKAHI_LEDGER_SIGN_KEY — inline key text (PEM, ed25519:<seed>, or a bare
+# hex seed; mirroring LOKAHI_MANIFEST_KEY) or a path to a key file holding
+# one of those — and every entry this gateway seals carries a "signature"
+# seated inside its entry hash: _record decisions, relay post-dispatch
+# records, and kill-switch/fail-secure events all append through the same
+# Ledger, whose _seal signs before hashing. Verify a signed ledger offline
+# with `python -m tools.verify_ledger --key <public-key-file>`. Unset (the
+# default) entries are unsigned and byte-identical to before. Set but
+# unusable — cryptography extra missing, key file unreadable/invalid — is a
+# startup GatewayConfigError, never a silent fall-back to unsigned entries.
+# CUSTODY: the value is a private signing seed; anyone holding it can forge
+# entries that verify against your public key. Keep the key file 0600 in an
+# operator-only directory and prefer a file path over inline env text.
+
 
 def append_ledger_line(path: str, entry: dict) -> None:
     """Append one ledger entry as a JSONL line, flush it, and fsync by default."""
@@ -398,7 +415,11 @@ class LokahiMCPGateway:
     """Cascading MCP JSON-RPC 2.0 enforcement gateway.
 
     Layers, in order: fail-secure gate -> WASM pre-flight -> manifest and 15
-    rules -> threshold consent merge -> optional decisions tier.
+    rules -> threshold consent merge -> optional decisions tier. The Phase 1a
+    content classifier (regex secrets in tool arguments) scans after temporal
+    clamping and composes stricter-only after the consent merge; Phase 1b
+    opt-in masking (enforce mode only) replaces masked spans in a copy of
+    the arguments before the consent digest binds, never in place.
     """
 
     def __init__(
@@ -413,6 +434,8 @@ class LokahiMCPGateway:
         ledger: Ledger | None = None,
         approval_window_seconds: int | None = None,
         experimental_decisions: Any = None,
+        content_classifier_mode: str | None = None,
+        content_classifier_mask: Any = None,
         preflight: Optional[WasmtimePreflight] = None,
         require_preflight: bool = False,
         slm_judge: Optional[SLMJudge] = None,
@@ -426,6 +449,7 @@ class LokahiMCPGateway:
         operator_roles: dict[str, str] | None = None,
         kill_switch: Any = None,
         tool_executor: Any = None,
+        ledger_signer: Any = None,
     ) -> None:
         if signer is None:
             raise GatewayConfigError("a manifest verification key is required; refusing to start without one")
@@ -509,6 +533,48 @@ class LokahiMCPGateway:
         # Experimental learned decisions tier. Off unless the caller asks for it.
         tier_model = slm_judge if slm_judge is not None else None
         self.decision_tier = _make_decision_tier(experimental_decisions, tier_model=tier_model)
+        # Phase 1a content classifier (T-359): regex secret scan of tool
+        # arguments. Mode comes from `content_classifier_mode=` when the
+        # caller pins one, else from LOKAHI_CONTENT_CLASSIFIER re-read per
+        # call (operator-controlled env, never agent-supplied), defaulting
+        # to advisory. An invalid mode is a startup config error, mirroring
+        # `_make_decision_tier`; `off` leaves receipts byte-identical.
+        if content_classifier_mode is not None:
+            try:
+                self._content_classifier_mode_override = content_classifier.normalize_mode(
+                    content_classifier_mode
+                )
+            except ValueError as exc:
+                raise GatewayConfigError(str(exc)) from exc
+        else:
+            self._content_classifier_mode_override = None
+            try:
+                self.content_classifier_mode = content_classifier.mode_from_env()
+            except ValueError as exc:
+                raise GatewayConfigError(str(exc)) from exc
+        if self._content_classifier_mode_override is not None:
+            self.content_classifier_mode = self._content_classifier_mode_override
+        # Phase 1b masking toggle (T-359): `content_classifier_mask=` pins
+        # it (bool, or an accepted spelling such as "on"), else
+        # LOKAHI_CONTENT_MASK is re-read per call, defaulting to off
+        # (opt-in). Mirrors the mode handling above: an invalid value is
+        # a startup config error, a mid-run invalid change a refusal at
+        # the seam. Masking itself applies only in enforce mode (below).
+        if content_classifier_mask is not None:
+            try:
+                self._content_classifier_mask_override = content_classifier.normalize_mask(
+                    content_classifier_mask
+                )
+            except ValueError as exc:
+                raise GatewayConfigError(str(exc)) from exc
+        else:
+            self._content_classifier_mask_override = None
+            try:
+                self.content_classifier_mask = content_classifier.mask_from_env()
+            except ValueError as exc:
+                raise GatewayConfigError(str(exc)) from exc
+        if self._content_classifier_mask_override is not None:
+            self.content_classifier_mask = self._content_classifier_mask_override
         # Ledger is created here so fail-secure + WebXR can share it.
         # T-313: when a ledger already exists — a supplied Ledger object or
         # the JSONL file at `ledger_path` — it is rehydrated and
@@ -543,6 +609,39 @@ class LokahiMCPGateway:
                 ) from exc
         else:
             self.ledger = Ledger()
+        # Opt-in Ed25519 ledger signing (see the LOKAHI_LEDGER_SIGN_KEY note
+        # above): an explicit `ledger_signer=` pins the key (mirroring the
+        # content-classifier overrides), else the env var is read once, at
+        # startup. The signer is attached to the Ledger itself, so _record,
+        # the relay's post-dispatch appends and kill-switch/fail-secure
+        # events on this same ledger are all sealed signed — one chain, one
+        # rule. Set-but-unusable (missing cryptography extra, unreadable or
+        # invalid key) refuses startup here, before any entry is written;
+        # it never degrades to silently unsigned entries.
+        resolved_ledger_signer = ledger_signer
+        if resolved_ledger_signer is None:
+            _raw_sign_key = os.environ.get(ledger_signing.ENV_VAR)
+            if _raw_sign_key is not None:
+                try:
+                    resolved_ledger_signer = ledger_signing.load_signer(_raw_sign_key)
+                except (ImportError, OSError, ValueError) as exc:
+                    raise GatewayConfigError(
+                        f"{ledger_signing.ENV_VAR} is set but cannot be loaded ({exc}); "
+                        "refusing to start with unsigned ledger entries"
+                    ) from exc
+        if resolved_ledger_signer is not None:
+            _existing_signer = getattr(self.ledger, "signer", None)
+            if _existing_signer is not None and _existing_signer is not resolved_ledger_signer:
+                raise GatewayConfigError(
+                    "supplied ledger already carries a different signing key; "
+                    "refusing to guess which key seals new entries"
+                )
+            self.ledger.signer = resolved_ledger_signer
+        self.ledger_signer = (
+            resolved_ledger_signer
+            if resolved_ledger_signer is not None
+            else getattr(self.ledger, "signer", None)
+        )
         # Layer 4: Fail-secure state & WebXR teleoperation (share the ledger).
         _FailSecureManager, _WebXRTeleopBroker, _fs_available = _import_failsecure()
         if _fs_available:
@@ -692,7 +791,7 @@ class LokahiMCPGateway:
         extra = dict(extra or {})
         forwarded = extra.pop("forwarded_request", rpc_msg)
         evidence_extra = {}
-        for key in ("action_digest", "sequence", "approval_fingerprints"):
+        for key in ("action_digest", "sequence", "approval_fingerprints", "content_classifier"):
             if extra.get(key) is not None:
                 evidence_extra[key] = extra[key]
         entry = self.ledger.append(decision, action, self.manifest, ts=now, extra=evidence_extra)
@@ -1060,6 +1159,132 @@ class LokahiMCPGateway:
                 forwarded_arguments = dict(arguments)
                 forwarded_arguments[temporal.amount_arg] = temporal.executed[temporal.amount_arg]
 
+        # --------------------------------------------------------------
+        # Content classifier, Phase 1a/1b (T-359; design doc section 2):
+        # the one scan per call sits here -- after temporal clamping,
+        # before the digest/consent window -- exactly where the temporal
+        # clamp sits, so what is scanned is the post-whitelist arguments
+        # the approval digest binds to. Only enforce-mode high-confidence
+        # findings act pre-consent, by forbidding through `_record` like
+        # the temporal-forbidden path above; every other finding composes
+        # post-gate below (stricter-only). Phase 1b masking (opt-in,
+        # enforce-mode only, LOKAHI_CONTENT_MASK) runs after that forbid
+        # check -- masking never rescues a forbidden call -- and before
+        # the digest: `arguments`/`forwarded_arguments` are replaced by
+        # the masked deep copy, so nonce/digest/consent, the decisions
+        # tier and the forwarded request all see masked bytes, while the
+        # caller's rpc_msg is never mutated. A masked finding is recorded
+        # (findings + `masked`) but removed from the effective record
+        # composed post-gate; unmasked findings still tighten. The
+        # original arguments are never mutated in place. Deterministic
+        # refusals above (fail-secure, kill switch, ACL, pins, policy)
+        # return before this seam, so the classifier is never probed by
+        # a call the gate was going to refuse on identity/policy grounds.
+        # --------------------------------------------------------------
+        content_record = None
+        effective_content_record = None
+        masked_changed = False
+        content_mode = self.content_classifier_mode
+        if self._content_classifier_mode_override is None:
+            try:
+                content_mode = content_classifier.mode_from_env()
+            except ValueError:
+                return self._record(
+                    rpc_msg,
+                    Decision(
+                        FORBIDDEN,
+                        ["content_classifier_invalid_mode"],
+                        actuator_interlock=self._hold,
+                    ),
+                    action,
+                    now,
+                    extra=(
+                        {"sequence": temporal.ledger_record(), "sequence_verdict": temporal.verdict}
+                        if temporal is not None
+                        else {}
+                    ),
+                )
+            self.content_classifier_mode = content_mode
+        # Masking toggle, resolved like the mode (env re-read per call
+        # unless pinned): a mid-run invalid value fails secure here,
+        # exactly like an invalid classifier mode above.
+        content_mask = self.content_classifier_mask
+        if self._content_classifier_mask_override is None:
+            try:
+                content_mask = content_classifier.mask_from_env()
+            except ValueError:
+                return self._record(
+                    rpc_msg,
+                    Decision(
+                        FORBIDDEN,
+                        ["content_classifier_invalid_mask"],
+                        actuator_interlock=self._hold,
+                    ),
+                    action,
+                    now,
+                    extra=(
+                        {"sequence": temporal.ledger_record(), "sequence_verdict": temporal.verdict}
+                        if temporal is not None
+                        else {}
+                    ),
+                )
+            self.content_classifier_mask = content_mask
+        if content_mode != content_classifier.MODE_OFF:
+            content_record = content_classifier.classify_arguments(arguments, content_mode)
+            effective_content_record = content_record
+            if content_record is not None and content_record["verdict"] == "forbidden":
+                extra_pre: dict[str, Any] = {"content_classifier": content_record}
+                if temporal is not None:
+                    extra_pre["sequence"] = temporal.ledger_record()
+                    extra_pre["sequence_verdict"] = temporal.verdict
+                return self._record(
+                    rpc_msg,
+                    Decision(
+                        FORBIDDEN,
+                        [
+                            f"content_classifier:{f['type']}:{f['arg_path']}"
+                            for f in content_record["findings"]
+                            if f["type"] in content_classifier.HIGH_CONFIDENCE_TYPES
+                        ],
+                        actuator_interlock=self._hold,
+                    ),
+                    action,
+                    now,
+                    extra_pre,
+                )
+            # Phase 1b masking: only past the forbid check above (a
+            # forbidden call is never rescued), only in enforce mode with
+            # the toggle on. Applied to forwarded_arguments (post-temporal-
+            # clamp) so a temporal clamp and masking compose; the masked
+            # copy then replaces `arguments` itself, so the nonce/digest
+            # below, consent, the decisions tier and dispatch all bind to
+            # masked bytes. `masked` evidence (types/paths only) joins the
+            # hash-chained record only when something actually changed;
+            # masked findings leave the effective composition record.
+            if (
+                content_mode == content_classifier.MODE_ENFORCE
+                and content_mask
+                and content_record is not None
+                and content_record.get("findings")
+            ):
+                masked_arguments, mask_record = content_classifier.mask_arguments(
+                    forwarded_arguments, content_record["findings"]
+                )
+                if mask_record:
+                    arguments = masked_arguments
+                    forwarded_arguments = masked_arguments
+                    masked_changed = True
+                    content_record = {**content_record, "masked": mask_record}
+                    masked_pairs = {(m["type"], m["arg_path"]) for m in mask_record}
+                    effective_content_record = {
+                        **content_record,
+                        "findings": [
+                            f
+                            for f in content_record["findings"]
+                            if (f["type"], f["arg_path"]) not in masked_pairs
+                        ],
+                    }
+
         nonce = call_nonce(tool_name, arguments)
         digest = compute_action_digest(self.manifest, action, nonce)
 
@@ -1120,6 +1345,7 @@ class LokahiMCPGateway:
                         "sequence": temporal.ledger_record(),
                         "sequence_verdict": temporal.verdict,
                         "approval_fingerprints": list(approval_fingerprints),
+                        **({"content_classifier": content_record} if content_record is not None else {}),
                     },
                 )
 
@@ -1137,10 +1363,23 @@ class LokahiMCPGateway:
         )
         decision = merge_threshold_consent(decision, consent_result, self._hold)
 
+        # Post-gate advisory composition (design doc section 2): content
+        # findings tighten the merged verdict stricter-only, before the
+        # learned decisions tier below reviews what is still compliant.
+        # An already escalate/forbidden engine verdict is returned
+        # unchanged, reasons and all -- the classifier can never relax it.
+        # Phase 1b: the effective record drops findings masking already
+        # replaced (receipt record keeps them, plus `masked`); unmasked
+        # findings still tighten exactly as in 1a.
+        if effective_content_record is not None:
+            decision = self._apply_content_classifier(decision, effective_content_record)
+
         if decision.verdict != ESCALATE:
             self.pending.pop(digest, None)  # a refusal or approval closes this round
 
         extra: dict[str, Any] = {"action_digest": digest}
+        if content_record is not None:
+            extra["content_classifier"] = content_record
         if temporal is not None:
             extra["sequence"] = temporal.ledger_record()
             extra["sequence_verdict"] = temporal.verdict
@@ -1149,6 +1388,15 @@ class LokahiMCPGateway:
                 if isinstance(forwarded.get("params"), dict):
                     forwarded["params"]["arguments"] = forwarded_arguments
                 extra["forwarded_request"] = forwarded
+        if masked_changed:
+            # Dispatch sees the masked copy (which also carries any
+            # temporal clamp, since masking started from the clamped
+            # forwarded_arguments). Built like the temporal branch above;
+            # _record returns it only on a compliant verdict.
+            forwarded = json.loads(json.dumps(rpc_msg))
+            if isinstance(forwarded.get("params"), dict):
+                forwarded["params"]["arguments"] = forwarded_arguments
+            extra["forwarded_request"] = forwarded
         if decision.verdict == ESCALATE and closes is not None:
             extra["approval_window_closes"] = closes
         if consent_result is not None:
@@ -1277,6 +1525,28 @@ class LokahiMCPGateway:
         data.setdefault("tool", tool_name)
         data.setdefault("reason", "" if data.get("ok") else "execution_refused")
         return data
+    def _apply_content_classifier(self, decision: Decision, record: dict[str, Any]) -> Decision:
+        """Compose a Phase 1a content record with the engine verdict.
+
+        Stricter-only, mirroring `_apply_decision_tier`: a clear record, or
+        an engine verdict already at least as strict, is returned unchanged
+        (original reasons preserved). The gateway passes the *effective*
+        record (Phase 1b: findings masking replaced are already removed;
+        the receipt record retains them plus `masked`). Otherwise the verdict tightens to
+        escalate (or forbidden, unreachable here because enforce-mode
+        high-confidence findings already forbade pre-consent) with one
+        ``content_classifier:<type>:<arg_path>`` reason per finding.
+        """
+        verdict = content_classifier.combine_content(decision.verdict, record)
+        if verdict == decision.verdict:
+            return decision
+        return Decision(
+            verdict,
+            [f"content_classifier:{f['type']}:{f['arg_path']}" for f in record["findings"]],
+            quorum_required=decision.quorum_required,
+            quorum_met=decision.quorum_met,
+            actuator_interlock=self._hold,
+        )
 
 
 # ----------------------------------------------------------------------
