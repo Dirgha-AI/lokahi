@@ -80,6 +80,8 @@ pub struct Evaluator {
     pub pack: PolicyPack,
     pub shadow: bool,
     pub log: Vec<EvalRecord>,
+    /// Fixed-clock override for tests/replay; `None` uses wall time.
+    pub now_override: Option<f64>,
 }
 
 impl Evaluator {
@@ -88,11 +90,28 @@ impl Evaluator {
             pack,
             shadow: mode.is_shadow(),
             log: Vec::new(),
+            now_override: None,
+        }
+    }
+
+    fn now(&self) -> f64 {
+        match self.now_override {
+            Some(n) => n,
+            None => std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .map(|d| d.as_secs_f64())
+                .unwrap_or(0.0),
         }
     }
 
     pub fn evaluate(&mut self, facts: Facts) -> Decision {
-        let decision = decide_pdp(&facts, &self.pack);
+        // PDP + tighten-only monitors (expired bundle / expired approval /
+        // flood budget). The combined decision is what gets logged and,
+        // in enforce mode, acted on.
+        let now = self.now();
+        let pdp = decide_pdp(&facts, &self.pack);
+        let monitor = dak_monitor::evaluate_monitors(&facts, &self.pack, Some(now), None);
+        let decision = dak_monitor::combine_decision(pdp, monitor);
         self.log.push(EvalRecord {
             tool_name: facts.tool_name.clone(),
             tool_class: facts.tool_class.clone(),
