@@ -1,0 +1,42 @@
+{
+  "allowlisted_code_exec_tools": [],
+  "deny_tools": [],
+  "expires_at": "2030-01-01T00:00:00Z",
+  "flood": {
+    "max_irreversible_in_window": 100,
+    "window_seconds": 3600
+  },
+  "money_cap_minor": null,
+  "obligations_by_tool_class": {
+    "code_exec": [
+      "log"
+    ],
+    "egress": [
+      "log"
+    ],
+    "money": [
+      "log",
+      "verified_approval"
+    ],
+    "read": [
+      "log"
+    ],
+    "write_irreversible": [
+      "log",
+      "verified_approval"
+    ],
+    "write_reversible": [
+      "log"
+    ]
+  },
+  "pack_id": "dak-coding-agent-mcp",
+  "tool_class_map": {
+    "charge_card": "money",
+    "delete_file": "write_irreversible",
+    "fetch_url": "egress",
+    "read_file": "read",
+    "run_shell": "code_exec",
+    "write_file": "write_reversible"
+  },
+  "version": "1"
+}
