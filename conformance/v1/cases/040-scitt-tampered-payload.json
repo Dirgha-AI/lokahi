@@ -1,0 +1,14 @@
+{
+  "id": "LC-040",
+  "description": "one-byte payload tamper breaks the SCITT payload digest and signature",
+  "kind": "scitt",
+  "input": {
+    "tamper": "payload"
+  },
+  "expected": {
+    "ok": false,
+    "alg": "HS256",
+    "payload_digest_ok": false,
+    "signature_ok": false
+  }
+}

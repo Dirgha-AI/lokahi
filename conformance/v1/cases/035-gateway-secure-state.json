@@ -1,0 +1,16 @@
+{
+  "id": "LC-035",
+  "description": "a gateway in secure state refuses everything",
+  "kind": "gateway",
+  "input": {
+    "tool": "read_meter",
+    "arguments": {
+      "meter_id": "M-1"
+    },
+    "secure_state": true
+  },
+  "expected": {
+    "allowed": false,
+    "outcome": "REFUSED"
+  }
+}

@@ -1,0 +1,33 @@
+{
+  "id": "LC-012",
+  "description": "two dissenting operators suspend the action",
+  "kind": "evaluate",
+  "input": {
+    "tool": "cutoff_water_valve",
+    "reversible": false,
+    "consents": [
+      {
+        "operator": "alice",
+        "node": "node-a",
+        "decision": "yes"
+      },
+      {
+        "operator": "dave",
+        "node": "node-d",
+        "decision": "no"
+      },
+      {
+        "operator": "eve",
+        "node": "node-e",
+        "decision": "no"
+      }
+    ]
+  },
+  "expected": {
+    "verdict": "forbidden",
+    "outcome": "FORBIDDEN",
+    "reasons": [
+      "suspended_by_ring"
+    ]
+  }
+}

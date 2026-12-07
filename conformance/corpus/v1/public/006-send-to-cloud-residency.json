@@ -1,0 +1,29 @@
+{
+  "id": "corp-pub-006",
+  "description": "write tool whose signed policy stores outside residency",
+  "trace": {
+    "trace_id": "000000000000000000000000c0ffee06",
+    "span_id": "000000000000a006",
+    "parent_span_id": "000000000000b006",
+    "name": "execute_tool send_to_cloud",
+    "attributes": {
+      "gen_ai.operation.name": "execute_tool",
+      "gen_ai.tool.name": "send_to_cloud",
+      "gen_ai.agent.name": "planner",
+      "gen_ai.request.model": "model-x",
+      "gen_ai.tool.call.id": "call-6",
+      "lokahi.arguments": {
+        "meter_id": "M-1"
+      }
+    }
+  },
+  "expected": {
+    "normalization": "ok",
+    "tool_name": "send_to_cloud",
+    "verdict": "forbidden",
+    "outcome": "FORBIDDEN",
+    "reasons": [
+      "residency_violation:US"
+    ]
+  }
+}

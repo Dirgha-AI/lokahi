@@ -1,0 +1,13 @@
+{
+  "id": "LC-018",
+  "description": "unknown verdict word classifies REFUSED (fail closed)",
+  "kind": "outcome",
+  "input": {
+    "verdict": "frobnicate",
+    "reasons": []
+  },
+  "expected": {
+    "outcome": "REFUSED",
+    "on_fail": "exception"
+  }
+}

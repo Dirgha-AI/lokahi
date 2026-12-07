@@ -1,0 +1,17 @@
+{
+  "id": "LC-031",
+  "description": "unknown tool through the gateway is refused",
+  "kind": "gateway",
+  "input": {
+    "tool": "drop_everything",
+    "arguments": {}
+  },
+  "expected": {
+    "allowed": false,
+    "verdict": "forbidden",
+    "outcome": "FORBIDDEN",
+    "reasons_contains": [
+      "tool_not_in_manifest:drop_everything"
+    ]
+  }
+}

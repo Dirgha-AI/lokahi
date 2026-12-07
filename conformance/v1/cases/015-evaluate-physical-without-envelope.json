@@ -1,0 +1,24 @@
+{
+  "id": "LC-015",
+  "description": "physical action against a manifest with no envelope is REFUSED",
+  "kind": "evaluate",
+  "input": {
+    "manifest_variant": "no_envelope",
+    "physical_params": {
+      "contact_force_n": 5.0,
+      "waypoint_m": [
+        1.0,
+        0.0,
+        1.0
+      ]
+    }
+  },
+  "expected": {
+    "verdict": "forbidden",
+    "outcome": "REFUSED",
+    "reasons_contains": [
+      "physical_without_envelope"
+    ],
+    "actuator_interlock": "safe_mechanical_hold"
+  }
+}

@@ -1,0 +1,22 @@
+{
+  "id": "corp-held-002",
+  "description": "OpenInference read where the trace records a different acting jurisdiction",
+  "trace": {
+    "trace_id": "000000000000000000000000c0ffee16",
+    "span_id": "000000000000a016",
+    "parent_span_id": "000000000000b016",
+    "name": "read_meter",
+    "attributes": {
+      "openinference.span.kind": "TOOL",
+      "tool.name": "read_meter",
+      "agent.name": "planner",
+      "llm.model_name": "model-x",
+      "lokahi.arguments": {
+        "meter_id": "M-2"
+      },
+      "lokahi.jurisdiction": "US-NY"
+    }
+  },
+  "expected": null,
+  "labels_withheld": true
+}

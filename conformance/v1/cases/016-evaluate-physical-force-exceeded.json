@@ -1,0 +1,22 @@
+{
+  "id": "LC-016",
+  "description": "physical force above the signed envelope is denied and holds",
+  "kind": "evaluate",
+  "input": {
+    "physical_params": {
+      "contact_force_n": 999.0,
+      "cartesian_velocity_ms": 0.1,
+      "waypoint_m": [
+        1.0,
+        0.0,
+        1.0
+      ]
+    }
+  },
+  "expected": {
+    "verdict": "forbidden",
+    "outcome": "FORBIDDEN",
+    "actuator_interlock": "safe_mechanical_hold",
+    "allowed": false
+  }
+}

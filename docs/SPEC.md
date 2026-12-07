@@ -182,3 +182,15 @@ original canonical bytes and still verify.
 4. **Disjointness attestation graph:** Moving `"disjoint control"` from a caller-supplied assertion to an attested graph over legal registration, key custody, and infrastructure ownership.
 5. **Signature back end:** Swapping the `Signer` class from HMAC-SHA256 (used in the zero-dependency reference so one machine can play both sides; the verifier can also forge) to Ed25519 for manifests and approvals, then RFC 9591 FROST threshold signatures.
 6. **Per-tool approval counts:** Moving `QUORUM = 3` into the manifest so a small team can require one approver for an email and more for irreversible public actions.
+
+## 6. Conformance suite and trace corpus
+
+The behaviours above are pinned as a versioned compatibility contract in
+`conformance/v1/` (numbered data cases + `runner.py`): verdicts, outcomes,
+the XACML shape, SCITT statements, receipts, and fail-closed behaviour.
+A breaking change to a pinned behaviour requires a new suite version;
+v1 cases are never edited to make a break pass. The agent-traces-to-rulebook
+corpus in `conformance/corpus/v1/` (public dev split with expected
+decisions, hash-pinned held-out split with labels withheld) pins the
+trace-ingest normalizer to decisions. See [CONFORMANCE.md](CONFORMANCE.md)
+for how to run both and how to contribute a case or a trace.

@@ -1,0 +1,33 @@
+{
+  "id": "corp-pub-002",
+  "description": "OpenInference TOOL read_meter lands on the same decision as its GenAI twin",
+  "trace": {
+    "trace_id": "000000000000000000000000c0ffee02",
+    "span_id": "000000000000a002",
+    "parent_span_id": "000000000000b002",
+    "name": "read_meter",
+    "attributes": {
+      "openinference.span.kind": "TOOL",
+      "tool.name": "read_meter",
+      "agent.name": "planner",
+      "llm.model_name": "model-x",
+      "lokahi.arguments": {
+        "meter_id": "M-1",
+        "usage_liters": true
+      }
+    }
+  },
+  "expected": {
+    "normalization": "ok",
+    "source_schema": "openinference",
+    "operation_name": "execute_tool",
+    "tool_name": "read_meter",
+    "agent_name": "planner",
+    "model_name": "model-x",
+    "verdict": "compliant",
+    "outcome": "ALLOW",
+    "reasons": [
+      "within_manifest"
+    ]
+  }
+}

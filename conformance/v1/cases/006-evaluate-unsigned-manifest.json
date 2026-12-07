@@ -1,0 +1,17 @@
+{
+  "id": "LC-006",
+  "description": "unsigned manifest fails closed as REFUSED, never FORBIDDEN",
+  "kind": "evaluate",
+  "input": {
+    "manifest_variant": "unsigned"
+  },
+  "expected": {
+    "verdict": "forbidden",
+    "outcome": "REFUSED",
+    "on_fail": "exception",
+    "reasons": [
+      "unsigned_manifest"
+    ],
+    "allowed": false
+  }
+}

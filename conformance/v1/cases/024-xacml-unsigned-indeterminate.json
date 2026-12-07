@@ -1,0 +1,17 @@
+{
+  "id": "LC-024",
+  "description": "unsigned-manifest decision is XACML Indeterminate, not Deny",
+  "kind": "xacml",
+  "input": {
+    "verdict": "forbidden",
+    "reasons": [
+      "unsigned_manifest"
+    ]
+  },
+  "expected": {
+    "decision": "Indeterminate",
+    "lokahi_outcome": "REFUSED",
+    "status_code_contains": "processing-error",
+    "obligations_count": 0
+  }
+}

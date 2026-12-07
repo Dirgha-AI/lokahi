@@ -1,0 +1,17 @@
+{
+  "id": "corp-held-004",
+  "description": "invoke_agent root span with no tool call",
+  "trace": {
+    "trace_id": "000000000000000000000000c0ffee18",
+    "span_id": "000000000000a018",
+    "parent_span_id": "000000000000b018",
+    "name": "invoke_agent planner",
+    "attributes": {
+      "gen_ai.operation.name": "invoke_agent",
+      "gen_ai.agent.name": "planner",
+      "gen_ai.request.model": "model-y"
+    }
+  },
+  "expected": null,
+  "labels_withheld": true
+}

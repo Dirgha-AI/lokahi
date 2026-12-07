@@ -1,0 +1,20 @@
+{
+  "id": "LC-010",
+  "description": "irreversible action without quorum escalates (REFUSED outcome)",
+  "kind": "evaluate",
+  "input": {
+    "tool": "cutoff_water_valve",
+    "reversible": false
+  },
+  "expected": {
+    "verdict": "escalate",
+    "outcome": "REFUSED",
+    "on_fail": "exception",
+    "reasons": [
+      "insufficient_disjoint_consent"
+    ],
+    "quorum_required": 3,
+    "quorum_met": 0,
+    "allowed": false
+  }
+}

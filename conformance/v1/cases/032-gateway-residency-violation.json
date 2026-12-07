@@ -1,0 +1,19 @@
+{
+  "id": "LC-032",
+  "description": "residency is decided by signed policy, not the agent",
+  "kind": "gateway",
+  "input": {
+    "tool": "send_to_cloud",
+    "arguments": {
+      "meter_id": "M-1"
+    }
+  },
+  "expected": {
+    "allowed": false,
+    "verdict": "forbidden",
+    "outcome": "FORBIDDEN",
+    "reasons": [
+      "residency_violation:US"
+    ]
+  }
+}

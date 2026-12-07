@@ -1,0 +1,15 @@
+{
+  "id": "LC-004",
+  "description": "jurisdiction mismatch is denied",
+  "kind": "evaluate",
+  "input": {
+    "jurisdiction": "US-NY"
+  },
+  "expected": {
+    "verdict": "forbidden",
+    "outcome": "FORBIDDEN",
+    "reasons": [
+      "jurisdiction_mismatch"
+    ]
+  }
+}

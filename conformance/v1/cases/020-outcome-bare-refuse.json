@@ -1,0 +1,13 @@
+{
+  "id": "LC-020",
+  "description": "bare REFUSE with no reasons is REFUSED",
+  "kind": "outcome",
+  "input": {
+    "verdict": "REFUSE",
+    "reasons": []
+  },
+  "expected": {
+    "outcome": "REFUSED",
+    "on_fail": "exception"
+  }
+}

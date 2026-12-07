@@ -1,0 +1,29 @@
+{
+  "id": "corp-pub-010",
+  "description": "malformed trace id is refused at ingest, before any decision",
+  "trace": {
+    "trace_id": "not-hex",
+    "span_id": "000000000000a00a",
+    "parent_span_id": "000000000000b00a",
+    "name": "execute_tool read_meter",
+    "attributes": {
+      "gen_ai.operation.name": "execute_tool",
+      "gen_ai.tool.name": "read_meter",
+      "gen_ai.agent.name": "planner",
+      "gen_ai.request.model": "model-x",
+      "gen_ai.tool.call.id": "call-10",
+      "lokahi.arguments": {
+        "meter_id": "M-1"
+      }
+    }
+  },
+  "expected": {
+    "normalization": "refused",
+    "normalization_reason": "malformed_trace_id",
+    "verdict": null,
+    "outcome": "REFUSED",
+    "reasons": [
+      "malformed_trace_id"
+    ]
+  }
+}

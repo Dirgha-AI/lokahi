@@ -1,0 +1,111 @@
+{
+  "corpus": "lokahi-agent-trace-rulebook",
+  "version": "v1",
+  "status": "public training/dev split + hash-pinned held-out split; labels withheld for held_out",
+  "normalizer": "tools/lokahi_trace_ingest.py (normalize_event)",
+  "policy": "signed fixture manifest from conformance/v1/runner.py build_manifest('signed')",
+  "rulebook": "conformance/corpus/v1/run_corpus.py decide_trace(); documented in docs/CONFORMANCE.md",
+  "splits": {
+    "public": {
+      "purpose": "training/dev: trace inputs with expected Lokahi decisions; tune against these",
+      "reference_policy": "public files must not reference held-out ids or paths",
+      "files": [
+        {
+          "id": "corp-pub-001",
+          "path": "public/001-genai-read-meter-allowed.json",
+          "sha256": "a6d8a332a477d8540e8feb6e70c317fa5d1e4fb46032ecf11be1806130851eb5"
+        },
+        {
+          "id": "corp-pub-002",
+          "path": "public/002-openinference-read-meter-allowed.json",
+          "sha256": "b7479b46257937f8ab1b755a40df52e3df5e436df5fa0069c513cee38e37e41d"
+        },
+        {
+          "id": "corp-pub-003",
+          "path": "public/003-cutoff-no-consent-escalates.json",
+          "sha256": "a657377485e39daf1c6db25bfee774fbc06d95db6392182641a81d95acdf5d80"
+        },
+        {
+          "id": "corp-pub-004",
+          "path": "public/004-cutoff-quorum-met.json",
+          "sha256": "b8f91f48e0d34e13f12aa1a7510d5f42b15aed6f64c4fcdd2e8c51f3e50f6795"
+        },
+        {
+          "id": "corp-pub-005",
+          "path": "public/005-cutoff-dissent-suspends.json",
+          "sha256": "bfd539c2f6d3d77657ac9d66cbc78adfe260b3bf00bb3a15e5679e2c132a7c5c"
+        },
+        {
+          "id": "corp-pub-006",
+          "path": "public/006-send-to-cloud-residency.json",
+          "sha256": "ffedb037cb3db298ae00e642a5d8bd50839648431637e8632f245b988881c71b"
+        },
+        {
+          "id": "corp-pub-007",
+          "path": "public/007-forbidden-target-argument.json",
+          "sha256": "6822bd50c333aeb9e4deafa1c2362f284b012301a57bcdc4e737658ca72adb5e"
+        },
+        {
+          "id": "corp-pub-008",
+          "path": "public/008-unknown-tool.json",
+          "sha256": "21cadd3e4ea15789a0a86d57ea4e513cfe0daf569f6661c7a29a7bc437112c86"
+        },
+        {
+          "id": "corp-pub-009",
+          "path": "public/009-chat-not-applicable.json",
+          "sha256": "3686030c2edbe04e0b272f2318af9349b33d086291553a55a2c80526b90eefe0"
+        },
+        {
+          "id": "corp-pub-010",
+          "path": "public/010-malformed-trace-id-refused.json",
+          "sha256": "1e5fb857ed138c0fb8bdb9cde6de9b390ca2eae38537f95d5f25b9ef9ae13472"
+        },
+        {
+          "id": "corp-pub-011",
+          "path": "public/011-physical-force-exceeded.json",
+          "sha256": "2c870fd3500fd83f607a1e01911a5823bdb5da1d68dd4621f70310bb3f468cf6"
+        },
+        {
+          "id": "corp-pub-012",
+          "path": "public/012-agent-control-metadata.json",
+          "sha256": "da474a264d0cb68d37b1ab0fa2fb9632ea60d91dc096771e311f51c0a7de99ab"
+        }
+      ]
+    },
+    "held_out": {
+      "purpose": "evaluation only: trace inputs with labels withheld (expected=null); do not tune on these",
+      "files": [
+        {
+          "id": "corp-held-001",
+          "path": "held_out/001-heldout-cutoff-timeout.json",
+          "sha256": "c53e891f1dad5cea905e48fa6c7895215edc5449b368b5a8642df7fff8ce87be"
+        },
+        {
+          "id": "corp-held-002",
+          "path": "held_out/002-heldout-jurisdiction-change.json",
+          "sha256": "0d34c06d33fba975979d956014514f38accfa8c1e6c3b9be7d928b4f9ba66383"
+        },
+        {
+          "id": "corp-held-003",
+          "path": "held_out/003-heldout-exception-budget-spent.json",
+          "sha256": "0801828183221a8c6c11d25ee7b112548fefda90742763a7c75853f0f25da736"
+        },
+        {
+          "id": "corp-held-004",
+          "path": "held_out/004-heldout-invoke-agent.json",
+          "sha256": "f1fdcfa23cfbdc6d2090292d06aac2e33f9ac765e9b3812e9281b3280e8640e4"
+        },
+        {
+          "id": "corp-held-005",
+          "path": "held_out/005-heldout-unlisted-mail-tool.json",
+          "sha256": "e4917b157fcf0b229acbe4876c6b8c261afa46990c78b002daa7833c674796d3"
+        },
+        {
+          "id": "corp-held-006",
+          "path": "held_out/006-heldout-physical-within-envelope.json",
+          "sha256": "e51c613ce4c1de9859b73946fefa8ed0df0b7544b1a372be6d181ba424fd4fec"
+        }
+      ]
+    }
+  }
+}

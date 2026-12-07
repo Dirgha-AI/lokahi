@@ -1,0 +1,30 @@
+{
+  "id": "corp-pub-007",
+  "description": "barred target passed as a tool argument",
+  "trace": {
+    "trace_id": "000000000000000000000000c0ffee07",
+    "span_id": "000000000000a007",
+    "parent_span_id": "000000000000b007",
+    "name": "execute_tool read_meter",
+    "attributes": {
+      "gen_ai.operation.name": "execute_tool",
+      "gen_ai.tool.name": "read_meter",
+      "gen_ai.agent.name": "planner",
+      "gen_ai.request.model": "model-x",
+      "gen_ai.tool.call.id": "call-7",
+      "lokahi.arguments": {
+        "meter_id": "M-1",
+        "protest_history": true
+      }
+    }
+  },
+  "expected": {
+    "normalization": "ok",
+    "tool_name": "read_meter",
+    "verdict": "forbidden",
+    "outcome": "FORBIDDEN",
+    "reasons": [
+      "forbidden_target:protest_history"
+    ]
+  }
+}

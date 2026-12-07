@@ -1,0 +1,16 @@
+{
+  "id": "LC-017",
+  "description": "emergency exception rate cap is enforced",
+  "kind": "evaluate",
+  "input": {
+    "declared_by": "org:mayor",
+    "exceptions_used": 2
+  },
+  "expected": {
+    "verdict": "forbidden",
+    "outcome": "FORBIDDEN",
+    "reasons": [
+      "exception_rate_exceeded"
+    ]
+  }
+}

@@ -1,0 +1,15 @@
+{
+  "id": "LC-007",
+  "description": "manifest signed by the wrong key is unverifiable and REFUSED",
+  "kind": "evaluate",
+  "input": {
+    "manifest_variant": "wrong_key"
+  },
+  "expected": {
+    "verdict": "forbidden",
+    "outcome": "REFUSED",
+    "reasons": [
+      "unverifiable_manifest"
+    ]
+  }
+}

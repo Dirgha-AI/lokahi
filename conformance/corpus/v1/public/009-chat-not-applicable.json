@@ -1,0 +1,27 @@
+{
+  "id": "corp-pub-009",
+  "description": "chat span: no tool call to gate",
+  "trace": {
+    "trace_id": "000000000000000000000000c0ffee09",
+    "span_id": "000000000000a009",
+    "parent_span_id": "000000000000b009",
+    "name": "chat",
+    "attributes": {
+      "gen_ai.operation.name": "chat",
+      "gen_ai.request.model": "model-x",
+      "gen_ai.agent.name": "planner"
+    }
+  },
+  "expected": {
+    "normalization": "ok",
+    "source_schema": "otel_gen_ai",
+    "operation_name": "chat",
+    "tool_name": "",
+    "verdict": "not_applicable",
+    "outcome": "NOT_APPLICABLE",
+    "on_fail": "noop",
+    "reasons": [
+      "no_tool_call"
+    ]
+  }
+}

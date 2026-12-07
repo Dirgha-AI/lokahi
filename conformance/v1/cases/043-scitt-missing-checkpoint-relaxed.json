@@ -1,0 +1,15 @@
+{
+  "id": "LC-043",
+  "description": "checkpoint-less statement verifies only when the verifier relaxes the requirement",
+  "kind": "scitt",
+  "input": {
+    "build_checkpoint": false,
+    "verify_checkpoint": false
+  },
+  "expected": {
+    "ok": true,
+    "alg": "HS256",
+    "payload_digest_ok": true,
+    "signature_ok": true
+  }
+}

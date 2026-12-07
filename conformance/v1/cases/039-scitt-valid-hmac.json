@@ -1,0 +1,18 @@
+{
+  "id": "LC-039",
+  "description": "valid HMAC SCITT statement verifies offline with honest HS256 alg",
+  "kind": "scitt",
+  "input": {
+    "tamper": "none"
+  },
+  "expected": {
+    "ok": true,
+    "alg": "HS256",
+    "format": "scitt-signed-statement/1",
+    "predicate_type": "agent-decision/v1",
+    "payload_digest_ok": true,
+    "signature_ok": true,
+    "checkpoint_anchor_ok": true,
+    "subject_digest_matches_receipt": true
+  }
+}

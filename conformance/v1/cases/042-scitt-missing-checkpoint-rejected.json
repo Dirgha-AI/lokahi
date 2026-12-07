@@ -1,0 +1,15 @@
+{
+  "id": "LC-042",
+  "description": "checkpoint-less statement is rejected by a requiring verifier",
+  "kind": "scitt",
+  "input": {
+    "build_checkpoint": false,
+    "verify_checkpoint": true
+  },
+  "expected": {
+    "ok": false,
+    "alg": "HS256",
+    "signature_ok": true,
+    "checkpoint_anchor_ok": false
+  }
+}

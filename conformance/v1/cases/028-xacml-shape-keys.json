@@ -1,0 +1,25 @@
+{
+  "id": "LC-028",
+  "description": "XACML shape always carries the eight contract keys",
+  "kind": "xacml",
+  "input": {
+    "verdict": "escalate",
+    "reasons": [
+      "insufficient_disjoint_consent"
+    ]
+  },
+  "expected": {
+    "decision": "Indeterminate",
+    "lokahi_outcome": "REFUSED",
+    "keys": [
+      "advice",
+      "decision",
+      "determining_policies",
+      "lokahi_outcome",
+      "obligations",
+      "on_fail",
+      "policy_version",
+      "status"
+    ]
+  }
+}

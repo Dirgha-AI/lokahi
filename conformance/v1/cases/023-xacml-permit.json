@@ -1,0 +1,17 @@
+{
+  "id": "LC-023",
+  "description": "compliant decision serialises to XACML Permit",
+  "kind": "xacml",
+  "input": {
+    "verdict": "compliant",
+    "reasons": [
+      "within_manifest"
+    ]
+  },
+  "expected": {
+    "decision": "Permit",
+    "lokahi_outcome": "ALLOW",
+    "status_code_contains": "status:ok",
+    "obligations_count": 0
+  }
+}

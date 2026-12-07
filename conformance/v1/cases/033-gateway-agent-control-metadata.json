@@ -1,0 +1,18 @@
+{
+  "id": "LC-033",
+  "description": "agent-supplied control metadata is refused",
+  "kind": "gateway",
+  "input": {
+    "tool": "read_meter",
+    "arguments": {
+      "meter_id": "M-1",
+      "_lokahi": {}
+    }
+  },
+  "expected": {
+    "allowed": false,
+    "reasons": [
+      "agent_supplied_control_metadata"
+    ]
+  }
+}

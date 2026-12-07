@@ -1,0 +1,13 @@
+{
+  "id": "LC-027",
+  "description": "EFFECT_NO_MATCH is XACML NotApplicable",
+  "kind": "xacml",
+  "input": {
+    "verdict": "EFFECT_NO_MATCH"
+  },
+  "expected": {
+    "decision": "NotApplicable",
+    "lokahi_outcome": "NOT_APPLICABLE",
+    "determining_policies_count": 0
+  }
+}

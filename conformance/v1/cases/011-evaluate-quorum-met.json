@@ -1,0 +1,32 @@
+{
+  "id": "LC-011",
+  "description": "irreversible action with three disjoint operators is compliant",
+  "kind": "evaluate",
+  "input": {
+    "tool": "cutoff_water_valve",
+    "reversible": false,
+    "consents": [
+      {
+        "operator": "alice",
+        "node": "node-a"
+      },
+      {
+        "operator": "bob",
+        "node": "node-b"
+      },
+      {
+        "operator": "carol",
+        "node": "node-c"
+      }
+    ]
+  },
+  "expected": {
+    "verdict": "compliant",
+    "outcome": "ALLOW",
+    "reasons": [
+      "quorum_met"
+    ],
+    "quorum_met": 3,
+    "allowed": true
+  }
+}

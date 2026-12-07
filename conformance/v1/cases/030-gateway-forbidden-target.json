@@ -1,0 +1,20 @@
+{
+  "id": "LC-030",
+  "description": "forbidden target argument through the gateway is refused",
+  "kind": "gateway",
+  "input": {
+    "tool": "read_meter",
+    "arguments": {
+      "meter_id": "M-1",
+      "protest_history": true
+    }
+  },
+  "expected": {
+    "allowed": false,
+    "verdict": "forbidden",
+    "outcome": "FORBIDDEN",
+    "reasons": [
+      "forbidden_target:protest_history"
+    ]
+  }
+}

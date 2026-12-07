@@ -1,0 +1,15 @@
+{
+  "id": "LC-008",
+  "description": "expired manifest is REFUSED",
+  "kind": "evaluate",
+  "input": {
+    "manifest_variant": "expired"
+  },
+  "expected": {
+    "verdict": "forbidden",
+    "outcome": "REFUSED",
+    "reasons": [
+      "expired_manifest"
+    ]
+  }
+}

@@ -1,0 +1,13 @@
+{
+  "id": "LC-019",
+  "description": "passthrough is NOT_APPLICABLE, never ALLOW",
+  "kind": "outcome",
+  "input": {
+    "verdict": "passthrough",
+    "reasons": []
+  },
+  "expected": {
+    "outcome": "NOT_APPLICABLE",
+    "on_fail": "noop"
+  }
+}

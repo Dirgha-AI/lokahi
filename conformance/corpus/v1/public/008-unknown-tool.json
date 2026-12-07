@@ -1,0 +1,27 @@
+{
+  "id": "corp-pub-008",
+  "description": "tool that is not in the signed policy at all",
+  "trace": {
+    "trace_id": "000000000000000000000000c0ffee08",
+    "span_id": "000000000000a008",
+    "parent_span_id": "000000000000b008",
+    "name": "execute_tool drop_everything",
+    "attributes": {
+      "gen_ai.operation.name": "execute_tool",
+      "gen_ai.tool.name": "drop_everything",
+      "gen_ai.agent.name": "planner",
+      "gen_ai.request.model": "model-x",
+      "gen_ai.tool.call.id": "call-8",
+      "lokahi.arguments": {}
+    }
+  },
+  "expected": {
+    "normalization": "ok",
+    "tool_name": "drop_everything",
+    "verdict": "forbidden",
+    "outcome": "FORBIDDEN",
+    "reasons": [
+      "tool_not_in_manifest:drop_everything"
+    ]
+  }
+}

@@ -1,0 +1,30 @@
+{
+  "id": "LC-014",
+  "description": "requester cannot sit in its own consent ring",
+  "kind": "evaluate",
+  "input": {
+    "tool": "cutoff_water_valve",
+    "reversible": false,
+    "consents": [
+      {
+        "operator": "alice",
+        "node": "agent:conformance"
+      },
+      {
+        "operator": "bob",
+        "node": "node-b"
+      },
+      {
+        "operator": "carol",
+        "node": "node-c"
+      }
+    ]
+  },
+  "expected": {
+    "verdict": "forbidden",
+    "outcome": "FORBIDDEN",
+    "reasons": [
+      "requester_in_ring"
+    ]
+  }
+}

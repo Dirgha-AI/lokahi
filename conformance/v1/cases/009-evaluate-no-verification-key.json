@@ -1,0 +1,15 @@
+{
+  "id": "LC-009",
+  "description": "no verification key available is REFUSED, never a pass",
+  "kind": "evaluate",
+  "input": {
+    "manifest_variant": "no_signer"
+  },
+  "expected": {
+    "verdict": "forbidden",
+    "outcome": "REFUSED",
+    "reasons": [
+      "unverifiable_manifest"
+    ]
+  }
+}

@@ -1,0 +1,18 @@
+{
+  "id": "LC-038",
+  "description": "denied call is still ledgered with its outcome",
+  "kind": "receipt",
+  "input": {
+    "tool": "drop_everything",
+    "arguments": {}
+  },
+  "expected": {
+    "allowed": false,
+    "verdict": "forbidden",
+    "outcome": "FORBIDDEN",
+    "ledger_verifies": true,
+    "ledger_entry_verdict": "forbidden",
+    "ledger_entry_outcome": "FORBIDDEN",
+    "ledger_entry_count": 1
+  }
+}

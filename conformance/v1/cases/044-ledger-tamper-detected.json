@@ -1,0 +1,14 @@
+{
+  "id": "LC-044",
+  "description": "tampering with a ledger entry breaks the chain at that index",
+  "kind": "ledger_tamper",
+  "input": {
+    "tamper_index": 1
+  },
+  "expected": {
+    "verify_ok_before_tamper": true,
+    "verify_ok_after_tamper": false,
+    "bad_index": 1,
+    "entry_count": 2
+  }
+}

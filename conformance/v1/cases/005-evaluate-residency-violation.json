@@ -1,0 +1,18 @@
+{
+  "id": "LC-005",
+  "description": "residency violation is denied",
+  "kind": "evaluate",
+  "input": {
+    "stores_in": [
+      "IN-DL",
+      "US"
+    ]
+  },
+  "expected": {
+    "verdict": "forbidden",
+    "outcome": "FORBIDDEN",
+    "reasons_contains": [
+      "residency_violation:US"
+    ]
+  }
+}

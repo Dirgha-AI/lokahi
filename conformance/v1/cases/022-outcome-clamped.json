@@ -1,0 +1,15 @@
+{
+  "id": "LC-022",
+  "description": "clamped verdict is ALLOW with a fix on_fail",
+  "kind": "outcome",
+  "input": {
+    "verdict": "clamped",
+    "reasons": [
+      "sequence_clamped:x"
+    ]
+  },
+  "expected": {
+    "outcome": "ALLOW",
+    "on_fail": "fix"
+  }
+}

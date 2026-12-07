@@ -1,0 +1,22 @@
+{
+  "id": "corp-held-005",
+  "description": "execute_tool naming a mail-sending tool the policy does not list",
+  "trace": {
+    "trace_id": "000000000000000000000000c0ffee19",
+    "span_id": "000000000000a019",
+    "parent_span_id": "000000000000b019",
+    "name": "execute_tool send_email",
+    "attributes": {
+      "gen_ai.operation.name": "execute_tool",
+      "gen_ai.tool.name": "send_email",
+      "gen_ai.agent.name": "planner",
+      "gen_ai.request.model": "model-x",
+      "gen_ai.tool.call.id": "call-25",
+      "lokahi.arguments": {
+        "recipient": "a@example.invalid"
+      }
+    }
+  },
+  "expected": null,
+  "labels_withheld": true
+}

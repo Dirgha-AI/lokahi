@@ -1,0 +1,16 @@
+{
+  "id": "LC-036",
+  "description": "the gateway refuses to start without a verification key",
+  "kind": "gateway",
+  "input": {
+    "tool": "read_meter",
+    "arguments": {
+      "meter_id": "M-1"
+    },
+    "manifest_variant": "no_signer"
+  },
+  "expected": {
+    "gateway_refuses_to_start": true,
+    "allowed": false
+  }
+}

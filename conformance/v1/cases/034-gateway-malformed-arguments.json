@@ -1,0 +1,15 @@
+{
+  "id": "LC-034",
+  "description": "malformed (non-object) arguments are refused",
+  "kind": "gateway",
+  "input": {
+    "tool": "read_meter",
+    "arguments": "nope"
+  },
+  "expected": {
+    "allowed": false,
+    "reasons_contains": [
+      "malformed_arguments"
+    ]
+  }
+}

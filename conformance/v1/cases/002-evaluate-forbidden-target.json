@@ -1,0 +1,19 @@
+{
+  "id": "LC-002",
+  "description": "forbidden target feature is denied",
+  "kind": "evaluate",
+  "input": {
+    "features": [
+      "secret_field"
+    ]
+  },
+  "expected": {
+    "verdict": "forbidden",
+    "outcome": "FORBIDDEN",
+    "on_fail": "filter",
+    "reasons": [
+      "forbidden_target:secret_field"
+    ],
+    "allowed": false
+  }
+}

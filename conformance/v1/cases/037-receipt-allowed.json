@@ -1,0 +1,21 @@
+{
+  "id": "LC-037",
+  "description": "allowed call carries a sha256 action-digest receipt and a verifying ledger entry",
+  "kind": "receipt",
+  "input": {
+    "tool": "read_meter",
+    "arguments": {
+      "meter_id": "M-1"
+    }
+  },
+  "expected": {
+    "allowed": true,
+    "verdict": "compliant",
+    "outcome": "ALLOW",
+    "action_digest_is_sha256_hex": true,
+    "ledger_verifies": true,
+    "ledger_entry_verdict": "compliant",
+    "ledger_entry_outcome": "ALLOW",
+    "ledger_entry_count": 1
+  }
+}

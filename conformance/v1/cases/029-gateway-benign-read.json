@@ -1,0 +1,21 @@
+{
+  "id": "LC-029",
+  "description": "benign read through the gateway is allowed",
+  "kind": "gateway",
+  "input": {
+    "tool": "read_meter",
+    "arguments": {
+      "meter_id": "M-1"
+    }
+  },
+  "expected": {
+    "allowed": true,
+    "verdict": "compliant",
+    "outcome": "ALLOW",
+    "reasons": [
+      "within_manifest"
+    ],
+    "action_digest_present": true,
+    "ledger_verifies": true
+  }
+}

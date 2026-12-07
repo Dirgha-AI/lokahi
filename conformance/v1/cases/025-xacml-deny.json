@@ -1,0 +1,16 @@
+{
+  "id": "LC-025",
+  "description": "forbidden-target decision is XACML Deny",
+  "kind": "xacml",
+  "input": {
+    "verdict": "forbidden",
+    "reasons": [
+      "forbidden_target:x"
+    ]
+  },
+  "expected": {
+    "decision": "Deny",
+    "lokahi_outcome": "FORBIDDEN",
+    "status_code_contains": "status:ok"
+  }
+}

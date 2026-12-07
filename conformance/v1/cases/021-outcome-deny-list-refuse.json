@@ -1,0 +1,15 @@
+{
+  "id": "LC-021",
+  "description": "REFUSE with a deny-list reason is FORBIDDEN",
+  "kind": "outcome",
+  "input": {
+    "verdict": "REFUSE",
+    "reasons": [
+      "tool_on_pack_deny_list"
+    ]
+  },
+  "expected": {
+    "outcome": "FORBIDDEN",
+    "on_fail": "filter"
+  }
+}

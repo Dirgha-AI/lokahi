@@ -1,0 +1,13 @@
+{
+  "id": "LC-041",
+  "description": "signature tamper fails while the payload digest still passes",
+  "kind": "scitt",
+  "input": {
+    "tamper": "signature"
+  },
+  "expected": {
+    "ok": false,
+    "payload_digest_ok": true,
+    "signature_ok": false
+  }
+}

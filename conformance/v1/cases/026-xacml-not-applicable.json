@@ -1,0 +1,14 @@
+{
+  "id": "LC-026",
+  "description": "passthrough is XACML NotApplicable with no determining policies",
+  "kind": "xacml",
+  "input": {
+    "verdict": "passthrough"
+  },
+  "expected": {
+    "decision": "NotApplicable",
+    "lokahi_outcome": "NOT_APPLICABLE",
+    "determining_policies_count": 0,
+    "obligations_count": 0
+  }
+}

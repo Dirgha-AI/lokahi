@@ -1,0 +1,21 @@
+{
+  "id": "LC-001",
+  "description": "reversible in-manifest read is compliant",
+  "kind": "evaluate",
+  "input": {
+    "tool": "read_meter",
+    "features": [
+      "meter_id",
+      "usage_liters"
+    ]
+  },
+  "expected": {
+    "verdict": "compliant",
+    "outcome": "ALLOW",
+    "on_fail": "noop",
+    "reasons": [
+      "within_manifest"
+    ],
+    "allowed": true
+  }
+}

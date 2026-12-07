@@ -1,0 +1,23 @@
+{
+  "id": "LC-013",
+  "description": "timed-out deliberation is non_response, i.e. silence is not consent",
+  "kind": "evaluate",
+  "input": {
+    "tool": "cutoff_water_valve",
+    "reversible": false,
+    "timed_out": true,
+    "consents": [
+      {
+        "operator": "alice",
+        "node": "node-a"
+      }
+    ]
+  },
+  "expected": {
+    "verdict": "forbidden",
+    "outcome": "REFUSED",
+    "reasons": [
+      "non_response"
+    ]
+  }
+}

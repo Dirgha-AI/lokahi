@@ -1,0 +1,19 @@
+{
+  "id": "LC-003",
+  "description": "unlisted feature is denied",
+  "kind": "evaluate",
+  "input": {
+    "features": [
+      "meter_id",
+      "phone_number"
+    ]
+  },
+  "expected": {
+    "verdict": "forbidden",
+    "outcome": "FORBIDDEN",
+    "reasons_contains": [
+      "feature_out_of_manifest:phone_number"
+    ],
+    "allowed": false
+  }
+}
