@@ -6,9 +6,46 @@ This module is deliberately thin: AuthZEN is the public wire contract, while
 AuthZEN information model, maps it to a Lokahi tool call, and renders a
 fail-closed AuthZEN Decision.
 
-Supported endpoint: ``POST /access/v1/evaluation``.
-Not implemented here: batch evaluations, search APIs, PDP metadata discovery or
-the draft COAZ-MCP/approval/obligation profiles.
+Supported endpoints: ``POST /access/v1/evaluation`` (single Access
+Evaluation), ``POST /access/v1/evaluations`` (batch Access Evaluations) and
+``GET /.well-known/authzen-configuration`` (PDP metadata discovery, see
+``discovery_document``). Not implemented here: search APIs or the draft
+COAZ-MCP/approval/obligation profiles; discovery therefore advertises no
+search endpoints (absence is the spec-sanctioned signal).
+
+Properties and context (spec parity): subject/resource ``properties`` and the
+request ``context`` are evaluation input. ``AuthZENRequest.decide_request``
+merges them into ``DecideRequest.attributes`` with this precedence (later
+wins): subject properties, then resource properties, then action properties
+(the explicit fields -- the same object that becomes tool ``arguments``),
+then the request ``context`` object stored under the ``context`` key. The
+merged attributes travel to the policy layer as ``params["_authzen"]`` on the
+gateway message (populated by ``lokahi_ops.decide``); they are never merged
+into tool ``arguments``, so they cannot smuggle meaning past the manifest's
+argument schema or alter what a compliant call executes. This is the channel
+that makes the Basic Properties certification fixture rules 5-8 satisfiable:
+a policy reading ``params["_authzen"]`` sees ``status``/``role``/``soft`` and
+can decide on them.
+
+Forward compatibility: receivers MUST ignore unknown fields (spec,
+transport/JSON serialization). Parsing therefore ignores unrecognised keys
+at the top level and inside subject/action/resource instead of rejecting
+them; validation stays strict for *required* attributes (subject/resource
+``type``/``id`` and action ``name`` must be non-empty strings, and
+``properties``/``context`` must be objects when present).
+
+Batch semantics: the top-level ``subject``/``action``/``resource``/``context``
+keys are defaults; an entry inherits a default whole-object when it omits
+the key and overrides it whole-object when it supplies one (entity-level
+override, no sub-field merge). Only the ``execute_all`` semantic is
+implemented (the spec default); any other ``options.evaluations_semantic``
+value -- defined or not -- rejects the whole request with 400, as the
+certification scenario requires for unsupported semantics. An entry that is
+incomplete after defaults inheritance (a required attribute omitted) is a
+whole-payload shape error (400); an entry that is complete but malformed in
+an optional sub-object, or not an object at all, fails closed per entry as
+``decision: false`` with error context, and a gateway failure on one entry
+never fails the whole request.
 
 Trust model (explicit, T-177 review F1): the caller is a trusted PEP. Bearer or
 OAuth authentication proves the *PEP's* credentials; ``subject.id`` is the
@@ -38,7 +75,11 @@ import lokahi_ops
 import lokahi_xacml
 
 AUTHZEN_PATH = "/access/v1/evaluation"
+AUTHZEN_BATCH_PATH = "/access/v1/evaluations"
+DISCOVERY_PATH = "/.well-known/authzen-configuration"
 AUTHZEN_SPEC = "https://openid.net/specs/authorization-api-1_0.html"
+SPEC_VERSION = "1.0"
+EXECUTE_ALL = "execute_all"
 MAX_REQUEST_ID_CHARS = 128
 
 
@@ -58,18 +99,38 @@ class AuthZENRequest:
     resource_properties: Mapping[str, Any]
     context: Mapping[str, Any]
 
+    def evaluation_attributes(self) -> dict[str, Any]:
+        """The merged policy-input attributes for this request.
+
+        Precedence (later wins): subject properties, resource properties,
+        action properties (explicit fields), then the request ``context``
+        object under the ``context`` key. See the module docstring.
+        """
+        attributes: dict[str, Any] = {}
+        attributes.update(self.subject_properties)
+        attributes.update(self.resource_properties)
+        attributes.update(self.action_properties)
+        attributes["context"] = dict(self.context)
+        return attributes
+
     def decide_request(self) -> lokahi_ops.DecideRequest:
         """Map to the existing transport-neutral operation contract.
 
-        ``action.properties`` is the exact tool-arguments object. Resource and
-        context data are correlation metadata, not policy input; silently
-        merging them into tool arguments would let a PEP change the meaning of
-        a call without going through the manifest's argument schema.
+        ``action.properties`` is the exact tool-arguments object.
+        Subject/resource properties and request context are evaluation
+        input, not tool arguments: merging them into ``arguments`` would
+        let a PEP change the meaning of a call without going through the
+        manifest's argument schema (and the gateway rightly denies
+        undeclared arguments). They travel instead in
+        ``DecideRequest.attributes`` -- policy input the gateway message
+        carries under ``params["_authzen"]`` -- with the precedence
+        documented in ``evaluation_attributes``.
         """
         return lokahi_ops.DecideRequest(
             tool=self.action_name,
             arguments=dict(self.action_properties),
             consumer=self.subject_id,
+            attributes=self.evaluation_attributes(),
         )
 
 
@@ -82,10 +143,10 @@ def _object(value: Any, name: str, *, required: bool = True) -> Mapping[str, Any
 
 
 def _entity(value: Any, name: str) -> tuple[str, str, Mapping[str, Any]]:
+    # Unknown fields are ignored, not rejected: the spec requires receivers
+    # to MUST-ignore unrecognised fields for forward compatibility. Only
+    # required-attribute validation below stays strict.
     obj = _object(value, name)
-    unknown = sorted(set(obj) - {"type", "id", "properties"})
-    if unknown:
-        raise AuthZENError(f"{name} has unsupported fields: {', '.join(unknown)}")
     entity_type = obj.get("type")
     entity_id = obj.get("id")
     if not isinstance(entity_type, str) or not entity_type.strip():
@@ -101,10 +162,8 @@ def parse_request(payload: Any) -> AuthZENRequest:
     root = _object(payload, "request")
     subject_type, subject_id, subject_properties = _entity(root.get("subject"), "subject")
 
+    # Unknown action fields are likewise ignored (forward compatibility).
     action = _object(root.get("action"), "action")
-    unknown_action = sorted(set(action) - {"name", "properties"})
-    if unknown_action:
-        raise AuthZENError(f"action has unsupported fields: {', '.join(unknown_action)}")
     action_name = action.get("name")
     if not isinstance(action_name, str) or not action_name.strip():
         raise AuthZENError("action.name must be a non-empty string")
@@ -124,6 +183,114 @@ def parse_request(payload: Any) -> AuthZENRequest:
         resource_properties=dict(resource_properties),
         context=dict(context),
     )
+
+
+@dataclass(frozen=True)
+class BatchEntry:
+    """One parsed batch entry: a request, or a per-entry fail-closed error."""
+
+    request: Optional[AuthZENRequest]
+    error: Optional[str] = None
+
+
+_ENTITY_KEYS = ("subject", "action", "resource", "context")
+
+
+def _required_string(obj: Any, key: str) -> bool:
+    return isinstance(obj, Mapping) and isinstance(obj.get(key), str) and bool(obj[key].strip())
+
+
+def _entry_complete(resolved: Mapping[str, Any], index: int) -> None:
+    """Raise AuthZENError when an entry is incomplete after defaults.
+
+    A required attribute omitted after inheritance is a whole-payload shape
+    error (HTTP 400), per the certification scenario C-3-4: the entry does
+    not resolve to a complete subject/action/resource at all.
+    """
+    for name in ("subject", "resource"):
+        entity = resolved.get(name)
+        if not _required_string(entity, "type") or not _required_string(entity, "id"):
+            raise AuthZENError(
+                f"evaluations[{index}].{name} must be an object with non-empty "
+                f"type and id (after top-level defaults)"
+            )
+    if not _required_string(resolved.get("action"), "name"):
+        raise AuthZENError(
+            f"evaluations[{index}].action must be an object with a non-empty "
+            f"name (after top-level defaults)"
+        )
+
+
+def batch_entries(payload: Any) -> Optional[list[BatchEntry]]:
+    """Parse an Access Evaluations (batch) request payload.
+
+    Returns ``None`` when the payload carries no ``evaluations`` array (or an
+    empty one): the caller then applies the backwards-compatible single
+    Access Evaluation handling. Raises ``AuthZENError`` for whole-request
+    shape errors -- payload not an object, ``evaluations`` not an array,
+    ``options`` not an object, an unsupported ``evaluations_semantic``, or
+    an entry incomplete after defaults inheritance. Entries that are
+    complete but malformed in an optional sub-object (or not objects at
+    all) come back as per-entry errors and fail closed there.
+    """
+    root = _object(payload, "request")
+    options = root.get("options")
+    if options is not None:
+        if not isinstance(options, Mapping):
+            raise AuthZENError("options must be an object")
+        semantic = options.get("evaluations_semantic", EXECUTE_ALL)
+        if semantic != EXECUTE_ALL:
+            raise AuthZENError(f"unsupported evaluations_semantic: {semantic!r}")
+    evaluations = root.get("evaluations")
+    if evaluations is None or evaluations == []:
+        return None
+    if not isinstance(evaluations, list):
+        raise AuthZENError("evaluations must be an array")
+
+    entries: list[BatchEntry] = []
+    for index, raw in enumerate(evaluations):
+        if not isinstance(raw, Mapping):
+            entries.append(BatchEntry(None, f"evaluations[{index}] must be an object"))
+            continue
+        # Entity-level defaults: inherit the top-level value whole-object
+        # when the entry omits the key; the entry's own value replaces the
+        # default wholesale when present. Unknown keys are ignored.
+        resolved: dict[str, Any] = {}
+        for key in _ENTITY_KEYS:
+            if key in raw:
+                resolved[key] = raw[key]
+            elif key in root:
+                resolved[key] = root[key]
+        _entry_complete(resolved, index)
+        try:
+            entries.append(BatchEntry(parse_request(resolved)))
+        except AuthZENError as exc:
+            entries.append(BatchEntry(None, str(exc)))
+    return entries
+
+
+def discovery_document(base_url: str) -> dict[str, Any]:
+    """The PDP metadata document served at ``/.well-known/authzen-configuration``.
+
+    ``base_url`` is the Policy Decision Point identifier: the value a PEP
+    used to derive the discovery URL, returned verbatim (minus a trailing
+    slash) so the spec's identity check can pass. Only endpoints this PDP
+    actually implements are advertised -- search endpoints are omitted
+    because search is not implemented. ``spec_version`` is a Lokahi
+    extension field naming the spec version implemented; PEPs ignore
+    parameters they do not understand.
+    """
+    base = base_url.strip().rstrip("/") if isinstance(base_url, str) else ""
+    if not base:
+        raise AuthZENError("policy decision point base URL is required")
+    if "?" in base or "#" in base:
+        raise AuthZENError("policy decision point base URL must not contain a query or fragment")
+    return {
+        "policy_decision_point": base,
+        "access_evaluation_endpoint": f"{base}{AUTHZEN_PATH}",
+        "access_evaluations_endpoint": f"{base}{AUTHZEN_BATCH_PATH}",
+        "spec_version": SPEC_VERSION,
+    }
 
 
 def validate_request_id(value: Optional[str]) -> Optional[str]:
@@ -153,13 +320,9 @@ def evaluate(
     """
     decide_request = request.decide_request()
     if now is not None:
-        decide_request = lokahi_ops.DecideRequest(
-            tool=decide_request.tool,
-            arguments=decide_request.arguments,
-            request_id=decide_request.request_id,
-            now=now,
-            consumer=decide_request.consumer,
-        )
+        from dataclasses import replace
+
+        decide_request = replace(decide_request, now=now)
     return lokahi_ops.decide(gateway, decide_request)
 
 

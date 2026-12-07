@@ -53,6 +53,8 @@ import lokahi_xacml
 
 DEFAULT_PATH = "/mcp"
 AUTHZEN_PATH = lokahi_authzen.AUTHZEN_PATH
+AUTHZEN_BATCH_PATH = lokahi_authzen.AUTHZEN_BATCH_PATH
+AUTHZEN_DISCOVERY_PATH = lokahi_authzen.DISCOVERY_PATH
 PLANNER_PATH = lokahi_planner.PLAN_PATH
 MANAGEMENT_STATUS_PATH = lokahi_discovery.MANAGEMENT_STATUS_PATH
 MAX_BODY_BYTES = 1 * 1024 * 1024
@@ -125,6 +127,7 @@ def make_handler(
     admin_enabled: bool = False,
     admin_bearer_tokens=None,
     policy_schema=None,
+    authzen_base_url: Optional[str] = None,
 ):
     """Build a request handler class bound to one gateway.
 
@@ -238,6 +241,19 @@ def make_handler(
     unless both `planner_ir` is supplied and `planner_enabled` is true.
     A non-object `planner_ir` refuses construction.
 
+    AuthZEN discovery (on by default): ``GET
+    /.well-known/authzen-configuration`` serves the PDP metadata document
+    (``lokahi_authzen.discovery_document``) unauthenticated, like the OAuth
+    protected-resource metadata. ``authzen_base_url`` pins the Policy
+    Decision Point identifier it advertises (e.g. the public ``https://``
+    URL behind a TLS-terminating proxy; it must carry no query or fragment,
+    or construction refuses). Without it, the identifier is derived from
+    the request ``Host`` header -- correct for direct deployments, wrong
+    behind a proxy that rewrites the scheme, which is exactly when the
+    explicit URL should be configured. The document advertises the single
+    and batch evaluation endpoints only; search endpoints are absent
+    because search is not implemented.
+
     Policy repository (optional, off by default): supply
     `policy_repository` (a `lokahi_policy_repository.PolicyRepository`)
     as the static policy source instead of `bundle_path` -- configuring
@@ -287,6 +303,18 @@ def make_handler(
     configured the admin API behaves exactly as before.
     """
     tokens = set(bearer_tokens or [])
+    # AuthZEN discovery base URL (optional): pinned PDP identifier for the
+    # metadata document; invalid values refuse construction.
+    authzen_base = None
+    if authzen_base_url is not None:
+        if not isinstance(authzen_base_url, str):
+            raise HttpTransportError("authzen_base_url must be a string URL or None")
+        _candidate = authzen_base_url.strip().rstrip("/")
+        if not _candidate or "?" in _candidate or "#" in _candidate:
+            raise HttpTransportError(
+                "authzen_base_url must be a non-empty base URL with no query or fragment"
+            )
+        authzen_base = _candidate
     # Query planning (optional): active only with IR configured in.
     if planner_ir is not None and not isinstance(planner_ir, Mapping):
         raise HttpTransportError(
@@ -1523,6 +1551,21 @@ def make_handler(
             ):
                 self._json(200, resource_metadata.as_dict())
                 return
+            if self.path.split("?", 1)[0] == AUTHZEN_DISCOVERY_PATH:
+                # PDP metadata discovery (AuthZEN): unauthenticated, like
+                # the OAuth protected-resource document above. The
+                # advertised identifier is the configured base URL when
+                # set, else derived from Host (see make_handler).
+                host = self.headers.get("Host", "").strip() or "127.0.0.1"
+                base_url = authzen_base or f"http://{host}"
+                try:
+                    document = lokahi_authzen.discovery_document(base_url)
+                except lokahi_authzen.AuthZENError:
+                    bump("errors")
+                    self._json(500, {"error": "discovery_unavailable"})
+                    return
+                self._json(200, document)
+                return
             if self.path.startswith("/approve"):
                 if approval_link_key is None:
                     self._json(404, {"error": "approvals_not_configured"})
@@ -1789,6 +1832,182 @@ def make_handler(
             headers = {"X-Request-ID": request_id} if request_id is not None else None
             self._json(200, response, extra_headers=headers)
 
+        def _handle_authzen_batch(self) -> None:
+            """Serve AuthZEN Access Evaluations (batch) through the same layer.
+
+            Trust model, transport guards and fail-closed rendering match
+            ``_handle_authzen``. Whole-payload shape errors (including an
+            entry left incomplete after top-level defaults inheritance and
+            an unsupported ``evaluations_semantic``) are HTTP 400; every
+            other per-entry failure -- malformed optional sub-objects, a
+            non-object entry, a gateway exception -- is a per-entry
+            ``decision: false`` with error context, never a whole-request
+            500. A payload without an ``evaluations`` array (or with an
+            empty one) keeps the backwards-compatible single-evaluation
+            response, per the spec.
+            """
+            bump("requests")
+            _pep_consumer, auth_headers, auth_error, auth_status = self._auth_consumer()
+            if auth_status is not None:
+                self._json(auth_status, auth_error or {"error": "unauthorized"}, extra_headers=auth_headers)
+                return
+
+            try:
+                request_id = lokahi_authzen.validate_request_id(self.headers.get("X-Request-ID"))
+            except lokahi_authzen.AuthZENError as exc:
+                self._json(400, {"error": "invalid_request", "detail": str(exc)})
+                return
+            rid_headers = {"X-Request-ID": request_id} if request_id is not None else None
+
+            content_type = self.headers.get("Content-Type", "").split(";", 1)[0].strip().lower()
+            if content_type != "application/json":
+                self._json(415, {"error": "unsupported_media_type", "detail": "application/json required"},
+                           extra_headers=rid_headers)
+                return
+
+            length_header = self.headers.get("Content-Length")
+            if length_header is None:
+                self._json(411, {"error": "length_required"}, extra_headers=rid_headers)
+                return
+            try:
+                length = int(length_header)
+            except ValueError:
+                self._json(400, {"error": "bad_length"}, extra_headers=rid_headers)
+                return
+            if length <= 0:
+                self._json(400, {"error": "empty_body"}, extra_headers=rid_headers)
+                return
+            if length > MAX_BODY_BYTES:
+                self._json(413, {"error": "body_too_large", "limit": MAX_BODY_BYTES},
+                           extra_headers=rid_headers)
+                return
+
+            raw = self.rfile.read(length)
+            try:
+                payload = json.loads(raw.decode("utf-8"))
+            except (UnicodeDecodeError, ValueError, RecursionError):
+                self._json(400, {"error": "invalid_json"}, extra_headers=rid_headers)
+                return
+
+            # Same explicit nesting bound as _handle_authzen (T-177 F4).
+            _stack = [(payload, 0)]
+            _too_deep = False
+            while _stack:
+                _node, _d = _stack.pop()
+                if _d > 100:
+                    _too_deep = True
+                    break
+                if isinstance(_node, dict):
+                    _stack.extend((v, _d + 1) for v in _node.values())
+                elif isinstance(_node, list):
+                    _stack.extend((v, _d + 1) for v in _node)
+            if _too_deep:
+                self._json(400, {"error": "invalid_json"}, extra_headers=rid_headers)
+                return
+
+            try:
+                entries = lokahi_authzen.batch_entries(payload)
+            except lokahi_authzen.AuthZENError as exc:
+                self._json(400, {"error": "invalid_request", "detail": str(exc)},
+                           extra_headers=rid_headers)
+                return
+
+            if entries is None:
+                # Backwards-compatible single Access Evaluation: no (or an
+                # empty) evaluations array, evaluated from the top level.
+                try:
+                    request = lokahi_authzen.parse_request(payload)
+                except lokahi_authzen.AuthZENError as exc:
+                    self._json(400, {"error": "invalid_request", "detail": str(exc)},
+                               extra_headers=rid_headers)
+                    return
+                try:
+                    with decision_lock:
+                        result = lokahi_authzen.evaluate(gateway, request)
+                    response = lokahi_authzen.decision_response(
+                        result, request, request_id=request_id,
+                        policy_version=_policy_version() or None,
+                    )
+                except Exception:  # noqa: BLE001 - AuthZEN errors fail closed
+                    bump("errors")
+                    self._json(
+                        500,
+                        lokahi_authzen.error_response("gateway_failure", request_id=request_id),
+                        extra_headers=rid_headers,
+                    )
+                    return
+                if response["decision"]:
+                    bump("decisions")
+                else:
+                    bump("refusals")
+                if decision_stream_logger is not None:
+                    _stream_decision_log(lambda: _pdp_entry_from_decision(
+                        result,
+                        tool=request.action_name,
+                        arguments=dict(request.action_properties),
+                        consumer=request.subject_id,
+                        resource=request.resource_id,
+                        context=dict(request.context),
+                        extra={
+                            "resource_type": request.resource_type,
+                            "subject_type": request.subject_type,
+                            "request_id": request_id,
+                        },
+                    ))
+                self._json(200, response, extra_headers=rid_headers)
+                return
+
+            results: list[dict] = []
+            pending_logs: list = []
+            with decision_lock:
+                for entry in entries:
+                    if entry.request is None:
+                        results.append(lokahi_authzen.error_response(
+                            entry.error or "invalid_request", request_id=request_id,
+                        ))
+                        bump("refusals")
+                        continue
+                    entry_request = entry.request
+                    try:
+                        entry_result = lokahi_authzen.evaluate(gateway, entry_request)
+                        entry_response = lokahi_authzen.decision_response(
+                            entry_result, entry_request, request_id=request_id,
+                            policy_version=_policy_version() or None,
+                        )
+                    except Exception:  # noqa: BLE001 - one entry never fails the batch
+                        bump("errors")
+                        results.append(lokahi_authzen.error_response(
+                            "gateway_failure", request_id=request_id,
+                        ))
+                        bump("refusals")
+                        continue
+                    results.append(entry_response)
+                    if entry_response["decision"]:
+                        bump("decisions")
+                    else:
+                        bump("refusals")
+                    if decision_stream_logger is not None:
+                        pending_logs.append(
+                            lambda _r=entry_result, _q=entry_request: _pdp_entry_from_decision(
+                                _r,
+                                tool=_q.action_name,
+                                arguments=dict(_q.action_properties),
+                                consumer=_q.subject_id,
+                                resource=_q.resource_id,
+                                context=dict(_q.context),
+                                extra={
+                                    "resource_type": _q.resource_type,
+                                    "subject_type": _q.subject_type,
+                                    "request_id": request_id,
+                                },
+                            )
+                        )
+            for _log in pending_logs:
+                _stream_decision_log(_log)
+            # No top-level `decision`: the evaluations array carries the
+            # answers, in request order (spec recommendation).
+            self._json(200, {"evaluations": results}, extra_headers=rid_headers)
+
         def _handle_plan_resources(self) -> None:
             """Serve query planning over configured IR (lokahi_planner).
 
@@ -1914,6 +2133,9 @@ def make_handler(
                 return
             if self.path == AUTHZEN_PATH:
                 self._handle_authzen()
+                return
+            if self.path == AUTHZEN_BATCH_PATH:
+                self._handle_authzen_batch()
                 return
             if planner_active and self.path == PLANNER_PATH:
                 self._handle_plan_resources()
@@ -2102,6 +2324,7 @@ def build_server(
     admin_enabled: bool = False,
     admin_bearer_tokens=None,
     policy_schema=None,
+    authzen_base_url: Optional[str] = None,
 ) -> ThreadingHTTPServer:
     """Create (but do not start) a Streamable HTTP server for `gateway`.
 
@@ -2163,6 +2386,7 @@ def build_server(
         admin_enabled=admin_enabled,
         admin_bearer_tokens=admin_bearer_tokens,
         policy_schema=policy_schema,
+        authzen_base_url=authzen_base_url,
     )
     server = ThreadingHTTPServer((host, port), handler)
     server.daemon_threads = True
@@ -2243,6 +2467,7 @@ def serve(
     admin_enabled: bool = False,
     admin_bearer_tokens=None,
     policy_schema=None,
+    authzen_base_url: Optional[str] = None,
 ) -> None:
     """Run until interrupted. Discovery, when configured, polls for the
     life of the server and stops with it (via `build_server`'s close hook).
@@ -2293,6 +2518,7 @@ def serve(
         admin_enabled=admin_enabled,
         admin_bearer_tokens=admin_bearer_tokens,
         policy_schema=policy_schema,
+        authzen_base_url=authzen_base_url,
     )
     try:
         print(f"lokahi: listening on http://{host}:{port}{path}", flush=True)

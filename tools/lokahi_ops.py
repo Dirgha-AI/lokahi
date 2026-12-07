@@ -47,6 +47,12 @@ class DecideRequest:
     `tool`/`arguments` are the transport-neutral form. `message` exists so the
     legacy JSON-RPC surfaces keep their exact previous behaviour for methods
     other than `tools/call` without a second decision path.
+
+    `attributes` carries evaluation attributes that policy may read but that
+    are *not* tool arguments (the AuthZEN adapter merges subject/resource
+    properties and request context here). ``decide`` forwards them to the
+    gateway under a params key policy layers can read; they never enter
+    `arguments`, so they cannot change what a compliant call executes.
     """
 
     tool: Optional[str] = None
@@ -55,6 +61,7 @@ class DecideRequest:
     now: Optional[float] = None
     consumer: Optional[str] = None
     message: Optional[dict[str, Any]] = None
+    attributes: dict[str, Any] = field(default_factory=dict)
 
     @classmethod
     def from_rpc(cls, message: dict[str, Any], *, now: float | None = None,
@@ -229,11 +236,19 @@ def decide(gateway: "LokahiMCPGateway", request: DecideRequest) -> DecideResult:
     if request.message is not None:
         message = request.message
     elif request.tool is not None:
+        params: dict[str, Any] = {"name": request.tool, "arguments": request.arguments}
+        if request.attributes:
+            # Policy-input channel for evaluation attributes (AuthZEN
+            # properties/context). Deliberately outside `arguments`: the
+            # gateway's argument schema still governs execution, and the
+            # attribute values are not persisted to the ledger (entries are
+            # built from the decision/action, not a params dump).
+            params["_authzen"] = dict(request.attributes)
         message = {
             "jsonrpc": "2.0",
             "id": request.request_id,
             "method": "tools/call",
-            "params": {"name": request.tool, "arguments": request.arguments},
+            "params": params,
         }
     else:
         raise OperationError("decide needs a tool name or a complete JSON-RPC message")
