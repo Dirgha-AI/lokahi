@@ -34,6 +34,7 @@ from typing import Any, Optional
 
 import lokahi_authzen
 import lokahi_authzen_console
+import lokahi_bundle
 import lokahi_dak
 import lokahi_decision_log_ui
 import lokahi_ops
@@ -77,6 +78,8 @@ def make_handler(
     receipt_viewer_pack_key: Optional[str] = None,
     receipt_viewer_validators=None,
     tool_executor=None,
+    bundle_path=None,
+    bundle_trusted_keys=None,
 ):
     """Build a request handler class bound to one gateway.
 
@@ -128,6 +131,18 @@ def make_handler(
     still decides first, unchanged; a compliant call then executes through
     that one interface — WASI or a sandboxed subprocess by capability —
     and a refused execution renders as a tool error, never a forward.
+
+    Signed policy bundle (optional, config-gated): `bundle_path` (a
+    directory or ``.tar.gz`` from ``lokahi_bundle.create_bundle``) is
+    verified against `bundle_trusted_keys` and loaded at handler
+    construction; any refusal raises `HttpTransportError` and no server
+    starts. `bundle_trusted_keys` is required whenever `bundle_path` is
+    set — a bundle is never loaded unverified. The loaded bundle is
+    bound onto the gateway as `gateway.bundle`. When neither `dak_pack`
+    nor `dak_evaluator` is configured, the first verified bundle policy
+    (in path order) that is a DAK policy pack becomes the DAK pack under
+    the usual `dak_mode` rules; a bundle policy that names DAK fields but
+    does not validate as a pack refuses startup instead of being skipped.
     """
     tokens = set(bearer_tokens or [])
     decision_lock = threading.Lock()
@@ -151,6 +166,41 @@ def make_handler(
             raise HttpTransportError(
                 f"tool_executor cannot be bound to the gateway: {exc}"
             ) from exc
+
+    # -- signed policy bundle wiring (inactive unless configured) -------
+    bundle_obj = None
+    if bundle_path is not None:
+        if not bundle_trusted_keys:
+            raise HttpTransportError(
+                "bundle_trusted_keys is required when bundle_path is configured; "
+                "refusing to load a policy bundle unverified"
+            )
+        try:
+            bundle_obj = lokahi_bundle.load_bundle(bundle_path, bundle_trusted_keys)
+        except lokahi_bundle.BundleError as exc:
+            raise HttpTransportError(f"policy bundle refused: {exc}") from exc
+        try:
+            gateway.bundle = bundle_obj  # type: ignore[attr-defined]
+        except Exception as exc:  # noqa: BLE001 - an unbindable bundle must not silently drop
+            raise HttpTransportError(
+                f"verified policy bundle cannot be bound to the gateway: {exc}"
+            ) from exc
+        if dak_pack is None and dak_evaluator is None:
+            for policy_path in sorted(bundle_obj.policies):
+                payload = bundle_obj.policies[policy_path]
+                if not isinstance(payload, dict):
+                    continue
+                looks_like_pack = bool(payload.keys() & {"pack_id", "tool_class_map"})
+                try:
+                    dak_pack = lokahi_dak.PolicyPack.from_dict(payload)
+                except (ValueError, TypeError) as exc:
+                    if looks_like_pack:
+                        raise HttpTransportError(
+                            f"bundle policy {policy_path} names DAK pack fields but "
+                            f"does not validate as a pack: {exc}"
+                        ) from exc
+                    continue
+                break
 
     # -- DAK hook wiring (inactive unless configured) -------------------
     if dak_mode not in ("off", "shadow", "enforce"):
@@ -870,6 +920,8 @@ def build_server(
     receipt_viewer_pack_key: Optional[str] = None,
     receipt_viewer_validators=None,
     tool_executor=None,
+    bundle_path=None,
+    bundle_trusted_keys=None,
 ) -> ThreadingHTTPServer:
     """Create (but do not start) a Streamable HTTP server for `gateway`."""
     if not isinstance(port, int) or not (0 <= port < 65536):
@@ -897,6 +949,8 @@ def build_server(
         receipt_viewer_pack_key=receipt_viewer_pack_key,
         receipt_viewer_validators=receipt_viewer_validators,
         tool_executor=tool_executor,
+        bundle_path=bundle_path,
+        bundle_trusted_keys=bundle_trusted_keys,
     )
     server = ThreadingHTTPServer((host, port), handler)
     server.daemon_threads = True
@@ -929,6 +983,8 @@ def serve(
     receipt_viewer_pack_key: Optional[str] = None,
     receipt_viewer_validators=None,
     tool_executor=None,
+    bundle_path=None,
+    bundle_trusted_keys=None,
 ) -> None:
     """Run until interrupted."""
     server = build_server(
@@ -956,6 +1012,8 @@ def serve(
         receipt_viewer_pack_key=receipt_viewer_pack_key,
         receipt_viewer_validators=receipt_viewer_validators,
         tool_executor=tool_executor,
+        bundle_path=bundle_path,
+        bundle_trusted_keys=bundle_trusted_keys,
     )
     try:
         print(f"lokahi: listening on http://{host}:{port}{path}", flush=True)
