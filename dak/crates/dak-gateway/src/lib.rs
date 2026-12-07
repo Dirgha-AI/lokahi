@@ -85,6 +85,8 @@ pub struct Evaluator {
     /// issues a signed receipt per `tools/call` (shadow audits included).
     pub issuer: Option<dak_evidence::ReceiptIssuer>,
     receipt_counter: u64,
+    /// Registry/degradation state (BRIEF step 7); default Available.
+    pub registry: dak_monitor::RegistryState,
 }
 
 impl Evaluator {
@@ -96,6 +98,7 @@ impl Evaluator {
             now_override: None,
             issuer: None,
             receipt_counter: 0,
+            registry: dak_monitor::RegistryState::Available,
         }
     }
 
@@ -121,8 +124,17 @@ impl Evaluator {
         // flood budget). The combined decision is what gets logged and,
         // in enforce mode, acted on.
         let now = self.now();
+        // Degradation: registry outage unknown-ifies facts (irreversible
+        // fail closed; reversible may use fresh cache within TTL).
+        let facts_owned = dak_monitor::degrade_facts(facts, &self.registry);
+        let facts = &facts_owned;
         let pdp = decide_pdp(facts, &self.pack);
-        let monitor = dak_monitor::evaluate_monitors(facts, &self.pack, Some(now), None);
+        let mut monitor = dak_monitor::evaluate_monitors(facts, &self.pack, Some(now), None);
+        let extra = dak_monitor::degradation_floor_triggers(facts, &self.registry);
+        if !extra.is_empty() {
+            monitor.triggers.extend(extra);
+            monitor.floor = Some("REFUSE".to_string());
+        }
         let decision = dak_monitor::combine_decision(pdp, monitor.clone());
         self.log.push(EvalRecord {
             tool_name: facts.tool_name.clone(),

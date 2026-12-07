@@ -163,6 +163,63 @@ pub fn toctou_recheck(
     out
 }
 
+// ---------------------------------------------------------------------------
+// Degradation table (BRIEF step 7)
+// ---------------------------------------------------------------------------
+
+/// Cached-facts TTL for reversible classes during a registry outage.
+pub const CACHED_FACTS_TTL_SECS: i64 = 60;
+
+#[derive(Debug, Clone, PartialEq)]
+pub enum RegistryState {
+    Available,
+    /// Registry unreachable; `cached_age_secs` = age of last good facts.
+    Unavailable { cached_age_secs: Option<i64> },
+}
+
+/// Apply the degradation table to a fact vector before PDP evaluation:
+///
+/// | Situation | Reversible (read, write_reversible) | Irreversible/money/egress/code_exec |
+/// |---|---|---|
+/// | registry available | facts as measured | facts as measured |
+/// | registry down, cached age <= TTL | cached facts may be used | FAIL CLOSED (see `degradation_floor` + unknown-ified facts) |
+/// | registry down, stale/no cache | facts unknown-ified -> step-1 ESCALATE | FAIL CLOSED |
+///
+/// Bundle expiry is handled by the monitor (ESCALATE-all + alarm), never
+/// by silent allow — combined outcome is documented in docs/DAK-RUST.md.
+pub fn degrade_facts(facts: &Facts, registry: &RegistryState) -> Facts {
+    match registry {
+        RegistryState::Available => facts.clone(),
+        RegistryState::Unavailable { cached_age_secs } => {
+            let fresh_cache = cached_age_secs
+                .map(|age| age <= CACHED_FACTS_TTL_SECS)
+                .unwrap_or(false);
+            if fresh_cache && !is_irreversible(&facts.tool_class) {
+                return facts.clone();
+            }
+            let mut out = facts.clone();
+            out.approval = "unknown".to_string();
+            out.residency = "unknown".to_string();
+            out
+        }
+    }
+}
+
+/// Extra monitor floor from the degradation table: during a registry
+/// outage irreversible classes REFUSE outright — cached facts never
+/// authorise them, however fresh.
+pub fn degradation_floor_triggers(
+    facts: &Facts,
+    registry: &RegistryState,
+) -> Vec<String> {
+    match registry {
+        RegistryState::Unavailable { .. } if is_irreversible(&facts.tool_class) => {
+            vec!["registry_unavailable_fail_closed".to_string()]
+        }
+        _ => Vec::new(),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -278,6 +335,55 @@ mod tests {
         let mon = evaluate_monitors(&out, &pack, Some(100.0), None);
         let combined = combine_decision(decide_pdp(&out, &pack), mon);
         assert_eq!(combined.decision, "REFUSE");
+    }
+
+    // --- Chaos / degradation (BRIEF step 7) ---
+
+    #[test]
+    fn chaos_registry_down_irreversible_fail_closed() {
+        let pack = pack_v(Some(4_000_000_000.0));
+        let facts = valid_facts("money", "charge_card");
+        // Even with a fresh cache, irreversible classes fail closed.
+        let reg = RegistryState::Unavailable { cached_age_secs: Some(5) };
+        assert!(is_irreversible(&facts.tool_class));
+        let degraded = degrade_facts(&facts, &reg);
+        assert_eq!(degraded.approval, "unknown");
+        let base = decide_pdp(&degraded, &pack);
+        assert_eq!(base.decision, "REFUSE");
+        assert_eq!(
+            degradation_floor_triggers(&facts, &reg),
+            vec!["registry_unavailable_fail_closed".to_string()]
+        );
+    }
+
+    #[test]
+    fn chaos_registry_down_reversible_uses_fresh_cache_only() {
+        let pack = pack_v(Some(4_000_000_000.0));
+        let facts = valid_facts("read", "read_file");
+        let fresh = RegistryState::Unavailable { cached_age_secs: Some(CACHED_FACTS_TTL_SECS) };
+        let degraded = degrade_facts(&facts, &fresh);
+        assert_eq!(decide_pdp(&degraded, &pack).decision, "ALLOW");
+        assert!(degradation_floor_triggers(&facts, &fresh).is_empty());
+
+        let stale = RegistryState::Unavailable { cached_age_secs: Some(CACHED_FACTS_TTL_SECS + 1) };
+        let degraded = degrade_facts(&facts, &stale);
+        let d = decide_pdp(&degraded, &pack);
+        assert_eq!(d.decision, "ESCALATE", "stale cache must not allow; step1 escalates reversible");
+    }
+
+    #[test]
+    fn chaos_expire_bundle_and_flood() {
+        // Expired bundle: ESCALATE-all + alarm, never silent allow.
+        let pack = pack_v(Some(100.0));
+        let facts = valid_facts("read", "read_file");
+        let mon = evaluate_monitors(&facts, &pack, Some(200.0), None);
+        assert!(mon.alarm && mon.floor.as_deref() == Some("ESCALATE"));
+        // Flood: REFUSE irreversible + trigger (rate brake).
+        let pack2 = pack_v(Some(4_000_000_000.0));
+        let facts2 = valid_facts("write_irreversible", "delete_file");
+        let mon2 = evaluate_monitors(&facts2, &pack2, Some(100.0), Some(100));
+        assert_eq!(mon2.floor.as_deref(), Some("REFUSE"));
+        assert!(mon2.triggers.iter().any(|t| t == "tenant_flood_budget_exceeded"));
     }
 
     #[test]
