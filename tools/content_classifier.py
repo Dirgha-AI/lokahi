@@ -32,7 +32,8 @@ config error, mirroring classifier-mode validation). Masking applies
 *only* in ``enforce`` mode, at the same pre-consent seam, after the
 forbid check and before the consent digest: ``mask_arguments`` replaces
 each matched span of the maskable types (``AWS_ACCESS_KEY_ID``,
-``PRIVATE_KEY_BLOCK``, ``JWT``; see ``MASKABLE_TYPES``) with
+``PRIVATE_KEY_BLOCK``, ``JWT``, ``CREDIT_CARD``, ``IBAN``; see
+``MASKABLE_TYPES`` and the Phase 1d note below) with
 ``[REDACTED:<TYPE>]`` in a deep copy of the arguments, and the gateway
 then binds nonce/digest/consent and the forwarded request to the masked
 copy. Interaction, precisely: enforce-mode forbid stays first, so an
@@ -51,6 +52,34 @@ The ``masked`` field is added to the hash-chained record only when
 masking actually replaced something, and carries types/paths only --
 never original values. With masking off/unset the arguments, digests
 and record shape are byte-identical to Phase 1a.
+
+Payment patterns (Phase 1d): ``PATTERNS`` gains ``CREDIT_CARD`` and
+``IBAN`` through an optional per-pattern *validator* hook -- the
+scanner applies the regex first, then the validator to the matched
+text only, and emits a finding only when the validator passes
+(validators are pure and never raise; a malformed candidate is simply
+no finding). The four Phase 1a patterns carry no validator and behave
+exactly as before. ``CREDIT_CARD`` matches a canonical 4-4-4-4 grouping
+(one consistent space/hyphen separator) or an ungrouped 13-19 digit
+run, word-bounded, gated by the Luhn checksum over the
+separator-stripped digits. ``IBAN`` matches the conservative
+upper-case shape (country letters, check digits, grouped alphanumerics)
+gated by ISO mod-97 == 1 over the space-stripped, upper-cased value
+with total length 15-34; no per-country length table is applied --
+mod-97 plus the length bounds is the documented gate. The IBAN regex
+is upper-case only, so a lower-case IBAN is not a finding. Mode
+semantics are unchanged: neither payment type is in
+``HIGH_CONFIDENCE_TYPES`` (only ``AWS_ACCESS_KEY_ID`` and
+``PRIVATE_KEY_BLOCK`` forbid pre-consent in enforce mode), so payment
+findings escalate under advisory/enforce composition. Both payment
+types ARE in ``MASKABLE_TYPES``: in enforce mode with masking opted
+in, their exact validated regex spans are replaced with
+``[REDACTED:<TYPE>]`` in arguments (and, through the same table, in
+responses via the Phase 1c relay). Operator consequence, deliberate:
+a payment-processing tool running enforce+mask will have its
+PAN/IBAN redacted before dispatch -- that is the opt-in consequence
+of the masking toggle. Masking replaces only validator-passing
+matches; a checksum-invalid candidate is left untouched.
 
 Response scanning (Phase 1c; pure core wired via ``tools/mcp_relay.py``):
 the egress complement of 1a/1b. ``scan_response_text`` walks string values in a tool
@@ -139,7 +168,7 @@ import json
 import os
 import re
 from dataclasses import dataclass
-from typing import Any, Iterable
+from typing import Any, Callable, Iterable
 
 ENV_VAR = "LOKAHI_CONTENT_CLASSIFIER"
 MASK_ENV_VAR = "LOKAHI_CONTENT_MASK"
@@ -178,14 +207,91 @@ VERDICT_FORBIDDEN = "forbidden"
 
 @dataclass(frozen=True)
 class SecretPattern:
-    """One named regex detector. ``name`` is the stable finding type."""
+    """One named regex detector. ``name`` is the stable finding type.
+
+    ``validator`` (Phase 1d, optional) is a pure checksum callable applied
+    to the matched text only, after the regex matches. A finding is emitted
+    only when it returns True; ``None`` (every Phase 1a pattern) means the
+    regex alone decides, byte-identical to the pre-1d behaviour. Validators
+    must never raise -- a malformed candidate is simply not a finding.
+    """
 
     name: str
     regex: re.Pattern[str]
+    validator: Callable[[str], bool] | None = None
 
 
-# Small, documented pattern list (Phase 1a). Keep it that way: each entry is
-# a shape a human reviewer can eyeball, not a scoring model.
+def _credit_card_checksum_ok(candidate: Any) -> bool:
+    """Luhn check over a ``CREDIT_CARD`` regex match (Phase 1d).
+
+    Separators (space/hyphen) are stripped first; the result must be
+    13-19 ASCII digits with a Luhn sum divisible by 10. Pure and total:
+    any malformed input (wrong type, non-digit residue, wrong length)
+    returns False rather than raising. No issuer-prefix gate is applied:
+    the regex shape + canonical grouping + Luhn is the documented gate
+    (a random digit string of the right length passes Luhn ~1 time in
+    10, which is why this type escalates but never forbids pre-consent
+    and only masks under the enforce+opt-in toggle).
+    """
+    try:
+        if not isinstance(candidate, str):
+            return False
+        digits = candidate.replace(" ", "").replace("-", "")
+        if not digits.isascii() or not digits.isdigit():
+            return False
+        if not 13 <= len(digits) <= 19:
+            return False
+        total = 0
+        for index, char in enumerate(reversed(digits)):
+            value = ord(char) - ord("0")
+            if index % 2 == 1:
+                value *= 2
+                if value > 9:
+                    value -= 9
+            total += value
+        return total % 10 == 0
+    except Exception:
+        return False
+
+
+def _iban_checksum_ok(candidate: Any) -> bool:
+    """ISO 13616 mod-97 check over an ``IBAN`` regex match (Phase 1d).
+
+    The value is normalised by removing spaces and upper-casing (the
+    scanner regex is uppercase-only, so lower-case IBANs never reach
+    this validator through the scanner -- see the Phase 1d docstring
+    note; upper-casing here keeps the validator correct standalone).
+    Total length must be 15-34. No per-country length table is applied,
+    deliberately: country lengths change and an incomplete table would
+    false-negative valid IBANs, while mod-97 == 1 over the rearranged
+    value plus the length bounds and the ``[A-Z]{2}[0-9]{2}`` shape is
+    already a ~1-in-97 gate on shape-matching candidates. Pure and
+    total: any malformed input returns False rather than raising.
+    """
+    try:
+        if not isinstance(candidate, str):
+            return False
+        compact = candidate.replace(" ", "").upper()
+        if not 15 <= len(compact) <= 34:
+            return False
+        if re.fullmatch(r"[A-Z]{2}[0-9]{2}[A-Z0-9]+", compact) is None:
+            return False
+        rearranged = compact[4:] + compact[:4]
+        remainder = 0
+        for char in rearranged:
+            if "0" <= char <= "9":
+                remainder = (remainder * 10 + (ord(char) - ord("0"))) % 97
+            else:
+                # Letters map A=10 .. Z=35 (two decimal digits).
+                remainder = (remainder * 100 + (ord(char) - ord("A") + 10)) % 97
+        return remainder == 1
+    except Exception:
+        return False
+
+
+# Small, documented pattern list (Phase 1a, extended in Phase 1d). Keep it
+# that way: each entry is a shape a human reviewer can eyeball, not a
+# scoring model.
 PATTERNS: tuple[SecretPattern, ...] = (
     # AWS access key id: the literal AKIA prefix plus 16 upper-case/digit
     # characters (20 chars total).
@@ -212,12 +318,38 @@ PATTERNS: tuple[SecretPattern, ...] = (
             r"""(?i)\b(?:api[_-]?key|secret|password|token)\b\s*[:=]\s*(?:"[^"]+"|'[^']+')"""
         ),
     ),
+    # Payment card number (Phase 1d): canonical 4-4-4-4 grouping with one
+    # consistent separator (space or hyphen, via the back-reference), or
+    # an ungrouped run of 13-19 digits, word-bounded so a longer digit
+    # string cannot match by prefix. The Luhn validator is the real
+    # gate; mixed-separator and Amex-style 4-6-5 groupings deliberately
+    # do not match (ungrouped Amex numbers still can).
+    SecretPattern(
+        "CREDIT_CARD",
+        re.compile(r"\b(?:[0-9]{4}([ -])[0-9]{4}\1[0-9]{4}\1[0-9]{4}|[0-9]{13,19})\b"),
+        validator=_credit_card_checksum_ok,
+    ),
+    # IBAN (Phase 1d): two upper-case country letters, two check digits,
+    # then up to seven groups of 1-4 upper-case alphanumerics (each
+    # optionally preceded by one space, as in printed IBANs) plus a
+    # 0-2 character tail -- 34 normalised characters at most. The
+    # mod-97 validator (length 15-34, remainder 1) is the real gate.
+    # Upper-case only: a lower-case IBAN does not match.
+    SecretPattern(
+        "IBAN",
+        re.compile(r"\b[A-Z]{2}[0-9]{2}(?:[ ]?[A-Z0-9]{1,4}){1,7}[A-Z0-9]{0,2}\b"),
+        validator=_iban_checksum_ok,
+    ),
 )
 
 # Finding types that forbid (rather than escalate) in enforce mode. These
 # two shapes are unambiguous live credentials; a JWT or a generic
 # assignment can be a fixture/example, so in enforce mode they still only
-# escalate (the stricter-only combine in the gateway).
+# escalate (the stricter-only combine in the gateway). Phase 1d payment
+# types (CREDIT_CARD, IBAN) are deliberately NOT here either: a
+# checksum-valid PAN/IBAN can be a published test number or the
+# legitimate payload of a payment tool, so they escalate in
+# advisory/enforce composition but never forbid pre-consent.
 HIGH_CONFIDENCE_TYPES = frozenset({"AWS_ACCESS_KEY_ID", "PRIVATE_KEY_BLOCK"})
 
 # Finding types whose matched spans Phase 1b masking replaces. JWT is
@@ -227,13 +359,68 @@ HIGH_CONFIDENCE_TYPES = frozenset({"AWS_ACCESS_KEY_ID", "PRIVATE_KEY_BLOCK"})
 # never be redacted (rewriting ``password = "…"`` would corrupt
 # legitimate structured config; the assignment still escalates/forbids
 # through the usual verdict composition, it just is not masked).
-MASKABLE_TYPES = frozenset({"AWS_ACCESS_KEY_ID", "PRIVATE_KEY_BLOCK", "JWT"})
+# CREDIT_CARD/IBAN (Phase 1d) are maskable on the same reasoning: the
+# regex span is exact and the checksum validator has already vetted
+# the candidate. Operator consequence, deliberate: in enforce mode with
+# masking opted in, a payment-processing tool's PAN/IBAN arguments (and,
+# via the relay, PAN/IBAN-bearing results) are replaced with
+# ``[REDACTED:<TYPE>]`` before dispatch. That is the opt-in consequence
+# of turning masking on; with masking off they escalate like JWT.
+MASKABLE_TYPES = frozenset(
+    {"AWS_ACCESS_KEY_ID", "PRIVATE_KEY_BLOCK", "JWT", "CREDIT_CARD", "IBAN"}
+)
 
 # Single source of truth: masking substitution reuses the very regexes
 # the scanner searches with, derived from PATTERNS above -- never a
 # second copy of the shapes. Pinned by test (masked output rescans
 # clean for the masked types, and this map is PATTERNS by identity).
 _PATTERN_BY_NAME: dict[str, re.Pattern[str]] = {p.name: p.regex for p in PATTERNS}
+_PATTERN_OBJ_BY_NAME: dict[str, SecretPattern] = {p.name: p for p in PATTERNS}
+
+
+def _validator_accepts(pattern: SecretPattern, candidate: str) -> bool:
+    """True when ``pattern`` fires on ``candidate``: no validator, or the
+    checksum validator accepts the matched text. A validator that raises
+    (it must not, by contract) is treated as a rejection, never a crash
+    and never a finding."""
+    if pattern.validator is None:
+        return True
+    try:
+        return bool(pattern.validator(candidate))
+    except Exception:
+        return False
+
+
+def _pattern_matches(pattern: SecretPattern, text: str) -> bool:
+    """Scanner predicate: regex first, then the optional validator.
+
+    Patterns without a validator keep the plain ``search`` behaviour.
+    Validated patterns iterate every regex candidate in the string, so
+    an invalid near-miss earlier in the string cannot hide a valid
+    candidate later in the same string."""
+    if pattern.validator is None:
+        return pattern.regex.search(text) is not None
+    return any(
+        _validator_accepts(pattern, match.group(0))
+        for match in pattern.regex.finditer(text)
+    )
+
+
+def _mask_pattern_spans(text: str, pattern: SecretPattern) -> str:
+    """Replace ``pattern`` spans in ``text`` with ``[REDACTED:<NAME>]``.
+
+    Exactly the regex span is replaced. For validated patterns only
+    validator-passing matches are replaced -- a Luhn/mod-97-invalid
+    candidate at the same path is left untouched, so masking never
+    rewrites a value the scanner did not report. Patterns without a
+    validator replace every regex match, as before Phase 1d."""
+    replacement = f"[REDACTED:{pattern.name}]"
+    if pattern.validator is None:
+        return pattern.regex.sub(lambda _m: replacement, text)
+    return pattern.regex.sub(
+        lambda m: replacement if _validator_accepts(pattern, m.group(0)) else m.group(0),
+        text,
+    )
 
 _SEVERITY = {"compliant": 0, "escalate": 1, "forbidden": 2}
 _BY_SEVERITY = {v: k for k, v in _SEVERITY.items()}
@@ -340,6 +527,8 @@ def scan_arguments(arguments: Any) -> list[dict[str, Any]]:
 
     One finding per (pattern, arg_path): the receipt records that a shape
     was present at a path, never how many times or what it matched.
+    For validated patterns (Phase 1d) a shape counts only when its
+    checksum validator accepts a regex match in the string.
     """
     findings: list[dict[str, Any]] = []
     seen: set[tuple[str, str]] = set()
@@ -347,7 +536,7 @@ def scan_arguments(arguments: Any) -> list[dict[str, Any]]:
         for pattern in PATTERNS:
             if (pattern.name, path) in seen:
                 continue
-            if pattern.regex.search(text):
+            if _pattern_matches(pattern, text):
                 seen.add((pattern.name, path))
                 findings.append(
                     {"type": pattern.name, "arg_path": path, "score_milli": SCORE_MILLI}
@@ -366,7 +555,10 @@ def mask_arguments(
     span matched by that pattern's regex -- the *same* regex object the
     scanner searches with (``_PATTERN_BY_NAME``, derived from
     ``PATTERNS``) -- in the string at the finding's ``arg_path`` is
-    replaced with ``[REDACTED:<TYPE>]``. ``GENERIC_SECRET_ASSIGNMENT``
+    replaced with ``[REDACTED:<TYPE>]``. For validated patterns
+    (``CREDIT_CARD``, ``IBAN``) only validator-passing matches are
+    replaced, exactly their regex spans; checksum-invalid candidates
+    are left untouched. ``GENERIC_SECRET_ASSIGNMENT``
     findings are deliberately ignored (see ``MASKABLE_TYPES``): masking
     a whole ``key = "…"`` assignment would corrupt legitimate
     structured config. Malformed/unknown findings are skipped.
@@ -402,8 +594,7 @@ def mask_arguments(
         if isinstance(value, str):
             masked_text = value
             for ftype in sorted(wanted.get(path, ())):
-                pattern = _PATTERN_BY_NAME[ftype]
-                new_text = pattern.sub(lambda _m, t=ftype: f"[REDACTED:{t}]", masked_text)
+                new_text = _mask_pattern_spans(masked_text, _PATTERN_OBJ_BY_NAME[ftype])
                 if new_text != masked_text:
                     replaced.add((ftype, path))
                     masked_text = new_text
@@ -468,7 +659,7 @@ def scan_response_text(text: Any) -> list[dict[str, Any]]:
         for pattern in PATTERNS:
             if (pattern.name, path) in seen:
                 continue
-            if pattern.regex.search(string):
+            if _pattern_matches(pattern, string):
                 seen.add((pattern.name, path))
                 findings.append(
                     {"type": pattern.name, "response_path": path, "score_milli": SCORE_MILLI}
@@ -488,7 +679,9 @@ def mask_response_text(
     the *same* regex object the scanner searches with
     (``_PATTERN_BY_NAME``, derived from ``PATTERNS``) -- in the string at
     the finding's ``response_path`` (``arg_path`` accepted as an alias) is
-    replaced with ``[REDACTED:<TYPE>]``. ``GENERIC_SECRET_ASSIGNMENT``
+    replaced with ``[REDACTED:<TYPE>]``; for validated patterns
+    (``CREDIT_CARD``, ``IBAN``) only validator-passing matches are
+    replaced. ``GENERIC_SECRET_ASSIGNMENT``
     findings are deliberately ignored: reported, never masked. Malformed
     or unknown findings are skipped. Non-string leaves are copied
     untouched and the input is never mutated.
@@ -527,8 +720,7 @@ def mask_response_text(
     if isinstance(text, str):
         masked_text = text
         for ftype in sorted(bare_types):
-            pattern = _PATTERN_BY_NAME[ftype]
-            new_text = pattern.sub(lambda _m, t=ftype: f"[REDACTED:{t}]", masked_text)
+            new_text = _mask_pattern_spans(masked_text, _PATTERN_OBJ_BY_NAME[ftype])
             if new_text != masked_text:
                 replaced.add((ftype, bare_paths.get(ftype, "result")))
                 masked_text = new_text
@@ -546,8 +738,7 @@ def mask_response_text(
         if isinstance(value, str):
             masked_str = value
             for ftype in sorted(wanted.get(path, ())):
-                pattern = _PATTERN_BY_NAME[ftype]
-                new_str = pattern.sub(lambda _m, t=ftype: f"[REDACTED:{t}]", masked_str)
+                new_str = _mask_pattern_spans(masked_str, _PATTERN_OBJ_BY_NAME[ftype])
                 if new_str != masked_str:
                     replaced.add((ftype, path))
                     masked_str = new_str
