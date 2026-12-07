@@ -52,6 +52,59 @@ masking actually replaced something, and carries types/paths only --
 never original values. With masking off/unset the arguments, digests
 and record shape are byte-identical to Phase 1a.
 
+Response scanning (Phase 1c, pure core only -- NOT wired): the egress
+complement of 1a/1b. ``scan_response_text`` walks string values in a tool
+result / JSON-RPC response reusing the SAME ``PATTERNS`` table (never a
+second copy), but reports ``response_path`` instead of ``arg_path``.
+``mask_response_text`` mirrors ``mask_arguments``: deep copy, span
+replacement with ``[REDACTED:<TYPE>]`` for ``MASKABLE_TYPES`` only,
+``GENERIC_SECRET_ASSIGNMENT`` reported but never masked, non-string
+leaves untouched, capped at ``MAX_FINDINGS``, input never mutated, and
+records carrying types/paths only. Root conventions mirror the shapes
+this codebase emits (``lokahi_ops.tool_result`` / ``jsonrpc_response``:
+result ``content`` blocks ``{"type": "text", "text": ...}`` plus
+``structuredContent``/``_meta``): a full envelope or ``{"result": ...}``
+fragment keeps its leading ``result.`` segment
+(``result.content[0].text``); a bare result dict/list is rooted at
+``result`` so paths read the same; a bare string is the result text
+itself (path ``result``).
+
+Feasibility, inspected not guessed: there is NO response interception
+seam in this gateway today, so 1c ships core only and the proxy loop is
+deliberately not restructured in this slice. ``mcp_stdio_proxy`` is a
+decision filter, not a forwarding proxy -- its module docstring states
+it "does not launch or relay to the tool server and does not inspect
+tool results"; ``intercept`` only decides a request and ``_record``
+returns ``forwarded_request`` to the caller, nothing dispatches to a
+host tool server or reads a reply; the stdio loop in ``main`` reads
+agent lines from ``sys.stdin``, calls ``lokahi_ops.decide``, and writes
+the decision envelope to ``sys.stdout``. ``lokahi_ops.tool_result``
+renders Lokahi's OWN decision as an MCP result; it is not an upstream
+tool result. ``_record`` is likewise a pre-dispatch decision recorder
+(fixed evidence allowlist in ``evidence_extra``) with no post-dispatch
+record path, so recording response findings would require a new ledger
+path -- a parallel ledger is not invented here.
+
+Future wiring, when the loop becomes a real bidirectional relay:
+(1) launch/supervise the host server and correlate its replies to the
+forwarded ``tools/call`` by JSON-RPC id; (2) hook AFTER parsing a host
+response and BEFORE writing its bytes to the agent: scan the ``result``
+subtree with ``scan_response_text`` and -- only in enforce mode with
+``LOKAHI_CONTENT_MASK`` on (validated exactly as in 1b) -- forward the
+``mask_response_text`` copy with ``jsonrpc``/``id``/framing preserved,
+otherwise forward the original bytes untouched (not a re-serialisation);
+(3) record types/``response_path``s only (capped like 1a, plus a digest
+of the scanned result via ``input_digest``) through a post-dispatch
+append on the existing hash-chained ledger -- e.g. extending
+``_record``'s evidence allowlist -- before the (possibly masked) bytes
+are forwarded, so record and forwarded bytes agree. Defaults stay
+record-only because a result can legitimately carry credential-shaped
+data an authorised tool was asked to return, and rewriting bytes by
+default would break clients that parse or hash ``content`` /
+``structuredContent``; generic assignments are config-like and are
+never masked (see 1b). Until that relay exists this core is pure: no
+gateway path calls it, and classifier-off behaviour is unchanged.
+
 Receipt hygiene (design doc section 3): a record carries the classifier
 name/version/profile, its verdict, finding *types* with arg paths and
 integer milli-scores, and a digest of the scanned arguments. Matched text
@@ -68,8 +121,9 @@ Scope limits, deliberate for 1a:
     opt-in and operates on a deep copy; with it off the host still
     executes the original bytes on a ``compliant`` verdict and findings
     only tighten the verdict.
-  * Tool results are Phase 2 and out of scope here -- the gateway is a
-    decision filter and never sees a result.
+  * Tool results: Phase 1c ships the pure response scanner/masker above
+    but does NOT wire it into the gateway -- the gateway is a decision
+    filter and never sees a result (see the Phase 1c note above).
 """
 from __future__ import annotations
 
@@ -365,6 +419,149 @@ def mask_arguments(
         for ftype, fpath in sorted(replaced, key=lambda pair: (pair[1], pair[0]))
     ]
     return masked_arguments, mask_record
+
+
+# Phase 1c pure core (response scanning). Top-level keys that mark a bare
+# MCP tool-result dict as opposed to a JSON-RPC envelope/fragment carrying
+# one under "result" (see `_response_root`).
+_MCP_RESULT_KEYS = frozenset({"content", "structuredContent", "isError", "_meta"})
+
+
+def _response_root(text: Any) -> str:
+    """Starting ``response_path`` for ``text`` (see module docstring).
+
+    A dict carrying ``result`` and none of the MCP result keys is an
+    envelope/fragment, so paths keep their leading ``result.`` segment
+    from an empty root. Everything else (bare MCP result dict/list, bare
+    string, any other leaf) is rooted at ``result``.
+    """
+    if isinstance(text, dict) and "result" in text and not (_MCP_RESULT_KEYS & text.keys()):
+        return ""
+    return "result"
+
+
+def scan_response_text(text: Any) -> list[dict[str, Any]]:
+    """All findings in a tool result/response, sorted by (response_path, type).
+
+    The egress complement of ``scan_arguments``: the SAME ``PATTERNS``
+    regex table (never a second copy) over every string *value* in
+    ``text`` -- a bare string, a bare MCP result (``content`` text blocks,
+    ``structuredContent``, ``_meta``; see ``lokahi_ops.tool_result``), a
+    ``{"result": ...}`` fragment, or a full JSON-RPC envelope -- with the
+    location reported as ``response_path`` (e.g. ``result.content[0].text``,
+    ``result.structuredContent.token``, bare text at ``result``) instead of
+    ``arg_path``. One finding per (pattern, response_path), like 1a, and
+    matched text is never included. Non-string leaves (and dict keys,
+    mirroring the 1a scope limits) are not scanned. Pure: nothing here is
+    wired into the gateway (see the Phase 1c module-docstring note).
+    """
+    findings: list[dict[str, Any]] = []
+    seen: set[tuple[str, str]] = set()
+    for path, string in _iter_strings(text, _response_root(text)):
+        for pattern in PATTERNS:
+            if (pattern.name, path) in seen:
+                continue
+            if pattern.regex.search(string):
+                seen.add((pattern.name, path))
+                findings.append(
+                    {"type": pattern.name, "response_path": path, "score_milli": SCORE_MILLI}
+                )
+    findings.sort(key=lambda f: (f["response_path"], f["type"]))
+    return findings
+
+
+def mask_response_text(
+    text: Any, findings: Iterable[dict[str, Any]] | None
+) -> tuple[Any, list[dict[str, Any]]]:
+    """Phase 1c masking (pure): deep-copy ``text`` with secret spans replaced.
+
+    Mirrors ``mask_arguments`` span rules exactly: for each finding
+    (capped at ``MAX_FINDINGS``) whose type is maskable
+    (``MASKABLE_TYPES``), every span matched by that pattern's regex --
+    the *same* regex object the scanner searches with
+    (``_PATTERN_BY_NAME``, derived from ``PATTERNS``) -- in the string at
+    the finding's ``response_path`` (``arg_path`` accepted as an alias) is
+    replaced with ``[REDACTED:<TYPE>]``. ``GENERIC_SECRET_ASSIGNMENT``
+    findings are deliberately ignored: reported, never masked. Malformed
+    or unknown findings are skipped. Non-string leaves are copied
+    untouched and the input is never mutated.
+
+    Bare-string convenience: when ``text`` itself is a string it is one
+    leaf, so maskable types in ``findings`` are applied regardless of the
+    path they were reported at (the caller may pass the text leaf extracted
+    from a nested result); the mask record then keeps the finding's
+    ``response_path`` (or ``result`` when it carries none).
+
+    Returns ``(masked_text, mask_record)`` where ``mask_record`` is a list
+    of ``{"type", "response_path"}`` dicts -- one per finding that
+    actually replaced at least one span -- sorted by (response_path, type)
+    like findings. It never contains matched text.
+    """
+    capped = ([] if findings is None else list(findings))[:MAX_FINDINGS]
+    wanted: dict[str, set[str]] = {}
+    bare_types: set[str] = set()
+    bare_paths: dict[str, str] = {}
+    for finding in capped:
+        if not isinstance(finding, dict):
+            continue
+        ftype = finding.get("type")
+        if ftype not in MASKABLE_TYPES:
+            continue
+        fpath = finding.get("response_path")
+        if not isinstance(fpath, str):
+            fpath = finding.get("arg_path")
+        bare_types.add(ftype)
+        if isinstance(fpath, str):
+            wanted.setdefault(fpath, set()).add(ftype)
+            bare_paths.setdefault(ftype, fpath)
+
+    replaced: set[tuple[str, str]] = set()
+
+    if isinstance(text, str):
+        masked_text = text
+        for ftype in sorted(bare_types):
+            pattern = _PATTERN_BY_NAME[ftype]
+            new_text = pattern.sub(lambda _m, t=ftype: f"[REDACTED:{t}]", masked_text)
+            if new_text != masked_text:
+                replaced.add((ftype, bare_paths.get(ftype, "result")))
+                masked_text = new_text
+        mask_record = [
+            {"type": ftype, "response_path": fpath}
+            for ftype, fpath in sorted(replaced, key=lambda pair: (pair[1], pair[0]))
+        ]
+        return masked_text, mask_record
+
+    def _walk(value: Any, path: str) -> Any:
+        # Path generation mirrors _iter_strings exactly (bare top-level
+        # keys, dotted nesting, bracketed list items) from the same root
+        # _response_root picked, so a finding's response_path lands on the
+        # same leaf the scanner reported.
+        if isinstance(value, str):
+            masked_str = value
+            for ftype in sorted(wanted.get(path, ())):
+                pattern = _PATTERN_BY_NAME[ftype]
+                new_str = pattern.sub(lambda _m, t=ftype: f"[REDACTED:{t}]", masked_str)
+                if new_str != masked_str:
+                    replaced.add((ftype, path))
+                    masked_str = new_str
+            return masked_str
+        if isinstance(value, dict):
+            return {
+                key: _walk(item, f"{key}" if not path else f"{path}.{key}")
+                for key, item in value.items()
+            }
+        if isinstance(value, list):
+            return [_walk(item, f"{path}[{index}]") for index, item in enumerate(value)]
+        if isinstance(value, tuple):
+            return tuple(_walk(item, f"{path}[{index}]") for index, item in enumerate(value))
+        return copy.deepcopy(value)
+
+    masked = _walk(text, _response_root(text))
+    mask_record = [
+        {"type": ftype, "response_path": fpath}
+        for ftype, fpath in sorted(replaced, key=lambda pair: (pair[1], pair[0]))
+    ]
+    return masked, mask_record
 
 
 def has_high_confidence(findings: Iterable[dict[str, Any]]) -> bool:
