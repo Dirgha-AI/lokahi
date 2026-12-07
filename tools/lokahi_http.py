@@ -37,12 +37,14 @@ import lokahi_authzen_console
 import lokahi_bundle
 import lokahi_dak
 import lokahi_decision_log_ui
+import lokahi_discovery
 import lokahi_ops
 import lokahi_receipt_viewer
 import lokahi_xacml
 
 DEFAULT_PATH = "/mcp"
 AUTHZEN_PATH = lokahi_authzen.AUTHZEN_PATH
+MANAGEMENT_STATUS_PATH = lokahi_discovery.MANAGEMENT_STATUS_PATH
 MAX_BODY_BYTES = 1 * 1024 * 1024
 
 
@@ -80,6 +82,10 @@ def make_handler(
     tool_executor=None,
     bundle_path=None,
     bundle_trusted_keys=None,
+    discovery_url=None,
+    discovery_trusted_keys=None,
+    discovery_poll_interval: float = 60.0,
+    discovery_fetcher=None,
 ):
     """Build a request handler class bound to one gateway.
 
@@ -143,6 +149,25 @@ def make_handler(
     (in path order) that is a DAK policy pack becomes the DAK pack under
     the usual `dak_mode` rules; a bundle policy that names DAK fields but
     does not validate as a pack refuses startup instead of being skipped.
+
+    Discovery (optional, off by default): `discovery_url` (a `file://` or
+    `http(s)://` control-plane URL serving a signed bundle tarball, see
+    `lokahi_discovery`) plus `discovery_trusted_keys` -- required whenever
+    the URL is set, or construction refuses. `discovery_poll_interval`
+    (seconds) and `discovery_fetcher` (injectable fetch for tests; the
+    default is the bounded stdlib fetcher) complete the configuration.
+    A verified fetched bundle swaps `gateway.bundle` -- and, when the DAK
+    pack came from a bundle rather than explicit configuration, the DAK
+    evaluator -- only on success; failures keep the last good bundle and
+    are recorded in the status surface. `GET /management/status` serves
+    that surface behind the same `_auth_consumer` check as the decision
+    log and receipt viewer, and answers 404 while discovery is not
+    configured. The poll thread is started by `build_server` (single-
+    flight, inside `DiscoveryClient`) and stopped by `server_close`;
+    a handler built by `make_handler` alone exposes the client as
+    `Handler.discovery_client` for the caller to start/stop. When
+    `bundle_path` is also configured, its verified bundle seeds the
+    client's active slot.
     """
     tokens = set(bearer_tokens or [])
     decision_lock = threading.Lock()
@@ -167,6 +192,34 @@ def make_handler(
                 f"tool_executor cannot be bound to the gateway: {exc}"
             ) from exc
 
+    def _bundle_dak_pack(loaded):
+        """First verified bundle policy that is a DAK pack, or None.
+
+        A policy naming DAK pack fields but not validating as a pack is a
+        refusal (HttpTransportError), never a skip -- at startup that stops
+        the server, and during discovery it aborts the swap.
+        """
+        for policy_path in sorted(loaded.policies):
+            payload = loaded.policies[policy_path]
+            if not isinstance(payload, dict):
+                continue
+            looks_like_pack = bool(payload.keys() & {"pack_id", "tool_class_map"})
+            try:
+                return lokahi_dak.PolicyPack.from_dict(payload)
+            except (ValueError, TypeError) as exc:
+                if looks_like_pack:
+                    raise HttpTransportError(
+                        f"bundle policy {policy_path} names DAK pack fields but "
+                        f"does not validate as a pack: {exc}"
+                    ) from exc
+                continue
+        return None
+
+    # Whether DAK was configured explicitly (vs adopted from a bundle);
+    # captured before the bundle block below may adopt a pack. Discovery
+    # swaps may only replace a bundle-derived evaluator.
+    dak_externally_configured = dak_pack is not None or dak_evaluator is not None
+
     # -- signed policy bundle wiring (inactive unless configured) -------
     bundle_obj = None
     if bundle_path is not None:
@@ -186,21 +239,9 @@ def make_handler(
                 f"verified policy bundle cannot be bound to the gateway: {exc}"
             ) from exc
         if dak_pack is None and dak_evaluator is None:
-            for policy_path in sorted(bundle_obj.policies):
-                payload = bundle_obj.policies[policy_path]
-                if not isinstance(payload, dict):
-                    continue
-                looks_like_pack = bool(payload.keys() & {"pack_id", "tool_class_map"})
-                try:
-                    dak_pack = lokahi_dak.PolicyPack.from_dict(payload)
-                except (ValueError, TypeError) as exc:
-                    if looks_like_pack:
-                        raise HttpTransportError(
-                            f"bundle policy {policy_path} names DAK pack fields but "
-                            f"does not validate as a pack: {exc}"
-                        ) from exc
-                    continue
-                break
+            adopted_pack = _bundle_dak_pack(bundle_obj)
+            if adopted_pack is not None:
+                dak_pack = adopted_pack
 
     # -- DAK hook wiring (inactive unless configured) -------------------
     if dak_mode not in ("off", "shadow", "enforce"):
@@ -227,6 +268,59 @@ def make_handler(
     dak_pack_obj = getattr(dak_active, "pack", None) or dak_pack
     if dak_fact_resolver is not None and not callable(dak_fact_resolver):
         raise HttpTransportError("dak_fact_resolver must be callable")
+
+    # -- discovery wiring (inactive unless configured) -------------------
+    # The poll thread itself is single-flight (DiscoveryClient.check_once);
+    # build_server starts it and stops it on server_close. The apply hook
+    # runs before the client commits a candidate: it validates and builds
+    # everything first, then mutates gateway/dak state under decision_lock,
+    # so a refusal mid-hook leaves the old bundle and evaluator in place.
+    discovery_client = None
+    if discovery_url is not None:
+        if not discovery_trusted_keys:
+            raise HttpTransportError(
+                "discovery_trusted_keys is required when discovery_url is configured; "
+                "refusing to poll for unverified policy bundles"
+            )
+
+        def _apply_discovery_bundle(loaded) -> None:
+            nonlocal dak_active, dak_enforce, dak_pack_obj
+            new_pack = None
+            built_evaluator = None
+            if not dak_externally_configured:
+                new_pack = _bundle_dak_pack(loaded)
+                if new_pack is not None:
+                    issuer = None
+                    if dak_hmac_key is not None or dak_signer is not None:
+                        if dak_hmac_key is None:
+                            raise HttpTransportError(
+                                "dak_hmac_key is required when a dak_signer is configured "
+                                "(receipts commit redacted args under a keyed HMAC)"
+                            )
+                        issuer = lokahi_dak.ReceiptIssuer(
+                            hmac_key=dak_hmac_key, signer=dak_signer, key_id=dak_key_id
+                        )
+                    built_evaluator = lokahi_dak.DAKEvaluator(
+                        new_pack, shadow=dak_mode != "enforce", issuer=issuer
+                    )
+            with decision_lock:
+                gateway.bundle = loaded  # type: ignore[attr-defined]
+                if not dak_externally_configured:
+                    dak_active = built_evaluator
+                    dak_pack_obj = new_pack
+                    dak_enforce = dak_mode == "enforce" and built_evaluator is not None
+
+        try:
+            discovery_client = lokahi_discovery.DiscoveryClient(
+                discovery_url,
+                discovery_trusted_keys,
+                poll_interval=discovery_poll_interval,
+                fetcher=discovery_fetcher,
+                initial_bundle=bundle_obj,
+                apply_bundle=_apply_discovery_bundle,
+            )
+        except lokahi_discovery.DiscoveryError as exc:
+            raise HttpTransportError(f"discovery configuration refused: {exc}") from exc
 
     def _dak_evaluate(message, consumer, decision):
         """Evaluate DAK for a tools/call; None when inactive or not a tool call."""
@@ -654,6 +748,23 @@ def make_handler(
                     return
                 self._send(200, page.encode("utf-8"), "text/html; charset=utf-8")
                 return
+            if self.path.split("?", 1)[0] == MANAGEMENT_STATUS_PATH:
+                if discovery_client is None:
+                    self._json(404, {"error": "discovery_not_configured"})
+                    return
+                _consumer, auth_headers, auth_error, auth_status = self._auth_consumer()
+                if auth_status is not None:
+                    self._json(auth_status, auth_error or {"error": "unauthorized"},
+                               extra_headers=auth_headers)
+                    return
+                try:
+                    body = lokahi_discovery.management_status(discovery_client)
+                except Exception:  # noqa: BLE001 - a broken status surface is a 500, never a fake status
+                    bump("errors")
+                    self._json(500, {"error": "management_status_unavailable"})
+                    return
+                self._json(200, body)
+                return
             if receipt_viewer_enabled and self.path.split("?", 1)[0] == lokahi_receipt_viewer.RECEIPT_VIEWER_PATH:
                 _consumer, auth_headers, auth_error, auth_status = self._auth_consumer()
                 if auth_status is not None:
@@ -891,6 +1002,9 @@ def make_handler(
             else:
                 self._send(200, _json_bytes(result))
 
+    # Reachable for lifecycle management (build_server starts/stops it;
+    # direct make_handler callers may start/stop it themselves).
+    Handler.discovery_client = discovery_client  # type: ignore[attr-defined]
     return Handler
 
 
@@ -922,8 +1036,16 @@ def build_server(
     tool_executor=None,
     bundle_path=None,
     bundle_trusted_keys=None,
+    discovery_url=None,
+    discovery_trusted_keys=None,
+    discovery_poll_interval: float = 60.0,
+    discovery_fetcher=None,
 ) -> ThreadingHTTPServer:
-    """Create (but do not start) a Streamable HTTP server for `gateway`."""
+    """Create (but do not start) a Streamable HTTP server for `gateway`.
+
+    When discovery is configured, its poll thread starts here and is
+    stopped by `server_close()`; the client is also `server.discovery_client`.
+    """
     if not isinstance(port, int) or not (0 <= port < 65536):
         raise HttpTransportError(f"invalid port: {port!r}")
     handler = make_handler(
@@ -951,9 +1073,26 @@ def build_server(
         tool_executor=tool_executor,
         bundle_path=bundle_path,
         bundle_trusted_keys=bundle_trusted_keys,
+        discovery_url=discovery_url,
+        discovery_trusted_keys=discovery_trusted_keys,
+        discovery_poll_interval=discovery_poll_interval,
+        discovery_fetcher=discovery_fetcher,
     )
     server = ThreadingHTTPServer((host, port), handler)
     server.daemon_threads = True
+    client = getattr(handler, "discovery_client", None)
+    server.discovery_client = client  # type: ignore[attr-defined]
+    if client is not None:
+        client.start()
+        _orig_close = server.server_close
+
+        def _close_with_discovery(_orig=_orig_close, _client=client) -> None:
+            try:
+                _client.stop()
+            finally:
+                _orig()
+
+        server.server_close = _close_with_discovery  # type: ignore[method-assign]
     return server
 
 
@@ -985,8 +1124,14 @@ def serve(
     tool_executor=None,
     bundle_path=None,
     bundle_trusted_keys=None,
+    discovery_url=None,
+    discovery_trusted_keys=None,
+    discovery_poll_interval: float = 60.0,
+    discovery_fetcher=None,
 ) -> None:
-    """Run until interrupted."""
+    """Run until interrupted. Discovery, when configured, polls for the
+    life of the server and stops with it (via `build_server`'s close hook).
+    """
     server = build_server(
         gateway,
         host,
@@ -1014,6 +1159,10 @@ def serve(
         tool_executor=tool_executor,
         bundle_path=bundle_path,
         bundle_trusted_keys=bundle_trusted_keys,
+        discovery_url=discovery_url,
+        discovery_trusted_keys=discovery_trusted_keys,
+        discovery_poll_interval=discovery_poll_interval,
+        discovery_fetcher=discovery_fetcher,
     )
     try:
         print(f"lokahi: listening on http://{host}:{port}{path}", flush=True)
