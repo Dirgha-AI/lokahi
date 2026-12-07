@@ -29,6 +29,7 @@ import json
 import os
 import threading
 import time
+from collections.abc import Mapping
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from typing import Any, Optional
 
@@ -40,11 +41,13 @@ import lokahi_decision_log
 import lokahi_decision_log_ui
 import lokahi_discovery
 import lokahi_ops
+import lokahi_planner
 import lokahi_receipt_viewer
 import lokahi_xacml
 
 DEFAULT_PATH = "/mcp"
 AUTHZEN_PATH = lokahi_authzen.AUTHZEN_PATH
+PLANNER_PATH = lokahi_planner.PLAN_PATH
 MANAGEMENT_STATUS_PATH = lokahi_discovery.MANAGEMENT_STATUS_PATH
 MAX_BODY_BYTES = 1 * 1024 * 1024
 
@@ -93,6 +96,8 @@ def make_handler(
     decision_log_max_files: int = 3,
     decision_log_mask_keys=None,
     decision_logger=None,
+    planner_ir=None,
+    planner_enabled: bool = True,
 ):
     """Build a request handler class bound to one gateway.
 
@@ -192,8 +197,28 @@ def make_handler(
     and never changes a verdict or a response. The logger is reachable as
     `Handler.decision_logger` (and `server.decision_logger` via
     `build_server`); it is ``None`` while streaming is not configured.
+
+    Query planning (optional, off unless configured): supply
+    `planner_ir` (canonical Lokahi rule IR, see
+    `lokahi_policy_frontends`) to serve `POST /access/v1/plan-resources`
+    (see `lokahi_planner`): an AuthZEN-shaped plan query -- subject,
+    action name, resource type, optional context -- answered with a
+    filter plan document (``kind``/``filter``/``residual``) equivalent to
+    per-resource evaluation, or a ``requires_evaluation`` residual the
+    caller must resolve by evaluating each resource. The route is behind
+    the same PEP authentication as the AuthZEN evaluation route, is
+    never decision-logged (a plan is not a decision), and answers 404
+    unless both `planner_ir` is supplied and `planner_enabled` is true.
+    A non-object `planner_ir` refuses construction.
     """
     tokens = set(bearer_tokens or [])
+    # Query planning (optional): active only with IR configured in.
+    if planner_ir is not None and not isinstance(planner_ir, Mapping):
+        raise HttpTransportError(
+            "planner_ir must be a lokahi-rule-ir mapping (see "
+            "lokahi_policy_frontends) or None"
+        )
+    planner_active = planner_enabled and planner_ir is not None
     decision_lock = threading.Lock()
     started_at = time.time()
     stats = {"requests": 0, "decisions": 0, "refusals": 0, "errors": 0, "auth_failures": 0}
@@ -1075,12 +1100,130 @@ def make_handler(
             headers = {"X-Request-ID": request_id} if request_id is not None else None
             self._json(200, response, extra_headers=headers)
 
+        def _handle_plan_resources(self) -> None:
+            """Serve query planning over configured IR (lokahi_planner).
+
+            AuthZEN-shaped request (subject / action.name / resource.type,
+            optional context; a shortcut principal/action/resource_type
+            shape is also accepted -- see lokahi_planner.parse_plan_request).
+            The response is a plan document, not an AuthZEN decision: a
+            ``requires_evaluation`` residual still answers 200 with its
+            marker, so callers must branch on ``kind``. Fail-closed on
+            every transport/planner error; never decision-logged (a plan
+            is not a decision) and never touches the gateway.
+            """
+            bump("requests")
+            _pep_consumer, auth_headers, auth_error, auth_status = self._auth_consumer()
+            if auth_status is not None:
+                self._json(auth_status, auth_error or {"error": "unauthorized"}, extra_headers=auth_headers)
+                return
+
+            try:
+                request_id = lokahi_authzen.validate_request_id(self.headers.get("X-Request-ID"))
+            except lokahi_authzen.AuthZENError as exc:
+                self._json(400, {"error": "invalid_request", "detail": str(exc)})
+                return
+            rid_headers = {"X-Request-ID": request_id} if request_id is not None else None
+
+            content_type = self.headers.get("Content-Type", "").split(";", 1)[0].strip().lower()
+            if content_type != "application/json":
+                self._json(415, {"error": "unsupported_media_type", "detail": "application/json required"},
+                           extra_headers=rid_headers)
+                return
+
+            length_header = self.headers.get("Content-Length")
+            if length_header is None:
+                self._json(411, {"error": "length_required"}, extra_headers=rid_headers)
+                return
+            try:
+                length = int(length_header)
+            except ValueError:
+                self._json(400, {"error": "bad_length"}, extra_headers=rid_headers)
+                return
+            if length <= 0:
+                self._json(400, {"error": "empty_body"}, extra_headers=rid_headers)
+                return
+            if length > MAX_BODY_BYTES:
+                self._json(413, {"error": "body_too_large", "limit": MAX_BODY_BYTES},
+                           extra_headers=rid_headers)
+                return
+
+            raw = self.rfile.read(length)
+            try:
+                payload = json.loads(raw.decode("utf-8"))
+            except (UnicodeDecodeError, ValueError, RecursionError):
+                self._json(400, {"error": "invalid_json"}, extra_headers=rid_headers)
+                return
+
+            _stack = [(payload, 0)]
+            _too_deep = False
+            while _stack:
+                _node, _d = _stack.pop()
+                if _d > 100:
+                    _too_deep = True
+                    break
+                if isinstance(_node, dict):
+                    _stack.extend((v, _d + 1) for v in _node.values())
+                elif isinstance(_node, list):
+                    _stack.extend((v, _d + 1) for v in _node)
+            if _too_deep:
+                self._json(400, {"error": "invalid_json"}, extra_headers=rid_headers)
+                return
+
+            try:
+                plan_request = lokahi_planner.parse_plan_request(payload)
+            except lokahi_planner.PlannerError as exc:
+                self._json(400, {"error": "invalid_request", "detail": str(exc)},
+                           extra_headers=rid_headers)
+                return
+
+            try:
+                plan = lokahi_planner.plan_resources(
+                    planner_ir,
+                    principal=plan_request.principal,
+                    resource_type=plan_request.resource_type,
+                    action=plan_request.action,
+                    context=plan_request.context,
+                )
+                body = plan.to_json()
+            except Exception:  # noqa: BLE001 - planning errors fail closed
+                bump("errors")
+                self._json(
+                    500,
+                    {
+                        "kind": "requires_evaluation",
+                        "filter": {
+                            "op": "requires_evaluation",
+                            "reason": "planner_failure",
+                            "detail": "planner failed; fall back to per-resource evaluation",
+                        },
+                        "residual": {
+                            "op": "requires_evaluation",
+                            "reason": "planner_failure",
+                            "detail": "planner failed; fall back to per-resource evaluation",
+                        },
+                        "requires_evaluation": True,
+                        "decision": False,
+                    },
+                    extra_headers=rid_headers,
+                )
+                return
+
+            if plan_request.subject_id is not None:
+                body["context"] = {"consumer": plan_request.subject_id}
+            if request_id is not None:
+                body.setdefault("context", {})["request_id"] = request_id
+            self._json(200, body, extra_headers=rid_headers)
+
         def do_POST(self) -> None:  # noqa: N802
             if self.path.startswith("/approve"):
                 self._handle_approve()
                 return
             if self.path == AUTHZEN_PATH:
                 self._handle_authzen()
+                return
+            if planner_active and self.path == PLANNER_PATH:
+                self._handle_plan_resources()
                 return
             if receipt_viewer_enabled and self.path.split("?", 1)[0] == lokahi_receipt_viewer.RECEIPT_VIEWER_PATH:
                 self._handle_receipt_viewer_post()
@@ -1202,6 +1345,8 @@ def make_handler(
     # owns the sink's lifecycle; the built-in file sink holds no open
     # handle between writes, so there is nothing to stop on close.
     Handler.decision_logger = decision_stream_logger  # type: ignore[attr-defined]
+    # Configured planner IR (None unless the plan route is active).
+    Handler.planner_ir = planner_ir if planner_active else None  # type: ignore[attr-defined]
     return Handler
 
 
@@ -1243,6 +1388,8 @@ def build_server(
     decision_log_max_files: int = 3,
     decision_log_mask_keys=None,
     decision_logger=None,
+    planner_ir=None,
+    planner_enabled: bool = True,
 ) -> ThreadingHTTPServer:
     """Create (but do not start) a Streamable HTTP server for `gateway`.
 
@@ -1288,6 +1435,8 @@ def build_server(
         decision_log_max_files=decision_log_max_files,
         decision_log_mask_keys=decision_log_mask_keys,
         decision_logger=decision_logger,
+        planner_ir=planner_ir,
+        planner_enabled=planner_enabled,
     )
     server = ThreadingHTTPServer((host, port), handler)
     server.daemon_threads = True
@@ -1346,6 +1495,8 @@ def serve(
     decision_log_max_files: int = 3,
     decision_log_mask_keys=None,
     decision_logger=None,
+    planner_ir=None,
+    planner_enabled: bool = True,
 ) -> None:
     """Run until interrupted. Discovery, when configured, polls for the
     life of the server and stops with it (via `build_server`'s close hook).
@@ -1387,6 +1538,8 @@ def serve(
         decision_log_max_files=decision_log_max_files,
         decision_log_mask_keys=decision_log_mask_keys,
         decision_logger=decision_logger,
+        planner_ir=planner_ir,
+        planner_enabled=planner_enabled,
     )
     try:
         print(f"lokahi: listening on http://{host}:{port}{path}", flush=True)
