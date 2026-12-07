@@ -42,6 +42,7 @@ import lokahi_decision_log_ui
 import lokahi_discovery
 import lokahi_ops
 import lokahi_planner
+import lokahi_policy_repository
 import lokahi_receipt_viewer
 import lokahi_xacml
 
@@ -98,6 +99,10 @@ def make_handler(
     decision_logger=None,
     planner_ir=None,
     planner_enabled: bool = True,
+    policy_repository=None,
+    policy_live_reload_interval: Optional[float] = None,
+    policy_live_reload_scanner=None,
+    policy_live_reload_clock=None,
 ):
     """Build a request handler class bound to one gateway.
 
@@ -210,6 +215,25 @@ def make_handler(
     never decision-logged (a plan is not a decision), and answers 404
     unless both `planner_ir` is supplied and `planner_enabled` is true.
     A non-object `planner_ir` refuses construction.
+
+    Policy repository (optional, off by default): supply
+    `policy_repository` (a `lokahi_policy_repository.PolicyRepository`)
+    as the static policy source instead of `bundle_path` -- configuring
+    both refuses construction, as they are alternative sources. When
+    neither DAK pack nor evaluator is configured explicitly, the first
+    repository policy (in id order) that is a DAK pack becomes the DAK
+    pack under the usual `dak_mode` rules, exactly as a bundle pack does.
+    `policy_live_reload_interval` (seconds; requires a repository)
+    starts a `PolicyLiveReloadWatcher` that reloads the repository on
+    source change -- only clean reloads swap the active revision, and a
+    clean reload re-derives the DAK evaluator from the new snapshot
+    (validate-first under the decision lock; a refusal keeps the last
+    good evaluator). `policy_live_reload_scanner` / `_clock` are the
+    watcher's injectable test seams. `GET /management/status` gains a
+    `policy_repository` block (current revision + watcher status) when
+    discovery is configured. `build_server` starts the watcher and
+    stops it on `server_close()`; `make_handler` alone exposes
+    `Handler.policy_live_reload_watcher` for the caller to start/stop.
     """
     tokens = set(bearer_tokens or [])
     # Query planning (optional): active only with IR configured in.
@@ -241,15 +265,15 @@ def make_handler(
                 f"tool_executor cannot be bound to the gateway: {exc}"
             ) from exc
 
-    def _bundle_dak_pack(loaded):
-        """First verified bundle policy that is a DAK pack, or None.
+    def _dak_pack_from_policies(policies, *, source_label: str):
+        """First policy (in id order) that is a DAK pack, or None.
 
         A policy naming DAK pack fields but not validating as a pack is a
         refusal (HttpTransportError), never a skip -- at startup that stops
-        the server, and during discovery it aborts the swap.
+        the server, and during discovery/live-reload it aborts the swap.
         """
-        for policy_path in sorted(loaded.policies):
-            payload = loaded.policies[policy_path]
+        for policy_path in sorted(policies):
+            payload = policies[policy_path]
             if not isinstance(payload, dict):
                 continue
             looks_like_pack = bool(payload.keys() & {"pack_id", "tool_class_map"})
@@ -258,16 +282,36 @@ def make_handler(
             except (ValueError, TypeError) as exc:
                 if looks_like_pack:
                     raise HttpTransportError(
-                        f"bundle policy {policy_path} names DAK pack fields but "
+                        f"{source_label} policy {policy_path} names DAK pack fields but "
                         f"does not validate as a pack: {exc}"
                     ) from exc
                 continue
         return None
 
-    # Whether DAK was configured explicitly (vs adopted from a bundle);
-    # captured before the bundle block below may adopt a pack. Discovery
-    # swaps may only replace a bundle-derived evaluator.
+    def _bundle_dak_pack(loaded):
+        return _dak_pack_from_policies(loaded.policies, source_label="bundle")
+
+    def _evaluator_for_pack(pack):
+        """A DAK evaluator for `pack` under the configured mode/issuer."""
+        issuer = None
+        if dak_hmac_key is not None or dak_signer is not None:
+            if dak_hmac_key is None:
+                raise HttpTransportError(
+                    "dak_hmac_key is required when a dak_signer is configured "
+                    "(receipts commit redacted args under a keyed HMAC)"
+                )
+            issuer = lokahi_dak.ReceiptIssuer(
+                hmac_key=dak_hmac_key, signer=dak_signer, key_id=dak_key_id
+            )
+        return lokahi_dak.DAKEvaluator(pack, shadow=dak_mode != "enforce", issuer=issuer)
+
+    # Whether DAK was configured explicitly (vs adopted from a bundle or a
+    # policy repository); captured before the blocks below may adopt a
+    # pack. Discovery swaps may only replace a bundle-derived evaluator,
+    # and a configured repository manages its own evaluator via live reload.
     dak_externally_configured = dak_pack is not None or dak_evaluator is not None
+    dak_repository_managed = False
+    policy_live_reload_watcher = None
 
     # -- signed policy bundle wiring (inactive unless configured) -------
     bundle_obj = None
@@ -291,6 +335,73 @@ def make_handler(
             adopted_pack = _bundle_dak_pack(bundle_obj)
             if adopted_pack is not None:
                 dak_pack = adopted_pack
+
+    # -- policy repository wiring (inactive unless configured) ----------
+    # The repository is an alternative static policy source to
+    # `bundle_path`: exactly one source may be configured. Live reload is
+    # validate-first-then-mutate under decision_lock, like discovery's
+    # apply hook, so a refused adoption keeps the last good evaluator.
+    if policy_live_reload_interval is not None and policy_repository is None:
+        raise HttpTransportError(
+            "policy_live_reload_interval requires policy_repository; "
+            "live reload has no policy source to watch without one"
+        )
+    if policy_repository is not None:
+        if bundle_path is not None:
+            raise HttpTransportError(
+                "policy_repository and bundle_path are alternative policy "
+                "sources; configure exactly one"
+            )
+        if not isinstance(policy_repository, lokahi_policy_repository.PolicyRepository):
+            raise HttpTransportError(
+                "policy_repository must be a "
+                "lokahi_policy_repository.PolicyRepository"
+            )
+        try:
+            gateway.policy_repository = policy_repository  # type: ignore[attr-defined]
+        except Exception as exc:  # noqa: BLE001 - an unbindable repository must not silently drop
+            raise HttpTransportError(
+                f"policy repository cannot be bound to the gateway: {exc}"
+            ) from exc
+        dak_repository_managed = True
+        if dak_pack is None and dak_evaluator is None:
+            adopted_pack = _dak_pack_from_policies(
+                policy_repository.snapshot(), source_label="policy repository"
+            )
+            if adopted_pack is not None:
+                dak_pack = adopted_pack
+        if policy_live_reload_interval is not None:
+
+            def _apply_repository_reload(_report) -> None:
+                nonlocal dak_active, dak_enforce, dak_pack_obj
+                new_pack = None
+                built_evaluator = None
+                if not dak_externally_configured:
+                    new_pack = _dak_pack_from_policies(
+                        policy_repository.snapshot(),
+                        source_label="policy repository",
+                    )
+                    if new_pack is not None:
+                        built_evaluator = _evaluator_for_pack(new_pack)
+                with decision_lock:
+                    dak_active = built_evaluator
+                    dak_pack_obj = new_pack
+                    dak_enforce = dak_mode == "enforce" and built_evaluator is not None
+
+            try:
+                policy_live_reload_watcher = (
+                    lokahi_policy_repository.PolicyLiveReloadWatcher(
+                        policy_repository,
+                        poll_interval=policy_live_reload_interval,
+                        scanner=policy_live_reload_scanner,
+                        clock=policy_live_reload_clock,
+                        on_reload=_apply_repository_reload,
+                    )
+                )
+            except lokahi_policy_repository.RepositoryError as exc:
+                raise HttpTransportError(
+                    f"policy live-reload configuration refused: {exc}"
+                ) from exc
 
     # -- DAK hook wiring (inactive unless configured) -------------------
     if dak_mode not in ("off", "shadow", "enforce"):
@@ -336,25 +447,16 @@ def make_handler(
             nonlocal dak_active, dak_enforce, dak_pack_obj
             new_pack = None
             built_evaluator = None
-            if not dak_externally_configured:
+            # A configured policy repository manages the DAK evaluator
+            # (live reload), so a discovery bundle swap binds
+            # `gateway.bundle` only and never replaces that evaluator.
+            if not dak_externally_configured and not dak_repository_managed:
                 new_pack = _bundle_dak_pack(loaded)
                 if new_pack is not None:
-                    issuer = None
-                    if dak_hmac_key is not None or dak_signer is not None:
-                        if dak_hmac_key is None:
-                            raise HttpTransportError(
-                                "dak_hmac_key is required when a dak_signer is configured "
-                                "(receipts commit redacted args under a keyed HMAC)"
-                            )
-                        issuer = lokahi_dak.ReceiptIssuer(
-                            hmac_key=dak_hmac_key, signer=dak_signer, key_id=dak_key_id
-                        )
-                    built_evaluator = lokahi_dak.DAKEvaluator(
-                        new_pack, shadow=dak_mode != "enforce", issuer=issuer
-                    )
+                    built_evaluator = _evaluator_for_pack(new_pack)
             with decision_lock:
                 gateway.bundle = loaded  # type: ignore[attr-defined]
-                if not dak_externally_configured:
+                if not dak_externally_configured and not dak_repository_managed:
                     dak_active = built_evaluator
                     dak_pack_obj = new_pack
                     dak_enforce = dak_mode == "enforce" and built_evaluator is not None
@@ -929,6 +1031,15 @@ def make_handler(
                     return
                 try:
                     body = lokahi_discovery.management_status(discovery_client)
+                    if policy_repository is not None:
+                        repo_status = dict(policy_repository.status())
+                        repo_status["live_reload"] = (
+                            policy_live_reload_watcher.status()
+                            if policy_live_reload_watcher is not None
+                            else {"enabled": False}
+                        )
+                        body["policy_repository"] = repo_status
+                        body["policy_repository_revision"] = repo_status["revision"]
                 except Exception:  # noqa: BLE001 - a broken status surface is a 500, never a fake status
                     bump("errors")
                     self._json(500, {"error": "management_status_unavailable"})
@@ -1341,6 +1452,11 @@ def make_handler(
     # Reachable for lifecycle management (build_server starts/stops it;
     # direct make_handler callers may start/stop it themselves).
     Handler.discovery_client = discovery_client  # type: ignore[attr-defined]
+    # Policy repository + live-reload watcher (None while off by default).
+    # build_server starts/stops the watcher; direct make_handler callers
+    # may start/stop it themselves via Handler.policy_live_reload_watcher.
+    Handler.policy_repository = policy_repository  # type: ignore[attr-defined]
+    Handler.policy_live_reload_watcher = policy_live_reload_watcher  # type: ignore[attr-defined]
     # Decision-log streaming logger (None while off by default). The caller
     # owns the sink's lifecycle; the built-in file sink holds no open
     # handle between writes, so there is nothing to stop on close.
@@ -1390,13 +1506,20 @@ def build_server(
     decision_logger=None,
     planner_ir=None,
     planner_enabled: bool = True,
+    policy_repository=None,
+    policy_live_reload_interval: Optional[float] = None,
+    policy_live_reload_scanner=None,
+    policy_live_reload_clock=None,
 ) -> ThreadingHTTPServer:
     """Create (but do not start) a Streamable HTTP server for `gateway`.
 
     When discovery is configured, its poll thread starts here and is
     stopped by `server_close()`; the client is also `server.discovery_client`.
     When decision-log streaming is configured, `server.decision_logger`
-    is the logger (``None`` while off by default).
+    is the logger (``None`` while off by default). When policy live
+    reload is configured, its watcher likewise starts here, stops on
+    `server_close()`, and is `server.policy_live_reload_watcher`
+    (``None`` while off by default).
     """
     if not isinstance(port, int) or not (0 <= port < 65536):
         raise HttpTransportError(f"invalid port: {port!r}")
@@ -1437,23 +1560,37 @@ def build_server(
         decision_logger=decision_logger,
         planner_ir=planner_ir,
         planner_enabled=planner_enabled,
+        policy_repository=policy_repository,
+        policy_live_reload_interval=policy_live_reload_interval,
+        policy_live_reload_scanner=policy_live_reload_scanner,
+        policy_live_reload_clock=policy_live_reload_clock,
     )
     server = ThreadingHTTPServer((host, port), handler)
     server.daemon_threads = True
     client = getattr(handler, "discovery_client", None)
     server.discovery_client = client  # type: ignore[attr-defined]
     server.decision_logger = getattr(handler, "decision_logger", None)  # type: ignore[attr-defined]
+    server.policy_repository = getattr(handler, "policy_repository", None)  # type: ignore[attr-defined]
+    watcher = getattr(handler, "policy_live_reload_watcher", None)
+    server.policy_live_reload_watcher = watcher  # type: ignore[attr-defined]
+    closables = []
     if client is not None:
         client.start()
+        closables.append(client)
+    if watcher is not None:
+        watcher.start()
+        closables.append(watcher)
+    if closables:
         _orig_close = server.server_close
 
-        def _close_with_discovery(_orig=_orig_close, _client=client) -> None:
+        def _close_with_background(_orig=_orig_close, _closables=tuple(closables)) -> None:
             try:
-                _client.stop()
+                for _closable in _closables:
+                    _closable.stop()
             finally:
                 _orig()
 
-        server.server_close = _close_with_discovery  # type: ignore[method-assign]
+        server.server_close = _close_with_background  # type: ignore[method-assign]
     return server
 
 
@@ -1497,6 +1634,10 @@ def serve(
     decision_logger=None,
     planner_ir=None,
     planner_enabled: bool = True,
+    policy_repository=None,
+    policy_live_reload_interval: Optional[float] = None,
+    policy_live_reload_scanner=None,
+    policy_live_reload_clock=None,
 ) -> None:
     """Run until interrupted. Discovery, when configured, polls for the
     life of the server and stops with it (via `build_server`'s close hook).
@@ -1540,6 +1681,10 @@ def serve(
         decision_logger=decision_logger,
         planner_ir=planner_ir,
         planner_enabled=planner_enabled,
+        policy_repository=policy_repository,
+        policy_live_reload_interval=policy_live_reload_interval,
+        policy_live_reload_scanner=policy_live_reload_scanner,
+        policy_live_reload_clock=policy_live_reload_clock,
     )
     try:
         print(f"lokahi: listening on http://{host}:{port}{path}", flush=True)
