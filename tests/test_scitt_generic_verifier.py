@@ -343,6 +343,79 @@ class TestForeignCborVerifies(unittest.TestCase):
         self.assertEqual(report.origin, "foreign")
 
 
+class TestAlgConfusionRefused(unittest.TestCase):
+    """Regression (red-team blocker 1): the envelope ``alg`` is attacker
+    controlled, so it must never select the verification algorithm. An
+    HS256 envelope HMAC-signed with a trusted *raw Ed25519 public key*
+    must fail under that key -- public keys are public, so accepting it
+    would let anyone forge a statement. HMAC works only where the caller
+    configured an HMAC secret (shape, structured metadata, ``hmac_key=``).
+    """
+
+    RAW_ED_PUB = _ED_SIGNER.public_bytes() if _ED_AVAILABLE else bytes(range(100, 132))
+    ED_KID = "ed-kid"
+
+    def _hs256_cbor(self, key):
+        return build_cbor_cose(
+            foreign_statement(), alg=-5, kid=self.ED_KID,
+            sign=lambda data: hmac.new(key, data, hashlib.sha256).digest(),
+        )
+
+    def test_hs256_signed_with_raw_ed_pub_fails_under_trusted_ed_key(self):
+        env = self._hs256_cbor(self.RAW_ED_PUB)
+        report = generic.verify_generic_scitt_statement(
+            env, trusted_keys={self.ED_KID: self.RAW_ED_PUB}
+        )
+        self.assertFalse(report.ok, report.render())
+        self.assertFalse(report.signature_valid)
+        self.assertIsNone(report.verified_key_id)
+        self.assertEqual(report.origin, "unknown")
+        self.assertEqual(report.alg, "HS256")
+
+    def test_hs256_signed_with_hex64_ed_pub_fails_under_trusted_ed_hex_key(self):
+        if not _ED_AVAILABLE:
+            self.skipTest("cryptography (Ed25519) not available")
+        env = self._hs256_cbor(_ED_SIGNER.public_bytes())
+        report = generic.verify_generic_scitt_statement(
+            env, trusted_keys={self.ED_KID: _ED_PUB_HEX}
+        )
+        self.assertFalse(report.signature_valid, report.render())
+
+    def test_same_bytes_verify_when_explicitly_configured_as_hmac(self):
+        env = self._hs256_cbor(self.RAW_ED_PUB)
+        structured = generic.verify_generic_scitt_statement(
+            env, trusted_keys={self.ED_KID: {"alg": "HS256", "key": self.RAW_ED_PUB}}
+        )
+        self.assertTrue(structured.ok, structured.render())
+        as_hmac_key = generic.verify_generic_scitt_statement(
+            env, hmac_key=self.RAW_ED_PUB
+        )
+        self.assertTrue(as_hmac_key.ok, as_hmac_key.render())
+
+    def test_unknown_alg_never_falls_back_to_hmac(self):
+        env = build_cbor_cose(
+            foreign_statement(), alg=9999, kid=FOREIGN_CBOR_KID,
+            sign=lambda data: hmac.new(FOREIGN_CBOR_KEY, data, hashlib.sha256).digest(),
+        )
+        report = generic.verify_generic_scitt_statement(
+            env, trusted_keys={FOREIGN_CBOR_KID: FOREIGN_CBOR_KEY}
+        )
+        self.assertFalse(report.ok, report.render())
+        self.assertFalse(report.signature_valid)
+
+    def test_eddsa_envelope_under_plain_hmac_bytes_fails(self):
+        if not _ED_AVAILABLE:
+            self.skipTest("cryptography (Ed25519) not available")
+        env = build_cbor_cose(
+            foreign_statement(), alg=-8, kid=FOREIGN_CBOR_KID,
+            sign=lambda data: hmac.new(FOREIGN_CBOR_KEY, data, hashlib.sha256).digest(),
+        )
+        report = generic.verify_generic_scitt_statement(
+            env, trusted_keys={FOREIGN_CBOR_KID: FOREIGN_CBOR_KEY}
+        )
+        self.assertFalse(report.signature_valid, report.render())
+
+
 class TestMalformedRefusesCleanly(unittest.TestCase):
     def assert_refused(self, value, *, malformed=True):
         report = generic.verify_generic_scitt_statement(

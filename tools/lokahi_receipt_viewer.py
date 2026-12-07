@@ -148,12 +148,19 @@ def _finish(
         and result["signature_valid"]
         and not result["tamper_detected"]
     )
-    result["summary"] = " · ".join((
+    summary_parts = [
         "chain valid" if result["chain_valid"] else "chain invalid",
         "signature valid" if result["signature_valid"] else "signature invalid",
         "tampering detected" if result["tamper_detected"] else "no tampering detected",
         f"verdict {result['verdict']}",
-    ))
+    ]
+    if hard_failures:
+        # ``signature valid`` above speaks only for the signature: name the
+        # checks that actually failed so a valid signature is never read
+        # as an overall-valid bundle (``ok`` is False here).
+        failed = ", ".join(c["check"] for c in hard_failures)
+        summary_parts.append(f"failed checks: {failed}")
+    result["summary"] = " · ".join(summary_parts)
     return result
 
 

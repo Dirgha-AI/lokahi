@@ -119,6 +119,50 @@ def test_cedar_forbid_takes_precedence_over_permit():
     assert refused == "REFUSE"
 
 
+def test_missing_operand_plus_unconditional_permit_is_indeterminate_both_profiles():
+    # Regression (red-team blocker 2): a missing condition operand must
+    # fail closed (INDETERMINATE), never be skipped in favour of a later
+    # unconditional permit -- in both profiles.
+    source = (
+        'permit(principal, action == Action::"read_meter", resource)'
+        ' when { context.clearance == "approved" };'
+        "permit(principal, action == Action::\"read_meter\", resource);"
+    )
+    for profile in ("robot", "agent"):
+        ir = parse_cedar_to_ir(source, profile=profile)
+        assert ir["errors"] == [], ir
+        verdict = evaluate_ir(
+            ir, principal="User::alice", action="Action::read_meter",
+            resource="Meter::M-104", context={})
+        assert verdict == "INDETERMINATE", (profile, verdict)
+        # With the attribute present and matching, the same policy allows.
+        assert evaluate_ir(
+            ir, principal="User::alice", action="Action::read_meter",
+            resource="Meter::M-104",
+            context={"clearance": "approved"}) == "ALLOW"
+
+
+def test_malformed_condition_and_unknown_verdict_are_indeterminate():
+    # Malformed conditions (non-mapping, missing operand, unknown
+    # operator) and unknown verdicts poison evaluation to INDETERMINATE;
+    # an unconditional ALLOW elsewhere must not win.
+    unconditional_allow = {"verdict": "ALLOW"}
+    bad_rules = [
+        {"verdict": "ALLOW", "conditions": ["context.clearance == approved"]},
+        {"verdict": "ALLOW", "conditions": [{"operator": "==", "value": "x"}]},
+        {"verdict": "ALLOW", "conditions": [
+            {"operand": "context.clearance", "operator": "~=", "value": "approved"}]},
+        {"verdict": "PERMIT_MAYBE"},
+        {"verdict": "ALLOW", "conditions": "context.clearance == approved"},
+    ]
+    for bad in bad_rules:
+        ir = {"format": "lokahi-rule-ir/1", "rules": [bad, unconditional_allow]}
+        assert evaluate_ir(ir, context={}) == "INDETERMINATE", bad
+    # A non-mapping rule entry is likewise never skipped.
+    ir = {"rules": ["not-a-rule", unconditional_allow]}
+    assert evaluate_ir(ir, context={}) == "INDETERMINATE"
+
+
 def test_cedar_default_is_refuse_when_nothing_matches():
     ir = parse_cedar_to_ir(VALID_CEDAR)
     verdict = evaluate_ir(ir, principal="User::mallory",

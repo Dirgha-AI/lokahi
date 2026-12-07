@@ -860,8 +860,12 @@ class SubprocessToolExecutor(ToolExecutor):
         sandboxed: bool,
         started: float,
     ) -> ExecutionResult:
-        env = dict(os.environ)
-        env.update(dict(spec.env))
+        # Sandboxed runs get a cleared environment: only the spec's own
+        # ``env`` entries are visible to the command, never the parent's
+        # ``os.environ`` (which may carry credentials). Unsandboxed runs
+        # are explicitly trusted configurations and keep the inherited
+        # environment, with spec entries overriding.
+        env = dict(spec.env) if sandboxed else {**os.environ, **dict(spec.env)}
         stdin_text = json.dumps(arguments, sort_keys=True)
         try:
             completed = subprocess.run(

@@ -177,6 +177,30 @@ class TestScittEd25519(unittest.TestCase):
         self.assertFalse(report.check("checkpoint anchor")["passed"])
         self.assertTrue(report.check("signature")["passed"])
 
+    def test_hs256_forgery_with_raw_ed_pub_fails_under_trusted_ed_key(self):
+        # Regression (red-team blocker 1): an HS256 envelope HMAC-signed
+        # with the raw Ed25519 *public* key must not verify under that
+        # trusted Ed25519 key -- the envelope alg never selects HMAC over
+        # a public-key entry. The same bytes *do* verify when configured
+        # explicitly as the HMAC secret via ``hmac_key=``.
+        raw_pub = _ED_SIGNER.public_bytes()
+        statement = scitt.build_statement(
+            self.receipts[0], signer=Signer(raw_pub), key_id=ED_KID,
+            checkpoint=anchor_for(self.issuer, self.receipts[0]["seq"]),
+        )
+        self.assertEqual(statement["protected"]["alg"], "HS256")
+        forged = scitt.verify_statement(
+            statement, keys={ED_KID: raw_pub, HMAC_KID: HMAC_KEY}, now=BASE_NOW
+        )
+        self.assertFalse(forged.ok, forged.render())
+        self.assertFalse(forged.check("signature")["passed"])
+        self.assertIn("alg/key mismatch", forged.check("signature")["detail"])
+        explicit = scitt.verify_statement(
+            statement, keys={HMAC_KID: HMAC_KEY}, hmac_key=raw_pub, now=BASE_NOW
+        )
+        self.assertTrue(explicit.check("signature")["passed"], explicit.render())
+        self.assertTrue(explicit.ok, explicit.render())
+
     def test_unknown_signing_key_rejected(self):
         report = scitt.verify_statement(
             self._statement(0), keys={HMAC_KID: HMAC_KEY}, now=BASE_NOW

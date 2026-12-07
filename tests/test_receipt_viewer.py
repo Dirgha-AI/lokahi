@@ -37,6 +37,7 @@ from lokahi_receipt_viewer import (  # noqa: E402
     render_receipt_viewer_form_html,
     verify_receipt_bundle,
 )
+import lokahi_receipt_viewer as viewer  # noqa: E402
 
 TOKEN = "receipt-viewer-token"
 BASE_NOW = 1_700_000_000.0
@@ -140,6 +141,29 @@ def test_scitt_bundle_without_separate_receipts_still_chains():
     assert result["ok"] is True, result
     assert result["chain_valid"] is True
     assert result["verdict"] == "ALLOW"
+
+
+def test_summary_names_failed_checks_beside_valid_signature():
+    # Nit: ``signature valid`` speaks only for the signature. When a
+    # non-signature check failed the summary must name it, so a valid
+    # signature is never read as an overall-valid bundle.
+    result = viewer._finish(
+        viewer._base_result("dak"),
+        [
+            {"check": "receipt signatures", "passed": True, "detail": ""},
+            {"check": "policy digest", "passed": False, "detail": "mismatch"},
+        ],
+        chain_valid=True,
+        signature_valid=True,
+        tamper_detected=False,
+        raw_verdict="compliant",
+        receipt_ids=["r-1"],
+        require_checkpoint=True,
+    )
+    assert result["signature_valid"] is True
+    assert result["ok"] is False
+    assert "signature valid" in result["summary"]
+    assert "failed checks: policy digest" in result["summary"]
 
 
 def test_no_keys_fails_closed_on_signature():

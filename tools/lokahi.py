@@ -204,6 +204,11 @@ def outcome_for_verdict(verdict: Any, reasons: Any = ()) -> str:
     * a bare ``refuse``/``refused`` with no reasons at all is REFUSED: the
       word alone cannot tell a denial from an unable-to-decide, and the
       unable-to-decide reading is the fail-closed one;
+    * the refused-reason refinement applies *before* any allow-shaped verdict
+      (including a bare ``True``): an allow-shaped verdict carrying a
+      could-not-establish reason (``unsigned_manifest``,
+      ``input_unmeasurable``, ``missing_attribute:*`` ...) is REFUSED, never
+      ALLOW -- reasons only ever refine toward restrictiveness;
     * ``escalate``/``pending`` is REFUSED (permission not yet established);
       the legacy verdict keeps saying ``escalate`` so callers can still tell
       "held for approval" from "failed closed for good";
@@ -221,6 +226,11 @@ def outcome_for_verdict(verdict: Any, reasons: Any = ()) -> str:
     """
     reason_list = _reason_list(reasons)
     refused_reason = any(_is_refused_reason(r) for r in reason_list)
+    if refused_reason:
+        # A could-not-establish reason overrides every verdict shape,
+        # allow-shaped ones included: permission was not established, so
+        # the outcome is REFUSED (on-fail ``exception``), never ALLOW/noop.
+        return OUTCOME_REFUSED
     if isinstance(verdict, bool):
         if verdict:
             return OUTCOME_ALLOW
@@ -1329,7 +1339,10 @@ def _is_physical(manifest: Any, action: Any) -> bool:
             or getattr(action, "physical_params", None) is not None
         )
     except Exception:  # noqa: BLE001 - a hostile object must not mask the hold
-        return False
+        # Attribute access itself failed: we cannot establish that the
+        # action is non-physical, so assume the safe reading -- physical,
+        # hence the safe mechanical hold rather than actuator "pass".
+        return True
 
 
 def evaluate(

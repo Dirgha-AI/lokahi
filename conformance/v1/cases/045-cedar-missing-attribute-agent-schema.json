@@ -1,6 +1,6 @@
 {
   "id": "LC-045",
-  "description": "Cedar agent-schema missing context attribute is REFUSE (XACML Indeterminate), never ALLOW",
+  "description": "Cedar agent-schema missing context attribute is INDETERMINATE (XACML Indeterminate), never ALLOW",
   "kind": "cedar",
   "input": {
     "source": "permit(principal, action == Action::\"read_meter\", resource) when { context.clearance == \"approved\" };",
@@ -11,7 +11,7 @@
     "context": {}
   },
   "expected": {
-    "verdict": "REFUSE",
+    "verdict": "INDETERMINATE",
     "allowed": false,
     "profile": "agent",
     "source_format": "cedar",

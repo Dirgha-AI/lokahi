@@ -346,6 +346,7 @@ def verify_certificate(certificate: Any, tol: float | None = None) -> bool:
         return False
     all_feasible = True
     all_nominal_feasible = True
+    all_verified = True
     for element in elements:
         if not isinstance(element, Mapping) or not isinstance(element.get("blocks"), list):
             return False
@@ -369,6 +370,7 @@ def verify_certificate(certificate: Any, tol: float | None = None) -> bool:
             return False
         all_feasible = all_feasible and element_feasible
         all_nominal_feasible = all_nominal_feasible and element_nominal_feasible
+        all_verified = all_verified and element_verified
     if certificate.get("all_feasible") is not all_feasible:
         return False
     if certificate.get("nominal_all_feasible") is not all_nominal_feasible:
@@ -376,8 +378,12 @@ def verify_certificate(certificate: Any, tol: float | None = None) -> bool:
     # ``verified`` means every block that has an optimum passed its KKT
     # checks.  An infeasible block verifies trivially (its emptiness is
     # recomputed from the rows), so verified and all_feasible are separate
-    # conclusions and the gate refuses on either being false.
-    return certificate.get("verified") is True
+    # conclusions and the gate refuses on either being false.  The overall
+    # flag is recomputed from the elements (``all_verified``) and must agree
+    # with the stored flag: a certificate whose element/block data fails its
+    # KKT checks does not verify merely because the stored top-level flag
+    # says it does.
+    return bool(all_verified and certificate.get("verified") is True)
 
 
 def build_certificate(elements: Sequence[Mapping[str, Any]], tol: float = DEFAULT_TOL) -> dict[str, Any]:

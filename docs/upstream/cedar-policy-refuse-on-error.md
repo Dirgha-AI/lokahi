@@ -117,7 +117,7 @@ Actual (our deterministic subset frontend, Lokahi
 ## Local evidence
 
 - `conformance/v1/cases/045-cedar-missing-attribute-agent-schema.json`
-  (`LC-045`): expects `REFUSE` / `allowed: false`,
+  (`LC-045`): expects `INDETERMINATE` / `allowed: false`,
   `missing_attributes: ["context.clearance"]`,
   `xacml_decision: Indeterminate`, `lokahi_outcome: REFUSED`.
 - Frontend read first: `tools/lokahi_policy_frontends.py`

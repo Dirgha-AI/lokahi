@@ -536,11 +536,12 @@ def _cedar_values(case_input: dict[str, Any]) -> dict[str, Any]:
 def _run_cedar(case_input: dict[str, Any]) -> dict[str, Any]:
     """Cedar subset frontend (T-167): compile with parse_cedar_to_ir and
     evaluate with evaluate_ir. A condition operand the request does not
-    carry (missing attribute under the agent schema) makes the permit
-    not match, so the verdict is REFUSE; the runner surfaces that as
-    missing_attribute:<operand> reasons, which classify REFUSED /
-    XACML Indeterminate (missing-attribute status) -- never a Deny
-    earned by a matching forbid, and never ALLOW."""
+    carry (missing attribute under the agent schema) is fail-closed
+    INDETERMINATE -- never skipped in favour of another permit, and never
+    ALLOW; the runner surfaces that as missing_attribute:<operand>
+    reasons, which classify REFUSED / XACML Indeterminate
+    (missing-attribute status) -- never a Deny earned by a matching
+    forbid."""
     _reject_unknown(case_input, {
         "source", "profile", "principal", "action", "resource", "context",
     }, "input")
@@ -565,7 +566,7 @@ def _run_cedar(case_input: dict[str, Any]) -> dict[str, Any]:
                 missing.append(operand)
     reasons = (
         [f"missing_attribute:{operand}" for operand in missing]
-        if verdict == "REFUSE" and missing else []
+        if verdict in ("REFUSE", "INDETERMINATE") and missing else []
     )
     return {
         "verdict": verdict,

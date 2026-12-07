@@ -246,6 +246,30 @@ class TestFailClosed(unittest.TestCase):
 # ---------------------------------------------------------------------------
 
 class TestBackendExecution(unittest.TestCase):
+    def test_sandboxed_command_gets_cleared_environment(self):
+        # Nit: a sandboxed run must not inherit the parent environment
+        # (which may carry credentials); only the spec's own env entries
+        # are visible. The fake wrapper stands in for bubblewrap/nsjail,
+        # which do not exist on this host.
+        import unittest.mock as mock
+
+        script = (
+            "import os; "
+            "print(os.environ.get('LOKAHI_LEAK_MARKER', 'absent')); "
+            "print(os.environ.get('SPEC_MARK', 'absent'))"
+        )
+        spec = ToolSpec.command(
+            "env_tool", [sys.executable, "-c", script],
+            env=(("SPEC_MARK", "yes"),))
+        backend = SubprocessToolExecutor(
+            specs=[spec], system="win32", which=_no_bwrap)
+        backend.sandbox_wrapper = lambda argv, timeout: (argv, "fake-sandbox")
+        with mock.patch.dict(os.environ, {"LOKAHI_LEAK_MARKER": "leaked"}):
+            result = backend.execute("env_tool", {})
+        self.assertTrue(result.ok, result)
+        self.assertTrue(result.sandboxed)
+        self.assertEqual(result.stdout.strip().splitlines(), ["absent", "yes"])
+
     def test_trusted_command_runs_unsandboxed_and_labelled(self):
         router = _routing([_trusted_echo()])
         result = router.execute("read_meter", {"meter_id": "M-77"})

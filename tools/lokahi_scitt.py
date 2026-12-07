@@ -97,13 +97,75 @@ def _is_hex64(value: Any) -> bool:
     return True
 
 
-def _verifier_for_key(key: Any, alg: str) -> Any:
+def _key_kind(key: Any) -> Optional[str]:
+    """Key type derived from the *trusted* entry alone -- never from the
+    attacker-controlled envelope ``alg``.
+
+    Returns ``"EdDSA"``, ``"HMAC"``, ``"object"`` (a caller-configured
+    verifier object of no recognised class) or ``None`` (unusable /
+    unsupported entry, which must never verify).
+
+    Repo convention: a 64-hex-char string or raw 32-byte value is an
+    Ed25519 *public* key and therefore EdDSA-only -- public keys are
+    public, so treating one as an HMAC secret would let anyone forge an
+    HS256 envelope (alg confusion). Other non-empty bytes/text are HMAC
+    material. A 32-byte HMAC secret must be passed via the explicit
+    ``hmac_key=`` parameter, not as a bare keyring entry.
+    """
+    if hasattr(key, "verify"):
+        module = type(key).__module__ or ""
+        name = type(key).__name__
+        if module.startswith("cryptography"):
+            return "EdDSA" if name.startswith("Ed25519") else None
+        if name in ("Ed25519Verifier", "Ed25519Signer"):
+            return "EdDSA"
+        if name == "Signer":
+            return "HMAC"
+        return "object"
+    if _is_hex64(key):
+        return "EdDSA"
+    if isinstance(key, (bytes, bytearray)):
+        if len(key) == 32:
+            return "EdDSA"
+        return "HMAC" if len(key) else None
+    if isinstance(key, str):
+        return "HMAC" if key else None
+    return None
+
+
+def _alg_matches_key_kind(alg: Any, kind: Optional[str]) -> bool:
+    """True only when the envelope alg agrees with the trusted key kind."""
+    if kind == "EdDSA":
+        return alg == "EdDSA"
+    if kind == "HMAC":
+        return alg == "HS256"
+    if kind == "object":
+        return alg in SUPPORTED_ALGS
+    return False
+
+
+def _verifier_for_key(key: Any, alg: str, *, explicit_kind: Optional[str] = None) -> Any:
     """Coerce one keyring entry for a known algorithm.
 
     EdDSA entries: an object with ``verify`` (e.g. ``Ed25519Verifier``), a
     64-hex-char public-key string, or raw 32-byte public key bytes.
     HS256 entries: an object with ``verify``, HMAC key bytes, or key text.
+
+    The entry's type is re-derived here and must match ``alg``: an
+    Ed25519-shaped entry is *refused* for HS256 (and vice versa) rather
+    than coerced across algorithms, so no caller can reintroduce
+    alg confusion by passing an attacker-chosen alg. ``explicit_kind``
+    is caller configuration (the ``hmac_key=`` parameter declares an
+    HMAC secret outright, even one that is 32 bytes long) and overrides
+    shape inference -- it must never be derived from envelope data.
     """
+    if alg not in SUPPORTED_ALGS:
+        raise ScittError(f"unsupported alg: {alg!r}")
+    kind = explicit_kind or _key_kind(key)
+    if not _alg_matches_key_kind(alg, kind):
+        raise ScittError(
+            f"alg/key mismatch: trusted key kind {kind!r} cannot be used for alg {alg!r}"
+        )
     if hasattr(key, "verify"):
         return key
     if alg == "EdDSA":
@@ -117,15 +179,29 @@ def _verifier_for_key(key: Any, alg: str) -> Any:
     return Signer(key.encode("utf-8") if isinstance(key, str) else bytes(key))
 
 
-def _verifier_for_checkpoint_key(key: Any) -> Any:
-    """Checkpoint signers may be Ed25519 or HMAC; infer from the keyring entry."""
-    if hasattr(key, "verify"):
-        return key
-    if _is_hex64(key):
+def _verifier_for_checkpoint_key(key: Any, *, explicit_kind: Optional[str] = None) -> Any:
+    """Checkpoint signers may be Ed25519 or HMAC; infer from the keyring entry.
+
+    Same trusted-entry classification as ``_key_kind``: a raw 32-byte or
+    hex64 entry is an Ed25519 public key, never an HMAC secret.
+    ``explicit_kind="HMAC"`` is for the explicit ``hmac_key=`` parameter.
+    """
+    kind = explicit_kind or _key_kind(key)
+    if kind == "EdDSA":
+        if hasattr(key, "verify"):
+            return key
         from lokahi_consent import Ed25519Verifier
 
-        return Ed25519Verifier.from_public_bytes(bytes.fromhex(key))
-    return Signer(key.encode("utf-8") if isinstance(key, str) else bytes(key))
+        if _is_hex64(key):
+            return Ed25519Verifier.from_public_bytes(bytes.fromhex(key))
+        return Ed25519Verifier.from_public_bytes(bytes(key))
+    if kind == "HMAC":
+        if hasattr(key, "verify"):
+            return key
+        return Signer(key.encode("utf-8") if isinstance(key, str) else bytes(key))
+    if kind == "object":
+        return key
+    raise ScittError(f"cannot build a checkpoint verifier from {type(key).__name__}")
 
 
 def _record_body(record: Mapping[str, Any]) -> dict[str, Any]:
@@ -310,13 +386,24 @@ def verify_statement(
     verifier = None
     verifier_problem = ""
     if isinstance(kid, str) and keys is not None and kid in keys:
-        try:
-            verifier = _verifier_for_key(keys[kid], alg if alg in SUPPORTED_ALGS else "HS256")
-        except Exception as exc:  # noqa: BLE001
-            verifier_problem = f"unusable key for kid {kid!r}: {exc}"
+        # Key type comes from the trusted entry only; an envelope alg that
+        # does not match that type is refused (alg confusion: an HS256
+        # envelope must never turn a trusted Ed25519 public key into the
+        # HMAC secret). Unknown algs are never coerced to HS256.
+        entry_kind = _key_kind(keys[kid])
+        if not _alg_matches_key_kind(alg, entry_kind):
+            verifier_problem = (
+                f"alg/key mismatch for kid {kid!r}: "
+                f"envelope alg {alg!r} does not match trusted key kind {entry_kind!r}"
+            )
+        else:
+            try:
+                verifier = _verifier_for_key(keys[kid], alg)
+            except Exception as exc:  # noqa: BLE001
+                verifier_problem = f"unusable key for kid {kid!r}: {exc}"
     elif hmac_key is not None and alg == "HS256":
         try:
-            verifier = _verifier_for_key(hmac_key, "HS256")
+            verifier = _verifier_for_key(hmac_key, "HS256", explicit_kind="HMAC")
         except Exception as exc:  # noqa: BLE001
             verifier_problem = str(exc)
     else:
@@ -405,7 +492,7 @@ def verify_statement(
                 anchor_problems.append(f"unusable checkpoint key: {exc}")
         elif hmac_key is not None:
             try:
-                ckpt_verifier = _verifier_for_checkpoint_key(hmac_key)
+                ckpt_verifier = _verifier_for_checkpoint_key(hmac_key, explicit_kind="HMAC")
             except Exception as exc:  # noqa: BLE001
                 anchor_problems.append(f"unusable checkpoint key: {exc}")
         else:

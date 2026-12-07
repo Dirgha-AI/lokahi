@@ -69,6 +69,9 @@ from typing import Any, Mapping, Optional, Sequence
 __all__ = [
     "IR_FORMAT",
     "PROFILES",
+    "ALLOW",
+    "REFUSE",
+    "INDETERMINATE",
     "PolicyFrontendError",
     "evaluate_ir",
     "parse_cedar_to_ir",
@@ -88,6 +91,13 @@ PROFILES = ("robot", "agent")
 
 ALLOW = "ALLOW"
 REFUSE = "REFUSE"
+#: ``evaluate_ir`` failed closed on input it could not evaluate (a missing
+#: condition operand, a malformed condition or an unknown rule verdict).
+#: Distinct from REFUSE (a rule said no): never permission, and never
+#: skipped in favour of a later ALLOW rule.
+INDETERMINATE = "INDETERMINATE"
+
+_CONDITION_OPS = frozenset({"==", "!=", "in", "contains", "<", "<=", ">", ">="})
 
 _MISSING = object()
 _OPERAND_RE = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*(?:\.[A-Za-z_][A-Za-z0-9_]*)*$")
@@ -1310,14 +1320,27 @@ def _resolve_operand(operand: str, values: Mapping[str, Any]) -> Any:
     return current
 
 
-def _condition_matches(condition: Mapping[str, Any], values: Mapping[str, Any]) -> bool:
+def _condition_matches(
+    condition: Mapping[str, Any], values: Mapping[str, Any]
+) -> Optional[bool]:
+    """Tri-state condition evaluation: True/False, or None when indeterminate.
+
+    None (fail closed, never a quiet non-match) covers: a non-string or
+    empty operand, an operand the request does not carry, an unknown
+    operator, a malformed ``in`` expectation, and a comparison that raises
+    ``TypeError``. ``evaluate_ir`` turns any None into INDETERMINATE rather
+    than skipping the rule -- a condition that cannot be evaluated must not
+    let an unconditional permit elsewhere win (LC-045/LC-046 semantics).
+    """
     operand = condition.get("operand")
-    if not isinstance(operand, str):
-        return False
+    if not isinstance(operand, str) or not operand:
+        return None
     actual = _resolve_operand(operand, values)
     if actual is _MISSING:
-        return False
+        return None
     operator = condition.get("operator")
+    if operator not in _CONDITION_OPS:
+        return None
     expected = condition.get("value")
     try:
         if operator == "==":
@@ -1326,7 +1349,9 @@ def _condition_matches(condition: Mapping[str, Any], values: Mapping[str, Any]) 
         elif operator == "!=":
             result = actual != expected or isinstance(actual, bool) != isinstance(expected, bool)
         elif operator == "in":
-            result = isinstance(expected, (list, tuple)) and actual in expected
+            if not isinstance(expected, (list, tuple)):
+                return None  # malformed expectation, not a mismatch
+            result = actual in expected
         elif operator == "contains":
             result = isinstance(actual, (list, tuple)) and expected in actual
         elif operator == "<":
@@ -1335,12 +1360,10 @@ def _condition_matches(condition: Mapping[str, Any], values: Mapping[str, Any]) 
             result = actual <= expected
         elif operator == ">":
             result = actual > expected
-        elif operator == ">=":
+        else:  # ">="
             result = actual >= expected
-        else:
-            return False
     except TypeError:
-        return False
+        return None
     return (not result) if condition.get("negated") else result
 
 
@@ -1352,9 +1375,16 @@ def evaluate_ir(ir: Mapping[str, Any], principal: Any = None, action: Any = None
     values in their normalized form (e.g. ``"User::alice"``,
     ``"Action::read_meter"``). ``context`` supplies condition attributes
     (``context.meter_id``, or a Rego-style ``{"input": {...}}`` mapping).
-    A request field that is not supplied only matches an ``any`` scope,
-    and a condition whose operand cannot be resolved does not match, so
-    an incomplete request fails closed rather than raising.
+    A request field that is not supplied only matches an ``any`` scope.
+    Fail closed, never skip: a missing condition operand, a malformed
+    condition (non-mapping, bad operand/operator, un-evaluable comparison)
+    or an unknown rule verdict makes the whole evaluation ``INDETERMINATE``
+    -- such a rule is never skipped in favour of a later ALLOW, even an
+    unconditional one, in either profile (this mirrors
+    ``lokahi.evaluate_rules`` and conformance cases LC-045/LC-046). A
+    scope-matching rule whose condition operand is absent is likewise
+    indeterminate; a rule whose scope does not match at all is simply
+    inapplicable, as before.
     """
     if not isinstance(ir, Mapping):
         return REFUSE
@@ -1388,26 +1418,59 @@ def evaluate_ir(ir: Mapping[str, Any], principal: Any = None, action: Any = None
         "context": context_values,
     }
 
-    def rule_matches(rule: Mapping[str, Any]) -> bool:
+    # Fail-closed validation pass: a malformed rule is never skipped just
+    # because a later rule would ALLOW. Non-mapping rules, unknown verdicts
+    # and malformed conditions (non-mapping condition, non-sequence
+    # conditions, bad operand/operator) poison the whole evaluation to
+    # INDETERMINATE, in both profiles.
+    for rule in rules:
+        if not isinstance(rule, Mapping):
+            return INDETERMINATE
+        if rule.get("verdict", rule.get("effect")) not in (ALLOW, REFUSE):
+            return INDETERMINATE
+        conditions = rule.get("conditions") or []
+        if not isinstance(conditions, Sequence) or isinstance(conditions, (str, bytes)):
+            return INDETERMINATE
+        for condition in conditions:
+            if not isinstance(condition, Mapping):
+                return INDETERMINATE
+            operand = condition.get("operand")
+            if not isinstance(operand, str) or not operand:
+                return INDETERMINATE
+            if condition.get("operator") not in _CONDITION_OPS:
+                return INDETERMINATE
+
+    def rule_match(rule: Mapping[str, Any]) -> Optional[bool]:
+        """True/False for a known verdict; None when a condition of a
+        scope-matching rule cannot be evaluated (missing operand...)."""
         if not (_scope_matches(rule.get("principal"), supplied_principal)
                 and _scope_matches(rule.get("action"), supplied_action)
                 and _scope_matches(rule.get("resource"), supplied_resource)):
             return False
-        conditions = rule.get("conditions") or []
-        return all(_condition_matches(c, values) for c in conditions
-                   if isinstance(c, Mapping))
+        for condition in rule.get("conditions") or []:
+            matched = _condition_matches(condition, values)
+            if matched is None:
+                return None
+            if not matched:
+                return False
+        return True
 
     matched_allow = False
+    indeterminate = False
     # REFUSE first regardless of the order rules were emitted in.
     ordered = sorted(
-        (r for r in rules if isinstance(r, Mapping)),
+        rules,
         key=lambda r: 0 if r.get("verdict", r.get("effect")) == REFUSE else 1)
     for rule in ordered:
         verdict = rule.get("verdict", rule.get("effect"))
-        if verdict not in (ALLOW, REFUSE):
+        matched = rule_match(rule)
+        if matched is None:
+            indeterminate = True
             continue
-        if rule_matches(rule):
+        if matched:
             if verdict == REFUSE:
                 return REFUSE
             matched_allow = True
+    if indeterminate:
+        return INDETERMINATE
     return ALLOW if matched_allow else REFUSE

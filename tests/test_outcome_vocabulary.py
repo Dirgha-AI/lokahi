@@ -404,6 +404,50 @@ class TestRefusedIsNotForbidden(unittest.TestCase):
                          ("FORBIDDEN", "FORBIDDEN"))
 
 
+class TestAllowShapedVerdictWithRefusedReason(unittest.TestCase):
+    """Regression (red-team blocker 3): the refused-reason refinement must
+    apply *before* allow-shaped verdicts. ``compliant``/``True`` carrying
+    a could-not-establish reason is REFUSED (on-fail exception), never
+    ALLOW/noop, and the XACML view agrees."""
+
+    def test_allow_shaped_verdicts_with_refused_reasons_are_refused(self):
+        cases = [
+            ("compliant", ["unsigned_manifest"]),
+            ("allow", ["missing_attribute:context.clearance"]),
+            ("permit", ["missing_attribute:clearance"]),
+            ("clamped", ["unsigned_manifest"]),
+            (True, ["input_unmeasurable"]),
+            (True, ["unsigned_manifest"]),
+            ("pass", ["input_unmeasurable"]),
+        ]
+        for verdict, reasons in cases:
+            with self.subTest(verdict=verdict, reasons=reasons):
+                self.assertEqual(
+                    lokahi.outcome_for_verdict(verdict, reasons), "REFUSED")
+                self.assertEqual(
+                    lokahi.on_fail_for_verdict(verdict, reasons), "exception")
+                self.assertEqual(
+                    xacml.xacml_decision_for_verdict(verdict, reasons),
+                    "Indeterminate")
+
+    def test_allow_without_refused_reason_stays_allow(self):
+        self.assertEqual(lokahi.outcome_for_verdict("compliant", []), "ALLOW")
+        self.assertEqual(lokahi.outcome_for_verdict(True, []), "ALLOW")
+        self.assertEqual(
+            lokahi.on_fail_for_verdict("compliant", ["quorum_met"]), "noop")
+
+    def test_is_physical_attribute_error_assumes_physical_safe_hold(self):
+        # Nit: _is_physical must not yield actuator "pass" when attribute
+        # access raises; assume physical -> safe mechanical hold.
+        class _Hostile:
+            @property
+            def physical_envelope(self):
+                raise RuntimeError("hostile object")
+
+        self.assertTrue(lokahi._is_physical(_Hostile(), object()))
+        self.assertFalse(lokahi._is_physical(object(), object()))
+
+
 class TestLedgerOutcome(unittest.TestCase):
     def _action(self):
         return Action(requester="agent:1", tool="read_meter", features=["meter_id"],

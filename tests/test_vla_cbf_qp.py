@@ -160,6 +160,30 @@ def test_the_verifier_recomputes_kkt_and_rejects_tampering():
     assert cbf_qp.verify_certificate(tampered_flag) is False
 
 
+def test_tampered_certificate_with_consistent_element_flag_still_fails():
+    # Regression (red-team blocker 4): verify_certificate recomputes the
+    # overall flag from the elements. A tampered block whose element flag
+    # was flipped to agree with the recomputation (element verified=False)
+    # must not verify just because the stored top-level flag says True.
+    certificate = cbf_qp.build_certificate([{
+        "index": 0,
+        "blocks": [cbf_qp.solve_interval_qp(3.0, [{"name": "hi", "a": -1.0, "b": -1.0}])],
+    }])
+    assert cbf_qp.verify_certificate(certificate) is True
+
+    tampered = copy.deepcopy(certificate)
+    tampered["elements"][0]["blocks"][0]["rows"][0]["lambda"] = -1.0
+    tampered["elements"][0]["verified"] = False
+    tampered["verified"] = True
+    assert cbf_qp.verify_certificate(tampered) is False
+
+    tampered_star = copy.deepcopy(certificate)
+    tampered_star["elements"][0]["blocks"][0]["u_star"] = 0.5
+    tampered_star["elements"][0]["verified"] = False
+    tampered_star["verified"] = True
+    assert cbf_qp.verify_certificate(tampered_star) is False
+
+
 def test_linear_class_k_is_cbfkits_alpha_times_h():
     assert cbf_qp.linear_class_k(2.0, 0.3) == pytest.approx(0.6)
     a, b = cbf_qp.cbf_row(lf=1.0, lg=2.0, h=0.3, alpha=2.0)

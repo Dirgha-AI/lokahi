@@ -71,7 +71,19 @@ Trust and attribution
   exactly as elsewhere in this repo), HMAC key bytes/text for HS256, or a
   structured entry mapping such as ``{"public_key_hex": ...}``. Plain
   ``cryptography`` public-key objects (``verify(sig, data)``, returning
-  ``None`` on success) are recognised too.
+  ``None`` on success) are recognised too. **Key type comes from the
+  trusted entry only, never from the attacker-controlled envelope
+  ``alg``**: a 64-hex-char or raw 32-byte entry is an Ed25519 public key
+  and is EdDSA-only, however the envelope labels itself; HMAC is used
+  only for entries that are HMAC secrets by shape (other bytes/text), by
+  explicit structured metadata (``{"alg": "HS256", ...}`` /
+  ``{"hmac_key": ...}``), or via the explicit ``hmac_key`` parameter --
+  and an envelope alg that does not match the trusted key type (or is
+  not a supported alg at all) is refused, never coerced. A 32-byte HMAC
+  secret therefore belongs in ``hmac_key=`` or a structured HS entry,
+  not as a bare keyring value. (Alg confusion: public keys are public,
+  so an HS256 envelope signed with a trusted Ed25519 public key must
+  never verify under that key.)
 * The report carries ``signature_valid``, ``issuer_key_id`` (the claimed
   kid; trustworthy only when ``signature_valid``), ``verified_key_id``
   (the trusted kid that actually verified, when any), ``predicate_type``,
@@ -531,26 +543,129 @@ def _normalize_trusted(
     return unique
 
 
-def _try_verify(entry: Any, alg: Optional[str], signing_input: bytes, signature: bytes) -> bool:
+_SUPPORTED_GENERIC_ALGS = ("EdDSA", "HS256", "HS384", "HS512")
+_HMAC_DIGESTS = {"HS256": hashlib.sha256, "HS384": hashlib.sha384, "HS512": hashlib.sha512}
+_STRUCTURED_FIELDS = ("public_key_hex", "public_key", "key", "hmac_key", "secret", "material", "verifier")
+
+
+def _kind_for_alg_text(alg_text: Optional[str]) -> Optional[str]:
+    """Trusted-metadata alg label -> key kind (None: unsupported label)."""
+    if alg_text == "EdDSA":
+        return "EdDSA"
+    if alg_text in _HMAC_DIGESTS:
+        return "HMAC"
+    return None
+
+
+def _entry_kind(entry: Any, explicit_kind: Optional[str] = None) -> Optional[str]:
+    """Key type derived from the *trusted* entry alone -- never the envelope.
+
+    Returns ``"EdDSA"``, ``"HMAC"``, ``"object"`` (a caller-configured
+    verifier object of no recognised class) or ``None`` (unusable /
+    unsupported entry, which must never verify). ``explicit_kind`` is
+    caller configuration (the ``hmac_key=`` parameter, a structured
+    entry's own alg/secret fields, a tuple entry's alg label) and wins
+    over shape inference. Repo convention: 64-hex-char text or raw
+    32-byte material is an Ed25519 *public* key, hence EdDSA-only --
+    using it as the HMAC secret for an attacker-labelled HS256 envelope
+    would be a forgery anyone can compute, because public keys are
+    public. Other non-empty bytes/text are HMAC material.
+    """
+    if explicit_kind is not None:
+        return explicit_kind
+    if isinstance(entry, Mapping):
+        for field_name in ("alg", "algorithm", "key_type", "type", "kind"):
+            if field_name in entry:
+                alg_text = _alg_text(entry[field_name])
+                if alg_text is not None:
+                    return _kind_for_alg_text(alg_text)
+        for field_name in _STRUCTURED_FIELDS:
+            if field_name in entry:
+                if field_name in ("hmac_key", "secret"):
+                    return "HMAC"
+                return _entry_kind(entry[field_name])
+        return None
+    if isinstance(entry, (tuple, list)) and len(entry) == 2 and isinstance(entry[0], str):
+        alg_text = _alg_text(entry[0])
+        if alg_text is not None:
+            return _kind_for_alg_text(alg_text)
+        return _entry_kind(entry[1])
+    if hasattr(entry, "verify"):
+        module = type(entry).__module__ or ""
+        name = type(entry).__name__
+        if module.startswith("cryptography"):
+            return "EdDSA" if name.startswith("Ed25519") else None
+        if name in ("Ed25519Verifier", "Ed25519Signer"):
+            return "EdDSA"
+        if name == "Signer":
+            return "HMAC"
+        return "object"
+    if isinstance(entry, (bytes, bytearray)):
+        if len(entry) == 32:
+            return "EdDSA"
+        return "HMAC" if len(entry) else None
+    if isinstance(entry, str):
+        if scitt._is_hex64(entry):
+            return "EdDSA"
+        return "HMAC" if entry else None
+    return None
+
+
+def _alg_matches_kind(alg: Optional[str], kind: Optional[str]) -> bool:
+    """Envelope alg (None for DSSE, which carries no alg) vs trusted kind."""
+    if alg is not None and alg not in _SUPPORTED_GENERIC_ALGS:
+        return False  # unknown alg: refuse, never fall back to HMAC
+    if kind == "EdDSA":
+        return alg in (None, "EdDSA")
+    if kind == "HMAC":
+        return alg is None or alg in _HMAC_DIGESTS
+    if kind == "object":
+        return True  # supported alg or DSSE; the configured object decides
+    return False
+
+
+def _try_verify(
+    entry: Any,
+    alg: Optional[str],
+    signing_input: bytes,
+    signature: bytes,
+    *,
+    explicit_kind: Optional[str] = None,
+) -> bool:
     """Try one trusted entry under the repo's verifier conventions; never raises."""
     try:
-        return _try_verify_inner(entry, alg, signing_input, signature)
+        return _try_verify_inner(entry, alg, signing_input, signature, explicit_kind=explicit_kind)
     except Exception:  # noqa: BLE001 - a hostile/unusable key entry is a failed check
         return False
 
 
-def _try_verify_inner(entry: Any, alg: Optional[str], signing_input: bytes, signature: bytes) -> bool:
+def _try_verify_inner(
+    entry: Any,
+    alg: Optional[str],
+    signing_input: bytes,
+    signature: bytes,
+    *,
+    explicit_kind: Optional[str] = None,
+) -> bool:
+    kind = _entry_kind(entry, explicit_kind)
+    if kind is None or not _alg_matches_kind(alg, kind):
+        return False
     if isinstance(entry, Mapping):
-        for field_name in ("public_key_hex", "public_key", "key", "hmac_key", "secret", "material", "verifier"):
+        for field_name in _STRUCTURED_FIELDS:
             if field_name in entry:
                 return _try_verify_inner(
-                    entry[field_name], alg or _alg_text(entry.get("alg")), signing_input, signature
+                    entry[field_name], alg, signing_input, signature, explicit_kind=kind
                 )
         return False
     if isinstance(entry, (tuple, list)) and len(entry) == 2 and isinstance(entry[0], str):
-        return _try_verify_inner(entry[1], _alg_text(entry[0]) or alg, signing_input, signature)
+        return _try_verify_inner(entry[1], alg, signing_input, signature, explicit_kind=kind)
 
     if hasattr(entry, "verify"):
+        # A recognised verifier class keeps its inherent kind even when an
+        # outer structured/tuple entry claimed another alg.
+        inherent = _entry_kind(entry)
+        if inherent is None or not _alg_matches_kind(alg, inherent):
+            return False
         module = type(entry).__module__ or ""
         if module.startswith("cryptography"):
             try:
@@ -575,23 +690,18 @@ def _try_verify_inner(entry: Any, alg: Optional[str], signing_input: bytes, sign
                 return True
         return False
 
-    # Plain key material.
-    if alg in ("HS256", "HS384", "HS512") and isinstance(entry, (bytes, bytearray, str)):
-        digestmod = {"HS256": hashlib.sha256, "HS384": hashlib.sha384, "HS512": hashlib.sha512}[alg]
-        key_bytes = entry.encode("utf-8") if isinstance(entry, str) else bytes(entry)
-        expected = _hmac.new(key_bytes, signing_input, digestmod).digest()
-        return _hmac.compare_digest(expected, signature)
-    if alg == "EdDSA" or (
-        alg is None and (scitt._is_hex64(entry) or (isinstance(entry, (bytes, bytearray)) and len(entry) == 32))
-    ):
+    # Plain key material: the trusted kind, not the envelope alg, decides.
+    if kind == "EdDSA":
         verifier = scitt._verifier_for_key(entry, "EdDSA")
         return bool(verifier.verify(signing_input, signature.hex()))
-    if isinstance(entry, (bytes, bytearray, str)):
-        # Unknown/non-HMAC alg label with plain material: try HMAC-SHA256
-        # manually (no minimum-length rule -- the key is caller-trusted),
-        # which is also how a bare DSSE HMAC key presents (DSSE has no alg).
+    if kind == "HMAC" and isinstance(entry, (bytes, bytearray, str)):
+        # alg None is the DSSE shape (no alg field): HMAC-SHA256, and only
+        # because the caller configured this entry as an HMAC secret.
+        digestmod = _HMAC_DIGESTS[alg or "HS256"]
         key_bytes = entry.encode("utf-8") if isinstance(entry, str) else bytes(entry)
-        expected = _hmac.new(key_bytes, signing_input, hashlib.sha256).digest()
+        if not key_bytes:
+            return False
+        expected = _hmac.new(key_bytes, signing_input, digestmod).digest()
         return _hmac.compare_digest(expected, signature)
     return False
 
@@ -612,15 +722,22 @@ def _verify_candidates(
         if kid:
             matching = [e for e in trusted if e[0] == kid]
             if matching:
-                for entry_kid, entry, _fallback in matching:
-                    if _try_verify(entry, alg, signing_input, signature):
+                for entry_kid, entry, fallback in matching:
+                    if _try_verify(
+                        entry, alg, signing_input, signature,
+                        explicit_kind="HMAC" if fallback else None,
+                    ):
                         return True, entry_kid or kid, ""
             else:
+                # Only the explicit ``hmac_key=`` convenience entries are
+                # fallbacks, and they are HMAC secrets by configuration.
                 fallback_entries = [e for e in trusted if e[2]]
                 tried = False
                 for entry_kid, entry, _fallback in fallback_entries:
                     tried = True
-                    if _try_verify(entry, alg, signing_input, signature):
+                    if _try_verify(
+                        entry, alg, signing_input, signature, explicit_kind="HMAC"
+                    ):
                         return True, entry_kid, ""
                 failures.append(
                     f"unknown signer kid: {kid!r}" + ("" if tried else " (no single-key fallback configured)")
@@ -629,8 +746,11 @@ def _verify_candidates(
             failures.append(f"signature mismatch for kid {kid!r}")
         else:
             verified = False
-            for entry_kid, entry, _fallback in trusted:
-                if _try_verify(entry, alg, signing_input, signature):
+            for entry_kid, entry, fallback in trusted:
+                if _try_verify(
+                    entry, alg, signing_input, signature,
+                    explicit_kind="HMAC" if fallback else None,
+                ):
                     return True, entry_kid, ""
                 verified = True  # at least attempted
             failures.append("signature mismatch under every trusted key" if verified else "no trusted keys")
