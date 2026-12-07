@@ -17,10 +17,31 @@ call takes, with no dispatch and no durable ledger writes:
   the consent window (with an empty approval store, so irreversible or
   population-affecting tools escalate exactly as a fresh gateway's would),
   the 15-rule engine, threshold-consent merge (no framework configured),
-  stricter-only content composition, and the ledger append. The
-  experimental decisions tier is off in the builtin path; a
-  ``gateway_factory`` may enable layers of its own, subject to the
-  in-memory-ledger guard below.
+  stricter-only content composition, then -- only when ``decisions=``
+  enables it (see below) -- the experimental decisions tier, and the
+  ledger append. Composition order is pinned: the content classifier
+  composes BEFORE the learned tier (design doc section 8 Q5), and the
+  gateway consults the tier only on a call that is still compliant
+  after content composition, so a classifier-escalated or otherwise
+  refused call never reaches the tier and the tier can never relax it;
+  the tier itself is stricter-only (compliant -> escalate/forbidden).
+  The decisions tier is off in the builtin path unless ``decisions=``
+  is passed, in the same shape the gateway constructor accepts for
+  ``experimental_decisions`` (``None``/``False``/``"off"``, ``True``/
+  ``"experimental"`` for the bundled model, or a tier object with a
+  ``review()`` method such as ``decisions.DecisionTier(model=...)``);
+  the builtin path forwards it verbatim to gateway construction. A
+  ``gateway_factory`` gateway cannot be retrofitted:
+  ``simulate(..., decisions=..., gateway_factory=...)`` verifies the
+  request against the factory gateway's ``decision_tier`` attribute
+  when that attribute is detectable (identity for a tier object,
+  enabled for ``True``/``"experimental"``, absent for explicit off
+  values) and refuses a mismatch; a gateway exposing no
+  ``decision_tier`` attribute cannot be verified here, so matching the
+  factory to ``decisions=`` is then the caller's responsibility (the
+  tier record in the result is still derived from the gateway's actual
+  ``decisions`` receipt). A ``gateway_factory`` may enable layers of
+  its own, subject to the in-memory-ledger guard below.
 * Ledger: a fresh in-memory ``Ledger()`` with ``ledger_path=None``. The
   gateway appends the simulated decision to that throwaway chain and the
   chain is discarded on return. Nothing is persisted, and the deployment's
@@ -59,12 +80,18 @@ Library use::
     result = simulate("summarize_submission", {"submission_id": "S1"},
                       manifest=manifest_obj, signer=signer, now=1_800_000_000.0)
     result.verdict        # "compliant" | "escalate" | "forbidden" (gateway vocabulary)
+    result.decisions_tier # {"enabled": bool, "verdict": str|None, "reasons": [...], ...}
+                          # verdict/reasons are the tier's contribution in gateway
+                          # vocabulary; decision/reason_code/source/model_version/
+                          # rationale/lokahi_reasons mirror tier.review() verbatim
+                          # (ALLOW/ESCALATE/REFUSE, DDM codes), None when stage was off
     result.dispatched     # always False
 
 CLI (exit 0 = a verdict was computed, even a refusal; 2 = usage/input error)::
 
     python -m tools.policy_simulator --manifest M --tool T --args '<json>' \
-        --key-file K [--policy P] [--now SECONDS] [--draft]
+        --key-file K [--policy P] [--now SECONDS] [--draft] \
+        [--decisions-tier off|experimental]
     python tools/policy_simulator.py ...   # same entry point, script form
 
 Without ``--key-file``/``LOKAHI_MANIFEST_KEY`` the CLI refuses (exit 2)
@@ -136,9 +163,43 @@ class _NoVerifier:
         return False
 
 
+def _disabled_decisions_tier() -> dict[str, Any]:
+    """The decisions-tier record when no tier was enabled or consulted."""
+    return {
+        "enabled": False,
+        "verdict": None,
+        "reasons": [],
+        "decision": None,
+        "reason_code": None,
+        "source": None,
+        "model_version": None,
+        "rationale": None,
+        "lokahi_reasons": [],
+    }
+
+
+def _normalise_decisions_tier(value: Any) -> dict[str, Any]:
+    """Copy a decisions-tier record, filling any missing keys from the disabled shape."""
+    record = _disabled_decisions_tier()
+    if isinstance(value, dict):
+        record.update(copy.deepcopy(value))
+    return record
+
+
 @dataclass(frozen=True)
 class SimResult:
-    """The verdict one synthetic call would have received. Never dispatched."""
+    """The verdict one synthetic call would have received. Never dispatched.
+
+    ``decisions_tier`` is additive (ux15): ``enabled`` says whether the
+    gateway had a decisions tier at all; ``verdict``/``reasons`` are the
+    tier's contribution in gateway vocabulary (the combined verdict once
+    the tier was consulted, and the ``decisions_tier:<DDM code>`` reasons
+    it added, else ``None``/``[]``); ``decision``/``reason_code``/
+    ``source``/``model_version``/``rationale``/``lokahi_reasons`` mirror
+    the tier's real ``review()`` return verbatim (``ALLOW``/``ESCALATE``/
+    ``REFUSE`` and DDM codes, unrenamed), ``None``/``[]`` when the tier
+    was off or never consulted (any non-compliant pre-tier verdict).
+    """
 
     verdict: str
     reasons: tuple[str, ...]
@@ -150,6 +211,10 @@ class SimResult:
     sequence_verdict: Optional[str] = None
     dispatched: bool = False
     executor_calls: tuple[Any, ...] = field(default_factory=tuple)
+    decisions_tier: dict[str, Any] = field(default_factory=_disabled_decisions_tier)
+
+    def __post_init__(self) -> None:
+        object.__setattr__(self, "decisions_tier", _normalise_decisions_tier(self.decisions_tier))
 
     def to_dict(self) -> dict[str, Any]:
         """JSON-safe summary. The throwaway ledger link is deliberately absent."""
@@ -163,6 +228,7 @@ class SimResult:
             "approval_status": self.approval_status,
             "sequence_verdict": self.sequence_verdict,
             "dispatched": self.dispatched,
+            "decisions_tier": _normalise_decisions_tier(self.decisions_tier),
         }
 
 
@@ -229,6 +295,96 @@ def _coerce_signer(signer: Any) -> Any:
     raise TypeError("signer must be a Signer/verifier, key bytes or key text")
 
 
+_MISSING = object()  # sentinel: gateway exposes no decision_tier attribute at all
+
+
+def _decisions_kind(decisions: Any) -> str:
+    """Classify a ``decisions=`` value exactly as the gateway's ``_make_decision_tier`` does.
+
+    Returns ``"off"``, ``"experimental"`` or ``"tier"``; anything else is a
+    ``ValueError`` with the gateway's accepted shapes. ``None`` is the
+    simulator's unspecified default and classifies as ``"off"`` here.
+    """
+    if decisions is None or decisions is False or (isinstance(decisions, str) and decisions == "off"):
+        return "off"
+    if decisions is True or (isinstance(decisions, str) and decisions == "experimental"):
+        return "experimental"
+    if callable(getattr(decisions, "review", None)):
+        return "tier"
+    raise ValueError(
+        "decisions must be None/False/'off', True/'experimental', or a tier object "
+        "with a review() method (the same shape the gateway accepts for "
+        "experimental_decisions)"
+    )
+
+
+def _verify_factory_decisions(gateway: Any, decisions: Any) -> None:
+    """Refuse a ``decisions=`` request a factory gateway cannot be shown to satisfy.
+
+    A factory gateway cannot be retrofitted with a tier after construction,
+    so a detectable mismatch is refused instead of silently simulating
+    without the tier the caller asked for. When the gateway exposes no
+    ``decision_tier`` attribute the mismatch (if any) is not detectable
+    here and matching is the caller's responsibility (see module docstring);
+    the shape of ``decisions`` itself is always validated.
+    """
+    kind = _decisions_kind(decisions)
+    tier = getattr(gateway, "decision_tier", _MISSING)
+    if tier is _MISSING:
+        return
+    if kind == "off":
+        if tier is not None:
+            raise ValueError(
+                "decisions= requests no decisions tier, but the gateway_factory gateway "
+                "has one enabled; simulate cannot retrofit it away -- build the factory "
+                "gateway without experimental_decisions (or pass decisions=None)"
+            )
+    elif kind == "experimental":
+        if tier is None:
+            raise ValueError(
+                "decisions=True/'experimental' requested, but the gateway_factory gateway "
+                "was built without a decisions tier; simulate cannot retrofit one -- "
+                "build the factory gateway with experimental_decisions=True"
+            )
+        # A non-None tier is detectable; that it is the bundled model rather
+        # than a custom tier is not, and remains the caller's responsibility.
+    elif tier is not decisions:
+        raise ValueError(
+            "decisions= tier object is not the gateway_factory gateway's decision_tier; "
+            "simulate cannot retrofit a tier -- build the factory gateway with "
+            "experimental_decisions=<the same tier object>"
+        )
+
+
+def _decisions_tier_record(gateway: Any, data: Any, verdict: str, reasons: tuple[str, ...]) -> dict[str, Any]:
+    """Build the SimResult decisions-tier record from the gateway receipt.
+
+    ``enabled`` comes from the gateway's ``decision_tier`` attribute when
+    present (so an enabled-but-not-consulted tier still reports enabled),
+    else from the receipt itself. ``verdict``/``reasons`` summarise the
+    tier's contribution in gateway vocabulary; the remaining fields mirror
+    the tier's ``review()`` return (the receipt's ``decisions`` object)
+    verbatim. All are ``None``/``[]`` when no tier ran on this call.
+    """
+    review = data.get("decisions") if isinstance(data, dict) else None
+    tier = getattr(gateway, "decision_tier", _MISSING)
+    record = _disabled_decisions_tier()
+    record["enabled"] = (tier is not None) if tier is not _MISSING else isinstance(review, dict)
+    if isinstance(review, dict):
+        record["verdict"] = verdict
+        record["reasons"] = [r for r in reasons if r.startswith("decisions_tier:")]
+        for key in ("decision", "reason_code", "source", "rationale"):
+            value = review.get(key)
+            record[key] = value if isinstance(value, str) else None
+        version = review.get("model_version")
+        record["model_version"] = version if isinstance(version, str) else (None if version is None else str(version))
+        lokahi_reasons = review.get("lokahi_reasons")
+        record["lokahi_reasons"] = (
+            [str(r) for r in lokahi_reasons] if isinstance(lokahi_reasons, (list, tuple)) else []
+        )
+    return record
+
+
 def simulate(
     tool_name: Any,
     arguments: Any,
@@ -238,6 +394,7 @@ def simulate(
     policy: Any = None,
     now: Optional[float] = None,
     gateway_factory: Any = None,
+    decisions: Any = None,
     executor: Any = None,
     consumer: Optional[str] = None,
     content_classifier_mode: Optional[str] = None,
@@ -256,6 +413,21 @@ def simulate(
     parameters must be left unset alongside it. The caller's ``arguments``
     are deep-copied before evaluation and are never mutated, including when
     content-classifier masking (opt-in via env) rewrites the evaluated copy.
+
+    ``decisions`` is the experimental decisions tier, in exactly the shape
+    the gateway constructor accepts for ``experimental_decisions``:
+    ``None``/``False``/``"off"`` (off, the default), ``True``/
+    ``"experimental"`` (the bundled model), or a tier object with a
+    ``review()`` method such as ``decisions.DecisionTier(model=...)``.
+    The builtin path forwards it verbatim to gateway construction and the
+    gateway composes it stricter-only after the content classifier (the
+    tier reviews only still-compliant calls). With a ``gateway_factory``
+    the tier cannot be retrofitted: an explicit ``decisions=`` is verified
+    against the factory gateway's ``decision_tier`` attribute when
+    detectable and a mismatch is refused (see module docstring); a
+    ``decisions=None`` alongside a factory simply reports whatever tier
+    the factory gateway actually has. Either way the result's
+    ``decisions_tier`` record reflects the gateway that actually ran.
     """
     tripwire = executor if executor is not None else RecordingExecutor()
 
@@ -283,6 +455,8 @@ def simulate(
                 f"{gateway.ledger_path!r}; the simulator requires an in-memory ledger "
                 "(ledger_path=None) so a simulated decision can never touch a durable ledger"
             )
+        if decisions is not None:
+            _verify_factory_decisions(gateway, decisions)
     else:
         gateway = mcp_stdio_proxy.LokahiMCPGateway(
             _coerce_manifest(manifest, policy),
@@ -294,6 +468,7 @@ def simulate(
             ledger=Ledger(),
             ledger_path=None,
             content_classifier_mode=content_classifier_mode,
+            experimental_decisions=decisions,
         )
         if gateway.ledger_path is not None:  # defence in depth; construction pins it above
             raise ValueError("internal error: simulator gateway unexpectedly has a ledger_path")
@@ -323,9 +498,11 @@ def simulate(
     content_record = data.get("content_classifier")
     sequence_verdict = data.get("sequence_verdict")
     recorded_calls = getattr(tripwire, "calls", None)
+    verdict = str(data.get("verdict") or ("compliant" if response.get("allowed") else "forbidden"))
+    reasons = tuple(str(r) for r in (data.get("reasons") or []))
     return SimResult(
-        verdict=str(data.get("verdict") or ("compliant" if response.get("allowed") else "forbidden")),
-        reasons=tuple(str(r) for r in (data.get("reasons") or [])),
+        verdict=verdict,
+        reasons=reasons,
         allowed=bool(response.get("allowed")),
         tool=tool_name if isinstance(tool_name, str) and tool_name else "unknown_tool",
         content_classifier=copy.deepcopy(content_record) if isinstance(content_record, dict) else None,
@@ -334,6 +511,7 @@ def simulate(
         sequence_verdict=sequence_verdict if isinstance(sequence_verdict, str) else None,
         dispatched=False,
         executor_calls=tuple(copy.deepcopy(recorded_calls)) if isinstance(recorded_calls, list) else (),
+        decisions_tier=_decisions_tier_record(gateway, data, verdict, reasons),
     )
 
 
@@ -368,6 +546,15 @@ def main(argv: Any = None) -> int:
         choices=["off", "advisory", "enforce"],
         default=None,
         help="Pin the content-classifier mode (default: LOKAHI_CONTENT_CLASSIFIER env, else advisory)",
+    )
+    parser.add_argument(
+        "--decisions-tier",
+        choices=["off", "experimental"],
+        default=None,
+        help="Experimental learned decisions tier, mirroring the proxy CLI's --decisions flag "
+        "(default: off). 'experimental' enables the bundled model, composed stricter-only "
+        "after the content classifier. Custom tier objects are library-only: "
+        "simulate(decisions=<tier object>)",
     )
     parser.add_argument(
         "--draft",
@@ -406,6 +593,7 @@ def main(argv: Any = None) -> int:
             policy=parsed.policy,
             now=parsed.now,
             content_classifier_mode=parsed.content_classifier_mode,
+            decisions=parsed.decisions_tier,
             requester=parsed.requester,
             operator=parsed.operator,
         )
