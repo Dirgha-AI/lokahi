@@ -26,10 +26,12 @@ on valid and on field-tampered fixtures this verifier's verdict agrees
 with ``Ledger.verify()`` (and with ``Ledger.from_entries`` refusing a
 holed chain).
 
-Signatures (optional, ``--key``): native ``Ledger`` entries carry **no**
-per-entry signature — the signature-bearing objects in this repo are
-manifests, approvals, evidence packs and checkpoints. If an entry does
-carry a ``signature`` field (hex, as ``Ed25519Signer.sign`` returns), then
+Signatures (optional, ``--key``): a plain ``Ledger`` writes no per-entry
+signature — the signature-bearing objects in this repo are manifests,
+approvals, evidence packs and checkpoints — but a ledger sealed with an
+opt-in signer (``tools/ledger_signing.py``: ``Ledger(signer=...)`` or the
+gateway's ``LOKAHI_LEDGER_SIGN_KEY``) carries one on every entry. If an entry
+does carry a ``signature`` field (hex, as ``Ed25519Signer.sign`` returns), then
 with ``--key <ed25519-public-key-file>`` each signature is checked with
 the repo's existing verifier, ``lokahi_consent.Ed25519Verifier``, over
 ``lokahi.canonical(entry without "hash" and without "signature")`` — the

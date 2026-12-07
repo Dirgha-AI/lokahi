@@ -67,6 +67,7 @@ from lokahi import (  # noqa: E402
     validate_tool_policy,
 )
 import content_classifier  # noqa: E402 - Phase 1a regex secret scan of tool arguments (T-359)
+import ledger_signing  # noqa: E402 - opt-in Ed25519 ledger signing (LOKAHI_LEDGER_SIGN_KEY)
 import lokahi_ops  # noqa: E402 - the transport-agnostic operation layer
 from lokahi_temporal import (  # noqa: E402 - stateful sequence dimension
     CLAMPED as TEMPORAL_CLAMPED,
@@ -277,6 +278,21 @@ _LEDGER_FILE_LOCK = threading.Lock()
 # Set LOKAHI_LEDGER_FSYNC=0 to skip fsync on very high-volume deployments.
 _LEDGER_FSYNC = os.environ.get("LOKAHI_LEDGER_FSYNC", "1") != "0"
 
+# Opt-in Ed25519 ledger signing (tools/ledger_signing.py): set
+# LOKAHI_LEDGER_SIGN_KEY — inline key text (PEM, ed25519:<seed>, or a bare
+# hex seed; mirroring LOKAHI_MANIFEST_KEY) or a path to a key file holding
+# one of those — and every entry this gateway seals carries a "signature"
+# seated inside its entry hash: _record decisions, relay post-dispatch
+# records, and kill-switch/fail-secure events all append through the same
+# Ledger, whose _seal signs before hashing. Verify a signed ledger offline
+# with `python -m tools.verify_ledger --key <public-key-file>`. Unset (the
+# default) entries are unsigned and byte-identical to before. Set but
+# unusable — cryptography extra missing, key file unreadable/invalid — is a
+# startup GatewayConfigError, never a silent fall-back to unsigned entries.
+# CUSTODY: the value is a private signing seed; anyone holding it can forge
+# entries that verify against your public key. Keep the key file 0600 in an
+# operator-only directory and prefer a file path over inline env text.
+
 
 def append_ledger_line(path: str, entry: dict) -> None:
     """Append one ledger entry as a JSONL line, flush it, and fsync by default."""
@@ -395,6 +411,7 @@ class LokahiMCPGateway:
         notifier: Any = None,
         operator_roles: dict[str, str] | None = None,
         kill_switch: Any = None,
+        ledger_signer: Any = None,
     ) -> None:
         if signer is None:
             raise GatewayConfigError("a manifest verification key is required; refusing to start without one")
@@ -543,6 +560,39 @@ class LokahiMCPGateway:
                 ) from exc
         else:
             self.ledger = Ledger()
+        # Opt-in Ed25519 ledger signing (see the LOKAHI_LEDGER_SIGN_KEY note
+        # above): an explicit `ledger_signer=` pins the key (mirroring the
+        # content-classifier overrides), else the env var is read once, at
+        # startup. The signer is attached to the Ledger itself, so _record,
+        # the relay's post-dispatch appends and kill-switch/fail-secure
+        # events on this same ledger are all sealed signed — one chain, one
+        # rule. Set-but-unusable (missing cryptography extra, unreadable or
+        # invalid key) refuses startup here, before any entry is written;
+        # it never degrades to silently unsigned entries.
+        resolved_ledger_signer = ledger_signer
+        if resolved_ledger_signer is None:
+            _raw_sign_key = os.environ.get(ledger_signing.ENV_VAR)
+            if _raw_sign_key is not None:
+                try:
+                    resolved_ledger_signer = ledger_signing.load_signer(_raw_sign_key)
+                except (ImportError, OSError, ValueError) as exc:
+                    raise GatewayConfigError(
+                        f"{ledger_signing.ENV_VAR} is set but cannot be loaded ({exc}); "
+                        "refusing to start with unsigned ledger entries"
+                    ) from exc
+        if resolved_ledger_signer is not None:
+            _existing_signer = getattr(self.ledger, "signer", None)
+            if _existing_signer is not None and _existing_signer is not resolved_ledger_signer:
+                raise GatewayConfigError(
+                    "supplied ledger already carries a different signing key; "
+                    "refusing to guess which key seals new entries"
+                )
+            self.ledger.signer = resolved_ledger_signer
+        self.ledger_signer = (
+            resolved_ledger_signer
+            if resolved_ledger_signer is not None
+            else getattr(self.ledger, "signer", None)
+        )
         # Layer 4: Fail-secure state & WebXR teleoperation (share the ledger).
         _FailSecureManager, _WebXRTeleopBroker, _fs_available = _import_failsecure()
         if _fs_available:
