@@ -130,10 +130,7 @@ fn real_main() -> i32 {
             let _ = w.flush();
         }
         dump_issuer(&mut evaluator);
-        eprintln!(
-            "dak-gateway: stats={}",
-            evaluator.would_block_stats()
-        );
+        eprintln!("dak-gateway: stats={}", evaluator.would_block_stats());
         return 0;
     }
 
@@ -205,6 +202,9 @@ fn dump_issuer(evaluator: &mut Evaluator) {
             .unwrap_or(0);
         issuer.checkpoint(now, true);
         eprintln!("dak-receipts={}", serde_json::json!(issuer.receipts()));
-        eprintln!("dak-checkpoints={}", serde_json::json!(issuer.checkpoints()));
+        eprintln!(
+            "dak-checkpoints={}",
+            serde_json::json!(issuer.checkpoints())
+        );
     }
 }

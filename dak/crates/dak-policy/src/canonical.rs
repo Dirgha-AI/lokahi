@@ -55,11 +55,7 @@ pub fn jcs_number(value: f64) -> Result<String, String> {
         t
     };
     let _ = negative;
-    Ok(if negative {
-        format!("-{text}")
-    } else {
-        text
-    })
+    Ok(if negative { format!("-{text}") } else { text })
 }
 
 /// Parse a plain decimal string (Rust `Display` form, no exponent) into
@@ -178,7 +174,10 @@ mod tests {
             (json!({"x": 0.1}), "{\"x\":0.1}"),
             (json!({"x": 1.5}), "{\"x\":1.5}"),
             (json!({"x": 123456.0}), "{\"x\":123456}"),
-            (json!({"x": [1, 2.5, true, null, "é"]}), "{\"x\":[1,2.5,true,null,\"é\"]}"),
+            (
+                json!({"x": [1, 2.5, true, null, "é"]}),
+                "{\"x\":[1,2.5,true,null,\"é\"]}",
+            ),
             (json!({}), "{}"),
         ];
         for (value, expected) in cases {

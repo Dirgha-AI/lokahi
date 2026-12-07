@@ -28,7 +28,10 @@ fn tempdir(tag: &str) -> std::path::PathBuf {
 fn wait_for_socket(path: &std::path::Path) {
     let start = Instant::now();
     while !path.exists() {
-        assert!(start.elapsed() < Duration::from_secs(10), "socket never appeared");
+        assert!(
+            start.elapsed() < Duration::from_secs(10),
+            "socket never appeared"
+        );
         std::thread::sleep(Duration::from_millis(20));
     }
 }

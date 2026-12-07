@@ -18,7 +18,9 @@ fn load_records(path: &str) -> Result<Vec<Value>, String> {
     let trimmed = text.trim();
     if trimmed.starts_with('[') {
         let v: Value = serde_json::from_str(trimmed).map_err(|e| format!("{path}: {e}"))?;
-        v.as_array().cloned().ok_or_else(|| format!("{path}: not an array"))
+        v.as_array()
+            .cloned()
+            .ok_or_else(|| format!("{path}: not an array"))
     } else {
         let mut out = Vec::new();
         for (i, line) in trimmed.lines().enumerate() {

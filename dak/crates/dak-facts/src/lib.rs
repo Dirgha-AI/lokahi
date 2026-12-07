@@ -28,12 +28,7 @@ pub const SCHEMA_VALID_VALUES: [&str; 2] = ["yes", "no"];
 
 /// Classes whose unknown-fact outcome is REFUSE (PDP step 1); also the
 /// irreversible classes for flood/expired-approval monitors.
-pub const IRREVERSIBLE_CLASSES: [&str; 4] = [
-    "write_irreversible",
-    "money",
-    "egress",
-    "code_exec",
-];
+pub const IRREVERSIBLE_CLASSES: [&str; 4] = ["write_irreversible", "money", "egress", "code_exec"];
 
 pub fn is_irreversible(tool_class: &str) -> bool {
     IRREVERSIBLE_CLASSES.contains(&tool_class)
@@ -128,7 +123,10 @@ impl Facts {
         let mut m = Map::new();
         m.insert(
             "tool_name".to_string(),
-            self.tool_name.clone().map(Value::from).unwrap_or(Value::Null),
+            self.tool_name
+                .clone()
+                .map(Value::from)
+                .unwrap_or(Value::Null),
         );
         m.insert("tool_class".to_string(), json!(self.tool_class));
         m.insert("principal_kind".to_string(), json!(self.principal_kind));
@@ -255,6 +253,7 @@ mod tests {
     }
 
     #[test]
+    #[allow(clippy::field_reassign_with_default)]
     fn residency_unknown_enum_member_counts_unmeasured() {
         let mut f = Facts::default();
         f.residency = "unknown".to_string();
@@ -271,7 +270,8 @@ mod tests {
         let mut map = BTreeMap::new();
         map.insert("read_file".to_string(), "read".to_string());
         assert_eq!(
-            reg.pinned_tool_class("read_file", b"descriptor-v1", &map).unwrap(),
+            reg.pinned_tool_class("read_file", b"descriptor-v1", &map)
+                .unwrap(),
             Some("read".to_string())
         );
         let drift = reg

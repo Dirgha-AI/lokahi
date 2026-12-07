@@ -111,24 +111,13 @@ mod linux {
                 for (path, access) in read_only_paths
                     .iter()
                     .map(|p| (*p, FS_READ_FILE | FS_READ_DIR | FS_EXECUTE))
-                    .chain(
-                        read_write_paths
-                            .iter()
-                            .map(|p| (*p, HANDLED_FS)),
-                    )
+                    .chain(read_write_paths.iter().map(|p| (*p, HANDLED_FS)))
                 {
                     let cpath = std::ffi::CString::new(path.as_os_str().as_bytes())
                         .map_err(|_| "path contains NUL".to_string())?;
-                    let parent_fd = libc::open(
-                        cpath.as_ptr(),
-                        libc::O_PATH | libc::O_CLOEXEC,
-                    );
+                    let parent_fd = libc::open(cpath.as_ptr(), libc::O_PATH | libc::O_CLOEXEC);
                     if parent_fd < 0 {
-                        return Err(format!(
-                            "open({}): {}",
-                            path.display(),
-                            errno_string()
-                        ));
+                        return Err(format!("open({}): {}", path.display(), errno_string()));
                     }
                     let rule = PathBeneathAttr {
                         allowed_access_fs: access,
@@ -195,10 +184,7 @@ pub fn apply_landlock_readonly(_paths: &[&std::path::Path]) -> Result<(), String
 }
 
 #[cfg(not(target_os = "linux"))]
-pub fn apply_landlock(
-    _ro: &[&std::path::Path],
-    _rw: &[&std::path::Path],
-) -> Result<(), String> {
+pub fn apply_landlock(_ro: &[&std::path::Path], _rw: &[&std::path::Path]) -> Result<(), String> {
     Err("no-kernel-confinement: Landlock unavailable on this platform".to_string())
 }
 

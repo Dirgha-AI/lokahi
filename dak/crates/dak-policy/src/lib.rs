@@ -8,7 +8,7 @@
 
 pub mod canonical;
 
-use dak_facts::{TOOL_CLASSES};
+use dak_facts::TOOL_CLASSES;
 use serde_json::{json, Map, Value};
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -91,8 +91,7 @@ fn parse_iso8601(text: &str) -> Result<f64, String> {
             return Err(err());
         }
         let digits = &text[start..end];
-        frac = digits.parse::<f64>().map_err(|_| err())?
-            / 10f64.powi(digits.len() as i32);
+        frac = digits.parse::<f64>().map_err(|_| err())? / 10f64.powi(digits.len() as i32);
         idx = end;
     }
     let offset_secs: i64 = if bytes.get(idx) == Some(&b'Z') {
@@ -138,9 +137,9 @@ impl PolicyPack {
             .ok_or_else(|| "policy pack must be a JSON object".to_string())?;
         let mut tool_class_map = BTreeMap::new();
         if let Some(m) = obj.get("tool_class_map").filter(|v| !v.is_null()) {
-            let mobj = m
-                .as_object()
-                .ok_or_else(|| "tool_class_map must map tool names to tool-class strings".to_string())?;
+            let mobj = m.as_object().ok_or_else(|| {
+                "tool_class_map must map tool names to tool-class strings".to_string()
+            })?;
             for (k, v) in mobj {
                 let vs = v.as_str().ok_or_else(|| {
                     "tool_class_map must map tool names to tool-class strings".to_string()
@@ -156,7 +155,9 @@ impl PolicyPack {
                     for item in a {
                         s.insert(
                             item.as_str()
-                                .ok_or_else(|| format!("{key} must be a list of tool-name strings"))?
+                                .ok_or_else(|| {
+                                    format!("{key} must be a list of tool-name strings")
+                                })?
                                 .to_string(),
                         );
                     }
@@ -168,7 +169,10 @@ impl PolicyPack {
         let deny_tools = str_set("deny_tools")?;
         let allowlisted = str_set("allowlisted_code_exec_tools")?;
         let mut obligations: BTreeMap<String, Vec<String>> = BTreeMap::new();
-        if let Some(o) = obj.get("obligations_by_tool_class").filter(|v| !v.is_null()) {
+        if let Some(o) = obj
+            .get("obligations_by_tool_class")
+            .filter(|v| !v.is_null())
+        {
             let oobj = o
                 .as_object()
                 .ok_or_else(|| "obligations_by_tool_class must be an object".to_string())?;
@@ -180,7 +184,10 @@ impl PolicyPack {
                 for item in arr {
                     vals.push(
                         item.as_str()
-                            .ok_or_else(|| "obligations_by_tool_class must map tool classes to string lists".to_string())?
+                            .ok_or_else(|| {
+                                "obligations_by_tool_class must map tool classes to string lists"
+                                    .to_string()
+                            })?
                             .to_string(),
                     );
                 }
@@ -267,7 +274,9 @@ impl PolicyPack {
         }
         for class in self.obligations_by_tool_class.keys() {
             if !TOOL_CLASSES.contains(&class.as_str()) {
-                return Err(format!("obligations name unknown tool classes: [{class:?}]"));
+                return Err(format!(
+                    "obligations name unknown tool classes: [{class:?}]"
+                ));
             }
         }
         Ok(())
@@ -287,12 +296,7 @@ impl PolicyPack {
         self.obligations_by_tool_class
             .get(tool_class)
             .cloned()
-            .unwrap_or_else(|| {
-                DEFAULT_OBLIGATIONS
-                    .iter()
-                    .map(|s| s.to_string())
-                    .collect()
-            })
+            .unwrap_or_else(|| DEFAULT_OBLIGATIONS.iter().map(|s| s.to_string()).collect())
     }
 
     pub fn is_expired(&self, now: Option<f64>) -> bool {
@@ -506,7 +510,8 @@ pub fn decide_pdp(facts: &dak_facts::Facts, pack: &PolicyPack) -> Decision {
         if schema_unknown || !coverage_unknown.is_empty() {
             reasons.push(INPUT_UNMEASURABLE.to_string());
         }
-        if is_irreversible(&facts.tool_class) || !TOOL_CLASSES.contains(&facts.tool_class.as_str()) {
+        if is_irreversible(&facts.tool_class) || !TOOL_CLASSES.contains(&facts.tool_class.as_str())
+        {
             return make_decision(facts, "REFUSE", 1, reasons, Vec::new());
         }
         return make_decision(facts, "ESCALATE", 1, reasons, Vec::new());
@@ -665,23 +670,64 @@ mod tests {
             let facts = dak_facts::Facts::from_dict(&case["facts"]);
             let expected = &case["expected"];
             let got = decide_pdp(&facts, &pack);
-            assert_eq!(got.decision, expected["decision"].as_str().unwrap(), "case {i} facts={}", case["facts"]);
+            assert_eq!(
+                got.decision,
+                expected["decision"].as_str().unwrap(),
+                "case {i} facts={}",
+                case["facts"]
+            );
             assert_eq!(got.reason, expected["reason"].as_str().unwrap(), "case {i}");
-            assert_eq!(got.step, expected["step"].as_i64().unwrap() as i32, "case {i}");
-            assert_eq!(got.outcome(), expected["outcome"].as_str().unwrap(), "case {i}");
+            assert_eq!(
+                got.step,
+                expected["step"].as_i64().unwrap() as i32,
+                "case {i}"
+            );
+            assert_eq!(
+                got.outcome(),
+                expected["outcome"].as_str().unwrap(),
+                "case {i}"
+            );
             let exp_reasons: Vec<String> = expected["reasons"]
-                .as_array().unwrap().iter().map(|v| v.as_str().unwrap().to_string()).collect();
+                .as_array()
+                .unwrap()
+                .iter()
+                .map(|v| v.as_str().unwrap().to_string())
+                .collect();
             assert_eq!(got.reasons, exp_reasons, "case {i}");
             let exp_obl: Vec<String> = expected["obligations"]
-                .as_array().unwrap().iter().map(|v| v.as_str().unwrap().to_string()).collect();
+                .as_array()
+                .unwrap()
+                .iter()
+                .map(|v| v.as_str().unwrap().to_string())
+                .collect();
             assert_eq!(got.obligations, exp_obl, "case {i}");
-            assert_eq!(got.extraction_coverage.resolved, expected["extraction_coverage"]["resolved"].as_u64().unwrap() as usize, "case {i}");
-            assert_eq!(got.extraction_coverage.unknown, expected["extraction_coverage"]["unknown"].as_array().unwrap().iter().map(|v| v.as_str().unwrap().to_string()).collect::<Vec<_>>(), "case {i}");
-            assert_eq!(got.extraction_coverage.resolved + got.extraction_coverage.unknown.len(), 6, "case {i} total defined");
+            assert_eq!(
+                got.extraction_coverage.resolved,
+                expected["extraction_coverage"]["resolved"]
+                    .as_u64()
+                    .unwrap() as usize,
+                "case {i}"
+            );
+            assert_eq!(
+                got.extraction_coverage.unknown,
+                expected["extraction_coverage"]["unknown"]
+                    .as_array()
+                    .unwrap()
+                    .iter()
+                    .map(|v| v.as_str().unwrap().to_string())
+                    .collect::<Vec<_>>(),
+                "case {i}"
+            );
+            assert_eq!(
+                got.extraction_coverage.resolved + got.extraction_coverage.unknown.len(),
+                6,
+                "case {i} total defined"
+            );
         }
     }
 
     #[test]
+    #[allow(clippy::field_reassign_with_default)]
     fn pairwise_precedence_spot_checks() {
         // Step 1 beats step 6 deny and step 5; code_exec deny beats step 5.
         let root = format!("{}/../..", env!("CARGO_MANIFEST_DIR"));

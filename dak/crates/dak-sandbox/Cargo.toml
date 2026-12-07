@@ -3,11 +3,7 @@ name = "dak-sandbox"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
-description = "DAK Linux Landlock confinement via raw syscalls (placeholder until BRIEF step 3)"
+description = "DAK Linux Landlock confinement via raw syscalls; no-kernel-confinement elsewhere"
 
 [target.'cfg(target_os = "linux")'.dependencies]
 libc.workspace = true
-
-[dependencies]
-serde.workspace = true
-serde_json.workspace = true

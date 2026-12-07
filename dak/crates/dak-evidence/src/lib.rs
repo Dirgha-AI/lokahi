@@ -30,7 +30,7 @@ pub const GENESIS_HASH: &str = "000000000000000000000000000000000000000000000000
 
 pub fn hmac_sha256(key: &[u8], message: &[u8]) -> Vec<u8> {
     const BLOCK: usize = 64;
-    let mut key_block = vec![0u8; BLOCK];
+    let mut key_block = [0u8; BLOCK];
     if key.len() > BLOCK {
         let mut h = Sha256::new();
         h.update(key);
@@ -47,7 +47,7 @@ pub fn hmac_sha256(key: &[u8], message: &[u8]) -> Vec<u8> {
     let inner_hash = inner.finalize();
     let mut outer = Sha256::new();
     outer.update(&opad);
-    outer.update(&inner_hash);
+    outer.update(inner_hash);
     outer.finalize().to_vec()
 }
 
@@ -215,11 +215,7 @@ impl ReceiptIssuer {
         &self.prev_hash
     }
 
-    pub fn issue_with_pack(
-        &mut self,
-        a: IssueArgs,
-        pack: &PolicyPack,
-    ) -> Result<Value, String> {
+    pub fn issue_with_pack(&mut self, a: IssueArgs, pack: &PolicyPack) -> Result<Value, String> {
         if a.nonce.is_empty() {
             return Err("nonce must be a non-empty string".to_string());
         }
@@ -238,7 +234,10 @@ impl ReceiptIssuer {
         let mut body = Map::new();
         body.insert(
             "receipt_id".into(),
-            json!(a.receipt_id.clone().unwrap_or_else(|| format!("dak-{seq:020}"))),
+            json!(a
+                .receipt_id
+                .clone()
+                .unwrap_or_else(|| format!("dak-{seq:020}"))),
         );
         body.insert("tenant_id".into(), json!(tenant));
         body.insert("seq".into(), json!(seq));
@@ -327,7 +326,10 @@ impl ReceiptIssuer {
         let mut body = Map::new();
         body.insert(
             "checkpoint_id".into(),
-            json!(format!("ckpt-{seq:020}-{}", &head_hash[..16.min(head_hash.len())])),
+            json!(format!(
+                "ckpt-{seq:020}-{}",
+                &head_hash[..16.min(head_hash.len())]
+            )),
         );
         body.insert("tenant_id".into(), json!(self.tenant_id));
         body.insert("seq".into(), json!(seq));
@@ -389,7 +391,14 @@ impl VerificationReport {
             })
             .collect();
         lines.push(String::new());
-        lines.push(if self.ok { "VERIFIED" } else { "VERIFICATION FAILED" }.to_string());
+        lines.push(
+            if self.ok {
+                "VERIFIED"
+            } else {
+                "VERIFICATION FAILED"
+            }
+            .to_string(),
+        );
         lines.join("\n")
     }
 }
@@ -456,14 +465,21 @@ pub fn verify_receipt_chain(
     report.add(
         "chain sequence",
         seq_ok,
-        if seq_ok { "seqs are 0..n-1 contiguous" } else { "seq gap, duplicate, or reordering" },
+        if seq_ok {
+            "seqs are 0..n-1 contiguous"
+        } else {
+            "seq gap, duplicate, or reordering"
+        },
     );
 
     let mut prev_ok = true;
     let mut expected_prev: Option<String> = Some(GENESIS_HASH.to_string());
     let mut prev_hashes: Vec<Option<String>> = Vec::new();
     for r in receipts {
-        let this_prev = r.get("prev_hash").and_then(Value::as_str).map(str::to_string);
+        let this_prev = r
+            .get("prev_hash")
+            .and_then(Value::as_str)
+            .map(str::to_string);
         if this_prev != expected_prev {
             prev_ok = false;
         }
@@ -477,10 +493,9 @@ pub fn verify_receipt_chain(
         let ok = obj(r)
             .and_then(|m| {
                 let body = body_without(m, &["sig", "hash"]);
-                body_hash(&body).ok().filter(|h| {
-                    Some(h.as_str())
-                        == r.get("hash").and_then(Value::as_str)
-                })
+                body_hash(&body)
+                    .ok()
+                    .filter(|h| Some(h.as_str()) == r.get("hash").and_then(Value::as_str))
             })
             .is_some();
         if !ok {
@@ -499,9 +514,8 @@ pub fn verify_receipt_chain(
     };
     report.add("receipt hashes", hash_bad.is_empty(), &hash_detail);
 
-    let key_for = |key_id: Option<&str>| -> Option<Vec<u8>> {
-        key_id.and_then(|k| keys.get(k).cloned())
-    };
+    let key_for =
+        |key_id: Option<&str>| -> Option<Vec<u8>> { key_id.and_then(|k| keys.get(k).cloned()) };
 
     let mut sig_bad: Vec<String> = Vec::new();
     for r in receipts {
@@ -523,7 +537,11 @@ pub fn verify_receipt_chain(
             )),
         }
     }
-    report.add("receipt signatures", sig_bad.is_empty(), &sig_bad.join("; "));
+    report.add(
+        "receipt signatures",
+        sig_bad.is_empty(),
+        &sig_bad.join("; "),
+    );
 
     let nonces: Vec<Option<String>> = receipts
         .iter()
@@ -537,7 +555,11 @@ pub fn verify_receipt_chain(
     report.add(
         "nonce uniqueness (replay)",
         nonce_ok,
-        if nonce_ok { "" } else { "duplicate or empty nonce" },
+        if nonce_ok {
+            ""
+        } else {
+            "duplicate or empty nonce"
+        },
     );
 
     let expired: Vec<String> = receipts
@@ -546,7 +568,12 @@ pub fn verify_receipt_chain(
             Some(e) => now > e,
             None => true,
         })
-        .map(|r| r.get("receipt_id").and_then(Value::as_str).unwrap_or("<missing>").to_string())
+        .map(|r| {
+            r.get("receipt_id")
+                .and_then(Value::as_str)
+                .unwrap_or("<missing>")
+                .to_string()
+        })
         .collect();
     let expiry_detail = if expired.is_empty() {
         String::new()
@@ -576,7 +603,11 @@ pub fn verify_receipt_chain(
     }
     let digests: BTreeSet<Option<String>> = receipts
         .iter()
-        .map(|r| r.get("policy_digest").and_then(Value::as_str).map(str::to_string))
+        .map(|r| {
+            r.get("policy_digest")
+                .and_then(Value::as_str)
+                .map(str::to_string)
+        })
         .collect();
     report.add(
         "policy digest consistency",
@@ -594,35 +625,49 @@ pub fn verify_receipt_chain(
 
     let mut profile_bad: Vec<String> = Vec::new();
     for r in receipts {
-        let rid = r.get("receipt_id").and_then(Value::as_str).unwrap_or("<missing>");
+        let rid = r
+            .get("receipt_id")
+            .and_then(Value::as_str)
+            .unwrap_or("<missing>");
         for p in bound_problems(r) {
             profile_bad.push(format!("{rid}: {p}"));
         }
     }
-    report.add("receipt profile", profile_bad.is_empty(), &profile_bad.join("; "));
+    report.add(
+        "receipt profile",
+        profile_bad.is_empty(),
+        &profile_bad.join("; "),
+    );
 
     if let Some(args_map) = args_by_receipt_id {
         let mut args_bad: Vec<String> = Vec::new();
         for r in receipts {
-            let rid = r.get("receipt_id").and_then(Value::as_str).unwrap_or("<missing>");
+            let rid = r
+                .get("receipt_id")
+                .and_then(Value::as_str)
+                .unwrap_or("<missing>");
             let Some(args) = args_map.get(rid) else {
                 args_bad.push(format!("{rid}: no arguments supplied"));
                 continue;
             };
             let Some(key) = key_for(r.get("key_id").and_then(Value::as_str)) else {
-                args_bad.push(format!("{rid}: no HMAC key available to recompute args digest"));
+                args_bad.push(format!(
+                    "{rid}: no HMAC key available to recompute args digest"
+                ));
                 continue;
             };
             let extract = redacted_extract(args, &key);
-            let digest_ok = digest_of_extract(&extract, &key)
-                .ok()
-                .as_deref()
+            let digest_ok = digest_of_extract(&extract, &key).ok().as_deref()
                 == r.get("request_digest").and_then(Value::as_str);
             if extract != *r.get("args_extract").unwrap_or(&Value::Null) || !digest_ok {
                 args_bad.push(format!("{rid}: args digest mismatch"));
             }
         }
-        report.add("redacted args digest", args_bad.is_empty(), &args_bad.join("; "));
+        report.add(
+            "redacted args digest",
+            args_bad.is_empty(),
+            &args_bad.join("; "),
+        );
     }
 
     // Checkpoint anchors + head anchoring (truncation).
@@ -657,14 +702,17 @@ pub fn verify_receipt_chain(
         }
         let hash_ok = obj(ckpt).and_then(|m| {
             let body = body_without(m, &["sig", "hash"]);
-            body_hash(&body).ok().filter(|h| {
-                Some(h.as_str()) == ckpt.get("hash").and_then(Value::as_str)
-            })
+            body_hash(&body)
+                .ok()
+                .filter(|h| Some(h.as_str()) == ckpt.get("hash").and_then(Value::as_str))
         });
         if hash_ok.is_none() {
             anchor_problems.push(format!("checkpoint {cid}: hash mismatch"));
         }
-        match (obj(ckpt), key_for(ckpt.get("key_id").and_then(Value::as_str))) {
+        match (
+            obj(ckpt),
+            key_for(ckpt.get("key_id").and_then(Value::as_str)),
+        ) {
             (Some(m), Some(key)) => {
                 let body = body_without(m, &["sig", "hash"]);
                 let sig = ckpt.get("sig").and_then(Value::as_str).unwrap_or("");
@@ -675,11 +723,18 @@ pub fn verify_receipt_chain(
             _ => anchor_problems.push(format!("checkpoint {cid}: unknown/unverifiable key")),
         }
     }
-    let last_seq = receipts.last().and_then(|r| r.get("seq")).and_then(Value::as_i64);
+    let last_seq = receipts
+        .last()
+        .and_then(|r| r.get("seq"))
+        .and_then(Value::as_i64);
     if !checkpoints.is_empty() && last_seq != Some(prev_ckpt_seq) {
         anchor_problems.push("chain head not anchored (truncated chain or unanchored tail)".into());
     }
-    report.add("checkpoint anchors", anchor_problems.is_empty(), &anchor_problems.join("; "));
+    report.add(
+        "checkpoint anchors",
+        anchor_problems.is_empty(),
+        &anchor_problems.join("; "),
+    );
     let _ = prev_hashes.pop();
     report
 }
@@ -737,7 +792,11 @@ mod tests {
         let mut tampered = receipts.clone();
         tampered[0]["decision"] = json!("REFUSE");
         let r = verify_receipt_chain(&tampered, &checkpoints, &keyring(), now, None, None);
-        assert!(!r.ok && r.render().contains("[FAIL] receipt hashes"), "{}", r.render());
+        assert!(
+            !r.ok && r.render().contains("[FAIL] receipt hashes"),
+            "{}",
+            r.render()
+        );
 
         // Truncation: drop the tail receipt, keep checkpoints.
         let truncated = receipts[..2].to_vec();
@@ -746,25 +805,53 @@ mod tests {
 
         // Missing checkpoint anchor entirely.
         let r = verify_receipt_chain(&receipts, &[], &keyring(), now, None, None);
-        assert!(!r.ok && r.render().contains("checkpoint anchors"), "{}", r.render());
+        assert!(
+            !r.ok && r.render().contains("checkpoint anchors"),
+            "{}",
+            r.render()
+        );
 
         // Replay: duplicate nonce (first receipt repeated as second).
         let mut replayed = receipts.clone();
         replayed[1] = receipts[0].clone();
         let r = verify_receipt_chain(&replayed, &checkpoints, &keyring(), now, None, None);
-        assert!(!r.ok && r.render().contains("nonce uniqueness (replay)"), "{}", r.render());
+        assert!(
+            !r.ok && r.render().contains("nonce uniqueness (replay)"),
+            "{}",
+            r.render()
+        );
 
         // Expiry.
-        let r = verify_receipt_chain(&receipts, &checkpoints, &keyring(), now + 10_000.0, None, None);
-        assert!(!r.ok && r.render().contains("[FAIL] receipt expiry"), "{}", r.render());
+        let r = verify_receipt_chain(
+            &receipts,
+            &checkpoints,
+            &keyring(),
+            now + 10_000.0,
+            None,
+            None,
+        );
+        assert!(
+            !r.ok && r.render().contains("[FAIL] receipt expiry"),
+            "{}",
+            r.render()
+        );
 
         // Wrong policy digest expectation.
         let r = verify_receipt_chain(&receipts, &checkpoints, &keyring(), now, Some("00"), None);
-        assert!(!r.ok && r.render().contains("[FAIL] policy digest\n") || r.render().contains("[FAIL] policy digest"), "{}", r.render());
+        assert!(
+            !r.ok && r.render().contains("[FAIL] policy digest\n")
+                || r.render().contains("[FAIL] policy digest"),
+            "{}",
+            r.render()
+        );
 
         // Unknown key_id.
         let r = verify_receipt_chain(&receipts, &checkpoints, &BTreeMap::new(), now, None, None);
-        assert!(!r.ok && r.render().contains("unknown/unverifiable key"), "{}", r.render());
+        assert!(
+            !r.ok && r.render().contains("unknown/unverifiable key"),
+            "{}",
+            r.render()
+        );
 
         // Args commitment: correct args pass, altered args fail.
         let args_map: BTreeMap<String, Value> = v["args"]
@@ -773,15 +860,33 @@ mod tests {
             .iter()
             .map(|(k, val)| (k.clone(), val.clone()))
             .collect();
-        let r = verify_receipt_chain(&receipts, &checkpoints, &keyring(), now, None, Some(&args_map));
+        let r = verify_receipt_chain(
+            &receipts,
+            &checkpoints,
+            &keyring(),
+            now,
+            None,
+            Some(&args_map),
+        );
         assert!(r.ok, "correct args must pass:\n{}", r.render());
         let mut bad_args = args_map.clone();
         bad_args.insert(
             "dak-00000000000000000001".to_string(),
             json!({"amount_minor": 999, "card": "4111"}),
         );
-        let r = verify_receipt_chain(&receipts, &checkpoints, &keyring(), now, None, Some(&bad_args));
-        assert!(!r.ok && r.render().contains("redacted args digest"), "{}", r.render());
+        let r = verify_receipt_chain(
+            &receipts,
+            &checkpoints,
+            &keyring(),
+            now,
+            None,
+            Some(&bad_args),
+        );
+        assert!(
+            !r.ok && r.render().contains("redacted args digest"),
+            "{}",
+            r.render()
+        );
     }
 
     #[test]
@@ -803,7 +908,11 @@ mod tests {
         let mk = |nonce: &str| IssueArgs {
             facts: facts.clone(),
             decision: decision.clone(),
-            monitor: dak_monitor::MonitorVerdict { floor: None, triggers: vec![], alarm: false },
+            monitor: dak_monitor::MonitorVerdict {
+                floor: None,
+                triggers: vec![],
+                alarm: false,
+            },
             args: json!({"path": "x"}),
             now: 1_700_000_000,
             nonce: nonce.to_string(),
@@ -812,7 +921,11 @@ mod tests {
         };
         assert!(issuer.issue_with_pack(mk("dup"), &pack).is_ok());
         assert!(issuer.issue_with_pack(mk("dup"), &pack).is_err());
-        assert_eq!(issuer.receipts().len(), 1, "rejected replay must not burn a seq");
+        assert_eq!(
+            issuer.receipts().len(),
+            1,
+            "rejected replay must not burn a seq"
+        );
     }
 
     #[test]
@@ -837,7 +950,11 @@ mod tests {
                     IssueArgs {
                         facts,
                         decision,
-                        monitor: dak_monitor::MonitorVerdict { floor: None, triggers: vec![], alarm: false },
+                        monitor: dak_monitor::MonitorVerdict {
+                            floor: None,
+                            triggers: vec![],
+                            alarm: false,
+                        },
                         args: json!({"path": "x"}),
                         now: 1_700_000_000,
                         nonce: format!("n{i}"),

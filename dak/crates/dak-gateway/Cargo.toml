@@ -3,7 +3,7 @@ name = "dak-gateway"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
-description = "DAK MCP tools/call gateway (stdio proxy), shadow default (placeholder until BRIEF step 3/6)"
+description = "DAK MCP tools/call stdio gateway, shadow default"
 
 [dependencies]
 dak-facts = { path = "../dak-facts" }

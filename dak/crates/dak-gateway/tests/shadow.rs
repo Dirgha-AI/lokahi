@@ -15,11 +15,16 @@ fn run_gateway(mode_args: &[&str]) -> (String, String) {
         .args(["--pack", &format!("{root}/tests/vectors/pack.json")])
         .args(mode_args)
         .args([
-            "--principal", "agent",
-            "--approval", "verified",
-            "--residency", "allowed",
-            "--provenance", "capability_token",
-            "--upstream-cmd", DUMMY,
+            "--principal",
+            "agent",
+            "--approval",
+            "verified",
+            "--residency",
+            "allowed",
+            "--provenance",
+            "capability_token",
+            "--upstream-cmd",
+            DUMMY,
         ])
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
@@ -44,7 +49,10 @@ fn default_mode_is_shadow_and_never_blocks() {
     // No --mode flag: shadow is the default.
     let (stdout, stderr) = run_gateway(&[]);
     // code_exec reached the dummy upstream (its "ok run_shell" reply came back).
-    assert!(stdout.contains("ok run_shell"), "shadow must forward:\n{stdout}\n{stderr}");
+    assert!(
+        stdout.contains("ok run_shell"),
+        "shadow must forward:\n{stdout}\n{stderr}"
+    );
     assert!(stdout.contains("ok read_file"), "{stdout}");
     assert!(stdout.contains("ok charge_card"), "{stdout}");
     // would-block stats by class on stderr.
@@ -55,7 +63,10 @@ fn default_mode_is_shadow_and_never_blocks() {
 #[test]
 fn enforce_mode_blocks_would_block_calls() {
     let (stdout, _stderr) = run_gateway(&["--mode", "enforce"]);
-    assert!(!stdout.contains("ok run_shell"), "enforce must block code_exec:\n{stdout}");
+    assert!(
+        !stdout.contains("ok run_shell"),
+        "enforce must block code_exec:\n{stdout}"
+    );
     assert!(stdout.contains("DAK REFUSE"), "{stdout}");
     assert!(stdout.contains("ok read_file"), "{stdout}");
     // money with approval=verified (host-asserted) + capability token is ALLOW.

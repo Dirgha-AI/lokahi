@@ -200,7 +200,9 @@ impl Evaluator {
         let mut by_class: BTreeMap<String, usize> = BTreeMap::new();
         let mut would_block = 0usize;
         for rec in &self.log {
-            *by_decision.entry(rec.decision.decision.clone()).or_default() += 1;
+            *by_decision
+                .entry(rec.decision.decision.clone())
+                .or_default() += 1;
             *by_outcome.entry(rec.decision.outcome()).or_default() += 1;
             if rec.would_block() {
                 would_block += 1;

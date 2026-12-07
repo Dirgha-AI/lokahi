@@ -3,7 +3,7 @@ name = "dak-evidence"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
-description = "DAK checkpointed receipts and offline verifier (placeholder until BRIEF step 5)"
+description = "DAK checkpointed receipts, HMAC commitments, offline verifier (dak-verify)"
 
 [dependencies]
 dak-facts = { path = "../dak-facts" }

@@ -3,7 +3,7 @@ name = "dak-monitor"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
-description = "DAK tighten-only monitor predicates (placeholder until BRIEF step 4/7)"
+description = "DAK tighten-only monitors, approval resolution + TOCTOU recheck, degradation table"
 
 [dependencies]
 dak-facts = { path = "../dak-facts" }
