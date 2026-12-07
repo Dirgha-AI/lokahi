@@ -1,0 +1,31 @@
+{
+  "id": "LC-045",
+  "description": "Cedar agent-schema missing context attribute is REFUSE (XACML Indeterminate), never ALLOW",
+  "kind": "cedar",
+  "input": {
+    "source": "permit(principal, action == Action::\"read_meter\", resource) when { context.clearance == \"approved\" };",
+    "profile": "agent",
+    "principal": "User::alice",
+    "action": "Action::read_meter",
+    "resource": "Meter::M-104",
+    "context": {}
+  },
+  "expected": {
+    "verdict": "REFUSE",
+    "allowed": false,
+    "profile": "agent",
+    "source_format": "cedar",
+    "fail_closed": false,
+    "errors_count": 0,
+    "missing_attributes": [
+      "context.clearance"
+    ],
+    "reasons": [
+      "missing_attribute:context.clearance"
+    ],
+    "xacml_decision": "Indeterminate",
+    "lokahi_outcome": "REFUSED",
+    "xacml_on_fail": "exception",
+    "status_code_contains": "missing-attribute"
+  }
+}

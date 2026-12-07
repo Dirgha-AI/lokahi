@@ -73,6 +73,8 @@ keys fail the case, so a typo cannot silently weaken a case.
 | `receipt` | one gateway call + its ledger | `action_digest` (sha256 hex), receipt verdict/outcome, ledger entry and chain |
 | `scitt` | `lokahi_scitt` over a DAK receipt | envelope format, honest `alg` (HS256 on the HMAC path), payload digest, signature, checkpoint anchor, tamper rejection |
 | `ledger_tamper` | append two entries, edit one | hash chain verifies before, fails at the edited index after |
+| `cedar` | Cedar subset frontend (`parse_cedar_to_ir` + `evaluate_ir`) | frontend verdict, missing condition operands (`missing_attributes` / `missing_attribute:<operand>` reasons), and the XACML view (`Indeterminate` / `REFUSED` / missing-attribute status) — a missing attribute under the agent schema is a REFUSE, never an ALLOW (LC-045) |
+| `evaluate_rules` | `lokahi.evaluate_rules()` ordered rules over JSON attributes | verdict/outcome/reasons/`allowed` and the XACML view — a required field that is absent is `indeterminate`/`REFUSED` and is never skipped in favour of a later allow rule (LC-046) |
 
 Every `evaluate`/`gateway`/`receipt` case runs against the fixture
 manifest built by `build_manifest()` in `conformance/v1/runner.py`

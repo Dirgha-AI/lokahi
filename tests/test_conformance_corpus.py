@@ -66,7 +66,8 @@ def test_every_case_file_has_numbered_id_and_required_fields():
         for field in ("id", "description", "kind", "input", "expected"):
             assert field in case, (case.get("id"), field)
         assert case["kind"] in {
-            "evaluate", "outcome", "xacml", "gateway", "receipt", "scitt", "ledger_tamper",
+            "evaluate", "outcome", "xacml", "gateway", "receipt", "scitt",
+            "ledger_tamper", "cedar", "evaluate_rules",
         }
 
 

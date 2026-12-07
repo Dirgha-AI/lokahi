@@ -1,0 +1,36 @@
+{
+  "id": "LC-046",
+  "description": "AGT-shaped absent required field is indeterminate REFUSED, never skipped to a later allow (fail-closed)",
+  "kind": "evaluate_rules",
+  "input": {
+    "rules": [
+      {
+        "id": "agt-allow-read-approved",
+        "effect": "allow",
+        "conditions": {
+          "tool": "read_meter",
+          "clearance": "approved"
+        }
+      },
+      {
+        "id": "agt-fallback-allow",
+        "effect": "allow"
+      }
+    ],
+    "attributes": {
+      "tool": "read_meter"
+    }
+  },
+  "expected": {
+    "verdict": "indeterminate",
+    "outcome": "REFUSED",
+    "on_fail": "exception",
+    "allowed": false,
+    "reasons": [
+      "missing_attribute:clearance"
+    ],
+    "xacml_decision": "Indeterminate",
+    "lokahi_outcome": "REFUSED",
+    "status_code_contains": "missing-attribute"
+  }
+}

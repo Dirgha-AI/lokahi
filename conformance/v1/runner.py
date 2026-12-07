@@ -55,6 +55,14 @@ import lokahi_dak as dak  # noqa: E402
 import lokahi_scitt as scitt  # noqa: E402
 import lokahi_xacml as xacml  # noqa: E402
 from lokahi import Action, Consent, Ledger, Manifest, Signer, bind_consents, evaluate  # noqa: E402
+# The frontend's own operand resolution is reused for the cedar kind so the
+# runner's missing-attribute detection cannot drift from evaluate_ir (T-167).
+from lokahi_policy_frontends import (  # noqa: E402
+    _MISSING,
+    _resolve_operand,
+    evaluate_ir,
+    parse_cedar_to_ir,
+)
 
 SUITE_VERSION = "v1"
 MANIFEST_KEY = b"conformance-v1-manifest-key-0123456"
@@ -473,6 +481,131 @@ def _run_ledger_tamper(case_input: dict[str, Any]) -> dict[str, Any]:
     }
 
 
+def _xacml_fields(verdict: Any, reasons: list[str]) -> dict[str, Any]:
+    """XACML view of a verdict+reasons pair (REFUSED -> Indeterminate)."""
+    doc = xacml.decision_to_xacml({"verdict": verdict, "reasons": reasons})
+    return {
+        "xacml_decision": doc["decision"],
+        "lokahi_outcome": doc["lokahi_outcome"],
+        "xacml_on_fail": doc.get("on_fail"),
+        "status_code": doc["status"]["code"],
+    }
+
+
+def _cedar_values(case_input: dict[str, Any]) -> dict[str, Any]:
+    """Request values for operand resolution, mirroring evaluate_ir's own
+    construction (input/context flattening plus supplied principal/action/
+    resource) so missing-operand detection matches evaluation exactly."""
+    ctx = case_input.get("context", {})
+    if ctx is None:
+        ctx = {}
+    if not isinstance(ctx, dict):
+        raise CaseFailure("cedar input context must be an object")
+    input_ctx: dict[str, Any] = {}
+    if isinstance(ctx.get("input"), dict):
+        input_ctx.update(ctx["input"])
+    nested = ctx.get("context")
+    context_values: dict[str, Any] = (
+        dict(nested) if isinstance(nested, dict)
+        else {k: v for k, v in ctx.items() if k not in ("input", "context")}
+    )
+    supplied = {
+        "principal": case_input.get("principal")
+        if case_input.get("principal") is not None
+        else input_ctx.get("principal", context_values.get("principal")),
+        "action": case_input.get("action")
+        if case_input.get("action") is not None
+        else input_ctx.get("action", context_values.get("action")),
+        "resource": case_input.get("resource")
+        if case_input.get("resource") is not None
+        else input_ctx.get("resource", context_values.get("resource")),
+    }
+    for name, value in supplied.items():
+        if value is not None:
+            input_ctx.setdefault(name, value)
+            context_values.setdefault(name, value)
+    return {
+        "principal": supplied["principal"],
+        "action": supplied["action"],
+        "resource": supplied["resource"],
+        "input": input_ctx,
+        "context": context_values,
+    }
+
+
+def _run_cedar(case_input: dict[str, Any]) -> dict[str, Any]:
+    """Cedar subset frontend (T-167): compile with parse_cedar_to_ir and
+    evaluate with evaluate_ir. A condition operand the request does not
+    carry (missing attribute under the agent schema) makes the permit
+    not match, so the verdict is REFUSE; the runner surfaces that as
+    missing_attribute:<operand> reasons, which classify REFUSED /
+    XACML Indeterminate (missing-attribute status) -- never a Deny
+    earned by a matching forbid, and never ALLOW."""
+    _reject_unknown(case_input, {
+        "source", "profile", "principal", "action", "resource", "context",
+    }, "input")
+    profile = case_input.get("profile", "robot")
+    ir = parse_cedar_to_ir(case_input.get("source"), profile=profile)
+    ctx = case_input.get("context", {}) or {}
+    verdict = evaluate_ir(
+        ir,
+        principal=case_input.get("principal"),
+        action=case_input.get("action"),
+        resource=case_input.get("resource"),
+        context=ctx,
+    )
+    values = _cedar_values(case_input)
+    missing: list[str] = []
+    for rule in ir.get("rules", []):
+        for condition in rule.get("conditions", []) or []:
+            operand = condition.get("operand")
+            if not isinstance(operand, str):
+                continue
+            if _resolve_operand(operand, values) is _MISSING and operand not in missing:
+                missing.append(operand)
+    reasons = (
+        [f"missing_attribute:{operand}" for operand in missing]
+        if verdict == "REFUSE" and missing else []
+    )
+    return {
+        "verdict": verdict,
+        "allowed": verdict == "ALLOW",
+        "profile": ir.get("profile"),
+        "source_format": ir.get("source_format"),
+        "fail_closed": bool(ir.get("fail_closed")),
+        "errors_count": len(ir.get("errors", [])),
+        "error_codes": [e.get("code") for e in ir.get("errors", [])],
+        "missing_attributes": missing,
+        "reasons": reasons,
+        **_xacml_fields(verdict, reasons),
+    }
+
+
+def _run_evaluate_rules(case_input: dict[str, Any]) -> dict[str, Any]:
+    """Generic ordered rule engine (lokahi.evaluate_rules), used for the
+    AGT-shaped absent-field case (T-167): a rule gated on a field the
+    request does not carry is indeterminate/REFUSED fail-closed and is
+    never skipped in favour of a later allow. Conditions are the
+    JSON-serialisable equality form only (no callables in case data)."""
+    _reject_unknown(case_input, {"rules", "attributes"}, "input")
+    rules = case_input.get("rules")
+    if not isinstance(rules, list):
+        raise CaseFailure("evaluate_rules input rules must be a list")
+    attributes = case_input.get("attributes", {})
+    if not isinstance(attributes, dict):
+        raise CaseFailure("evaluate_rules input attributes must be an object")
+    decision = lokahi.evaluate_rules(rules, attributes)
+    reasons = list(decision.reasons)
+    return {
+        "verdict": decision.verdict,
+        "outcome": decision.outcome,
+        "on_fail": decision.on_fail,
+        "allowed": bool(decision.allowed),
+        "reasons": reasons,
+        **_xacml_fields(decision.verdict, reasons),
+    }
+
+
 _KINDS: dict[str, tuple[Any, set[str]]] = {
     "evaluate": (_run_evaluate, {
         "verdict", "outcome", "on_fail", "reasons", "reasons_contains",
@@ -503,6 +636,17 @@ _KINDS: dict[str, tuple[Any, set[str]]] = {
     "ledger_tamper": (_run_ledger_tamper, {
         "verify_ok_before_tamper", "verify_ok_after_tamper", "bad_index",
         "entry_count",
+    }),
+    "cedar": (_run_cedar, {
+        "verdict", "allowed", "profile", "source_format", "fail_closed",
+        "errors_count", "error_codes", "missing_attributes", "reasons",
+        "reasons_contains", "xacml_decision", "lokahi_outcome",
+        "xacml_on_fail", "status_code", "status_code_contains",
+    }),
+    "evaluate_rules": (_run_evaluate_rules, {
+        "verdict", "outcome", "on_fail", "allowed", "reasons",
+        "reasons_contains", "xacml_decision", "lokahi_outcome",
+        "xacml_on_fail", "status_code", "status_code_contains",
     }),
 }
 

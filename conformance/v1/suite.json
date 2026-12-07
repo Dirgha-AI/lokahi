@@ -5,7 +5,7 @@
   "contract": "This suite IS the compatibility contract for a Lokahi implementation. A conformant implementation passes every case in cases/ under the matching rules documented in docs/CONFORMANCE.md. Any breaking change to a behaviour pinned here (a verdict word, an outcome classification, a reason code, the XACML shape, the SCITT envelope fields, receipt/ledger fields, or fail-closed behaviour) requires a new suite version (conformance/v2/); v1 cases are never edited to make a breaking change pass.",
   "runner": "conformance/v1/runner.py",
   "cases_dir": "conformance/v1/cases",
-  "case_count": 44,
+  "case_count": 46,
   "kinds": {
     "evaluate": "lokahi.evaluate() against the fixed fixture manifest (verdict, outcome, on_fail, reasons, quorum)",
     "outcome": "lokahi.outcome_for_verdict() classification of a verdict word plus reasons",
@@ -13,7 +13,9 @@
     "gateway": "LokahiMCPGateway.intercept() on a tools/call request (allowed, verdict, reasons, fail-closed variants)",
     "receipt": "gateway receipt fields (action digest, receipt keys) and the hash-chained ledger entry",
     "scitt": "lokahi_scitt build_statement/verify_statement over a DAK receipt (HS256, checkpoint anchor, tamper rejection)",
-    "ledger_tamper": "hash-chain verification before and after a single-entry edit"
+    "ledger_tamper": "hash-chain verification before and after a single-entry edit",
+    "cedar": "Cedar subset frontend (parse_cedar_to_ir + evaluate_ir) verdict, missing condition operands, and the XACML view of the result",
+    "evaluate_rules": "lokahi.evaluate_rules() ordered rule engine (verdict, outcome, reasons, allowed) and the XACML view of the result"
   },
   "manifest_variants": ["signed", "unsigned", "expired", "wrong_key", "no_signer", "no_tools", "no_envelope"],
   "matching": "expected is a subset match; 'reasons' pins the exact list, 'reasons_contains'/'advice_contains' require a subset; unknown expected keys fail the case",
