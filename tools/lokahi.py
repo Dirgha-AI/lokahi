@@ -109,6 +109,16 @@ OUTCOME_REFUSED = "REFUSED"
 OUTCOME_NOT_APPLICABLE = "NOT_APPLICABLE"
 OUTCOMES = (OUTCOME_ALLOW, OUTCOME_FORBIDDEN, OUTCOME_REFUSED, OUTCOME_NOT_APPLICABLE)
 
+#: The receipt-profile reason code (T-173) for "permission could not be
+#: established because a required input could not be measured" -- an unknown
+#: fact, an unmeasurable schema/amount/history/time. It is a named code, not
+#: a free-form string: a DENY (a policy said no) and a REFUSED-from-
+#: unmeasurable-input must never be indistinguishable on a receipt merely
+#: because both travelled under a legacy refuse-shaped word. Emitters that
+#: fail closed on unmeasurable input carry this code in their reason list
+#: (alongside any more specific detail reasons); it classifies REFUSED.
+INPUT_UNMEASURABLE = "input_unmeasurable"
+
 _ALLOW_WORDS = frozenset({
     "compliant", "allow", "allowed", "permit", "permitted", "pass",
     "clamped", "clamp", "clamped_allowed", "compliant_clamped", "clamped_permit",
@@ -146,6 +156,7 @@ _REFUSED_REASON_BASES = frozenset({
     "invalid_sequence_policy", "physical_without_envelope",
     "non_response", "insufficient_disjoint_consent",
     "args_schema_unknown", "args_schema_invalid", "unknown_fact",
+    INPUT_UNMEASURABLE,
     "money_approval_not_verified", "write_irreversible_approval_not_verified",
     "provenance_none_for_non_read_tool",
     "policy_bundle_expired", "approval_expired_at_execution",

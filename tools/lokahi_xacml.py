@@ -57,9 +57,10 @@ decision's reasons refine it (see ``lokahi.outcome_for_verdict``):
       bare refuse/refused with no deny reason,
       deny-shaped verdicts whose reasons say permission
       could not be established (unsigned/unverifiable
-      manifest, unmeasurable amount, unknown fact,
-      unverified approval), missing or unrecognised
-      verdicts                                         -> Indeterminate
+      manifest, unmeasurable amount -- including the
+      receipt-profile code ``input_unmeasurable`` (T-173) --
+      unknown fact, unverified approval), missing or
+      unrecognised verdicts                         -> Indeterminate
                                       (status processing-error)
 
 Prior art (T-164): the four-valued result is XACML 3.0's own -- Permit,

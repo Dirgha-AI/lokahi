@@ -29,19 +29,34 @@ expired-bundle / expired-approval monitors are REFUSED; the deny-list,
 non-allowlisted ``code_exec``, egress-residency and flood-budget refusals
 are FORBIDDEN; ALLOW (including the money clamp) is ALLOW. The XACML view
 (``lokahi_xacml``) renders REFUSED as Indeterminate, never as Deny.
+
+Receipt profile (T-173): receipts align with the proposed upstream receipt
+profile (``docs/upstream/receipt-profile-proposal.md`` -- a profile, not
+extensions). A step-1 decision taken because a required input could not be
+measured (schema unknown or an unknown fact) carries the named reason code
+``input_unmeasurable`` alongside its specific detail reasons, so a policy
+DENY and a fail-closed REFUSED-from-unmeasurable-input are distinguishable
+on the receipt. A receipt may carry ``status="partial"``; a partial receipt
+MUST then carry ``bound{limit, unit, consumed, remainder}`` (finite numbers,
+a non-empty unit, ``consumed <= limit`` and ``remainder == limit -
+consumed``) and the issuer refuses to emit one without a valid bound. Both
+fields sit inside the signed body; pre-profile receipts lack them and
+verify exactly as before.
 """
 from __future__ import annotations
 
 import hashlib
 import hmac as _hmac
 import json
+import math
 import secrets
 import time
+from decimal import Decimal
 from dataclasses import dataclass, field, replace
 from datetime import datetime
 from typing import Any, Callable, Mapping, Optional
 
-from lokahi import Signer, canonical_jcs, outcome_for_verdict
+from lokahi import INPUT_UNMEASURABLE, Signer, canonical_jcs, outcome_for_verdict
 from lokahi_xacml import decision_to_xacml
 
 # ---------------------------------------------------------------------------
@@ -405,6 +420,13 @@ def decide_pdp(facts: Facts, pack: PolicyPack) -> Decision:
         elif schema_unknown:
             reasons.append("args_schema_unknown")
         reasons.extend(f"unknown_fact:{name}" for name in coverage_unknown)
+        # T-173 receipt profile: a required input could not be measured
+        # (unknown schema or unknown fact). Carry the named code alongside
+        # the specific detail reasons above -- never instead of them, and
+        # never for a *measured* schema-invalid, which is a refusal on a
+        # known-bad input, not an unmeasurable one.
+        if schema_unknown or coverage_unknown:
+            reasons.append(INPUT_UNMEASURABLE)
         if facts.tool_class in _IRREVERSIBLE_CLASSES or facts.tool_class not in TOOL_CLASSES:
             return _decision(facts, "REFUSE", 1, reasons)
         return _decision(facts, "ESCALATE", 1, reasons)
@@ -630,6 +652,142 @@ def verify_body(body: Mapping[str, Any], signature: Any, verifier: Any) -> bool:
 # Checkpointed receipts (§5.3)
 # ---------------------------------------------------------------------------
 
+# Receipt profile (T-173) -- proposed upstream as a *profile* of the draft
+# receipt format, not as vendor extensions; see
+# docs/upstream/receipt-profile-proposal.md for the rationale. The two
+# profile requirements implemented here:
+#
+# 1. ``input_unmeasurable`` (``lokahi.INPUT_UNMEASURABLE``, above) is the
+#    named reason code for the unmeasurable-input / REFUSED case.
+# 2. ``status="partial"`` receipts MUST carry
+#    ``bound{limit, unit, consumed, remainder}`` with finite numbers,
+#    ``consumed <= limit`` and ``remainder == limit - consumed``. The
+#    issuer refuses to emit a partial receipt without a valid bound, and
+#    the offline verifiers apply the same rule to presented receipts.
+RECEIPT_PROFILE_ID = "lokahi-dak-receipt-profile/v1"
+
+RECEIPT_STATUS_COMPLETE = "complete"
+RECEIPT_STATUS_PARTIAL = "partial"
+RECEIPT_STATUSES = (RECEIPT_STATUS_COMPLETE, RECEIPT_STATUS_PARTIAL)
+BOUND_FIELDS = ("limit", "unit", "consumed", "remainder")
+
+
+class ReceiptProfileError(ValueError):
+    """A receipt would violate the receipt profile (T-173).
+
+    Raised by the issuer *before* any chain state changes, so a refused
+    partial receipt burns no sequence number and no nonce.
+    """
+
+
+def _profile_number(value: Any, name: str) -> int | float:
+    """One finite, non-bool bound number, normalised like a bounded
+    obligation amount (Decimal integral values become int)."""
+    if isinstance(value, bool) or not isinstance(value, (int, float, Decimal)):
+        raise ReceiptProfileError(f"bound {name} must be a number, got {type(value).__name__}")
+    if isinstance(value, Decimal):
+        if not value.is_finite():
+            raise ReceiptProfileError(f"bound {name} must be finite")
+        return int(value) if value == value.to_integral_value() else float(value)
+    if isinstance(value, float) and not math.isfinite(value):
+        raise ReceiptProfileError(f"bound {name} must be finite")
+    return value
+
+
+def validate_receipt_bound(bound: Any) -> dict[str, Any]:
+    """Normalise and validate a profile ``bound``; raise ReceiptProfileError.
+
+    Accepts a mapping with exactly the profile fields (``remaining`` is
+    accepted as an alias spelling of ``remainder`` on input and normalised
+    to the profile spelling on output), or a ``BoundedObligation``-shaped
+    object with ``limit`` / ``consumed`` / ``unit`` / ``remaining``
+    attributes. Invariants: every number finite and >= 0, ``unit`` a
+    non-empty string, ``consumed <= limit``, and
+    ``remainder == limit - consumed`` exactly.
+    """
+    if isinstance(bound, Mapping):
+        allowed = set(BOUND_FIELDS) | {"remaining"}
+        unknown = sorted(set(bound) - allowed)
+        if unknown:
+            raise ReceiptProfileError(f"bound carries unknown fields: {unknown}")
+        missing = [name for name in ("limit", "unit", "consumed") if name not in bound]
+        if "remainder" not in bound and "remaining" not in bound:
+            missing.append("remainder")
+        if missing:
+            raise ReceiptProfileError(f"bound is missing required fields: {missing}")
+        raw_limit, raw_unit, raw_consumed = bound["limit"], bound["unit"], bound["consumed"]
+        raw_remainder = bound["remainder"] if "remainder" in bound else bound["remaining"]
+        if "remainder" in bound and "remaining" in bound:
+            # Both spellings at once must agree, never silently pick one.
+            if _profile_number(bound["remainder"], "remainder") != _profile_number(bound["remaining"], "remaining"):
+                raise ReceiptProfileError("bound remainder and remaining disagree")
+    elif bound is not None and all(
+        hasattr(bound, attr) for attr in ("limit", "consumed", "unit")
+    ) and (hasattr(bound, "remainder") or hasattr(bound, "remaining")):
+        raw_limit, raw_unit, raw_consumed = bound.limit, bound.unit, bound.consumed
+        raw_remainder = bound.remainder if hasattr(bound, "remainder") else bound.remaining
+    else:
+        raise ReceiptProfileError(
+            f"bound must be an object with fields {list(BOUND_FIELDS)}, got {type(bound).__name__}"
+        )
+    if not isinstance(raw_unit, str) or not raw_unit.strip():
+        raise ReceiptProfileError("bound unit must be a non-empty string")
+    limit = _profile_number(raw_limit, "limit")
+    consumed = _profile_number(raw_consumed, "consumed")
+    remainder = _profile_number(raw_remainder, "remainder")
+    if limit < 0:
+        raise ReceiptProfileError(f"bound limit must be >= 0, got {limit}")
+    if consumed < 0:
+        raise ReceiptProfileError(f"bound consumed must be >= 0, got {consumed}")
+    if consumed > limit:
+        raise ReceiptProfileError(f"bound consumed {consumed} exceeds limit {limit}")
+    expected = limit - consumed
+    if remainder != expected:
+        raise ReceiptProfileError(
+            f"bound remainder {remainder} != limit - consumed = {expected}"
+        )
+    return {"limit": limit, "unit": raw_unit.strip(), "consumed": consumed, "remainder": remainder}
+
+
+def _normalise_receipt_status(status: Any) -> Optional[str]:
+    if status is None:
+        return None
+    if not isinstance(status, str):
+        raise ReceiptProfileError(f"receipt status must be a string, got {type(status).__name__}")
+    normalised = status.strip().lower()
+    if normalised not in RECEIPT_STATUSES:
+        raise ReceiptProfileError(
+            f"unknown receipt status {status!r} (profile allows {list(RECEIPT_STATUSES)})"
+        )
+    return normalised
+
+
+def receipt_profile_problems(receipt: Any) -> list[str]:
+    """Profile violations on one presented receipt (empty list = conforms).
+
+    Pre-profile receipts (no ``status``, no ``bound``) conform: the profile
+    is additive, so absence is only a violation on a *partial* receipt --
+    and a present-but-invalid ``bound`` is a violation at any status.
+    """
+    if not isinstance(receipt, Mapping):
+        return ["receipt is not an object"]
+    problems: list[str] = []
+    status = receipt.get("status")
+    if status is not None and status not in RECEIPT_STATUSES:
+        problems.append(f"unknown receipt status: {status!r}")
+    bound = receipt.get("bound")
+    if status == RECEIPT_STATUS_PARTIAL and bound is None:
+        problems.append(
+            "partial receipt without bound{limit, unit, consumed, remainder}"
+        )
+    if bound is not None:
+        try:
+            validate_receipt_bound(bound)
+        except ValueError as exc:
+            problems.append(f"invalid bound: {exc}")
+    return problems
+
+
 @dataclass
 class ReceiptIssuer:
     """Issues the §5.3 receipt chain for one tenant.
@@ -691,7 +849,19 @@ class ReceiptIssuer:
         nonce: Optional[str] = None,
         enforcement_result: str = "enforced",
         receipt_id: Optional[str] = None,
+        status: Optional[str] = None,
+        bound: Any = None,
     ) -> dict[str, Any]:
+        # Receipt profile (T-173), validated before any chain state moves:
+        # a partial receipt without a valid bound is refused outright --
+        # no seq, no nonce, no half-emitted record.
+        normalised_status = _normalise_receipt_status(status)
+        normalised_bound = validate_receipt_bound(bound) if bound is not None else None
+        if normalised_status == RECEIPT_STATUS_PARTIAL and normalised_bound is None:
+            raise ReceiptProfileError(
+                "refusing to emit a partial receipt without "
+                "bound{limit, unit, consumed, remainder}"
+            )
         issued_at = int(time.time() if now is None else now)
         chosen_nonce = nonce if nonce is not None else (
             self.nonce_factory() if self.nonce_factory is not None else secrets.token_hex(16)
@@ -746,6 +916,12 @@ class ReceiptIssuer:
             "facts": facts.to_dict(),
             "key_id": self.key_id,
         }
+        # T-173 profile fields, inside the signed body. Omitted unless the
+        # caller asked for them, so pre-profile emission shape is unchanged.
+        if normalised_status is not None:
+            body["status"] = normalised_status
+        if normalised_bound is not None:
+            body["bound"] = normalised_bound
         receipt = dict(body)
         receipt["hash"] = body_hash(body)
         receipt["sig"] = sign_body(body, self.signer)
@@ -934,6 +1110,15 @@ def verify_receipt_chain(
         isinstance(r, Mapping) and r.get("advisor_status") == ADVISOR_STATUS for r in receipts
     ))
 
+    # Receipt profile (T-173): a partial receipt must carry a valid bound,
+    # and any bound present must validate. Pre-profile receipts (neither
+    # field) conform by absence.
+    profile_bad: list[str] = []
+    for r in receipts:
+        if isinstance(r, Mapping):
+            profile_bad.extend(f"{r.get('receipt_id')}: {p}" for p in receipt_profile_problems(r))
+    report.add("receipt profile", not profile_bad, "; ".join(profile_bad))
+
     # Args commitments, only when the caller supplies original arguments.
     if args_by_receipt_id is not None:
         args_bad: list[str] = []
@@ -1049,7 +1234,19 @@ class DAKEvaluator:
         now: Optional[float] = None,
         nonce: Optional[str] = None,
         flood_irreversible_count: Optional[int] = None,
+        status: Optional[str] = None,
+        bound: Any = None,
     ) -> EvaluationResult:
+        # T-173: validate the profile fields even when no issuer is attached,
+        # so a bound-less partial can never flow through the evaluator either.
+        _normalise_receipt_status(status)
+        if bound is not None:
+            validate_receipt_bound(bound)
+        if status is not None and _normalise_receipt_status(status) == RECEIPT_STATUS_PARTIAL and bound is None:
+            raise ReceiptProfileError(
+                "refusing to emit a partial receipt without "
+                "bound{limit, unit, consumed, remainder}"
+            )
         now_value = time.time() if now is None else float(now)
         pdp = decide_pdp(facts, self.pack)
         monitor = evaluate_monitors(
@@ -1075,6 +1272,8 @@ class DAKEvaluator:
                 now=now_value,
                 nonce=nonce,
                 enforcement_result=enforcement_result,
+                status=status,
+                bound=bound,
             )
         result = EvaluationResult(
             decision=final, pdp_decision=pdp, monitor=monitor,
@@ -1099,6 +1298,8 @@ class DAKEvaluator:
         flood_irreversible_count: Optional[int] = None,
         now: Optional[float] = None,
         nonce: Optional[str] = None,
+        status: Optional[str] = None,
+        bound: Any = None,
     ) -> EvaluationResult:
         """Convenience entry for a structured tools/call from named facts.
 
@@ -1125,6 +1326,7 @@ class DAKEvaluator:
         return self.evaluate(
             facts, args=arguments, now=now, nonce=nonce,
             flood_irreversible_count=flood_irreversible_count,
+            status=status, bound=bound,
         )
 
     def would_block_stats(self) -> dict[str, Any]:

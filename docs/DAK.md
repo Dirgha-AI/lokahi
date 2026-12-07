@@ -181,6 +181,18 @@ additions `hash`, `args_extract`, `decision_detail`, `tool_name`,
 - **Keys.** `key_id` is on every record. Signatures are HMAC-SHA256 by
   default or Ed25519 when an Ed25519 signer is supplied (same optional
   `cryptography` pattern as `lokahi_sign.py`).
+- **Receipt profile (T-173).** Step-1 decisions taken on unmeasurable
+  required input (unknown schema or unknown fact) carry the named reason
+  code `input_unmeasurable` alongside their specific detail reasons, so a
+  policy denial and a fail-closed refusal are distinguishable on the
+  receipt. `ReceiptIssuer.issue(..., status="partial", bound={...})` may
+  mark a receipt partial; a partial receipt MUST carry a valid
+  `bound{limit, unit, consumed, remainder}` (finite numbers, non-empty
+  unit, `consumed <= limit`, `remainder == limit - consumed`) — the issuer
+  refuses to emit a bound-less or invalidly-bound partial, before burning
+  any sequence number or nonce. The upstream proposal is drafted in
+  `docs/upstream/receipt-profile-proposal.md`; the fields sit inside the
+  signed body, and pre-profile receipts verify unchanged.
 
 `verify_receipt_chain(receipts, checkpoints, keys=..., now=..., ...)` checks,
 offline: sequence contiguity, prev-hash linkage, recomputed hashes,

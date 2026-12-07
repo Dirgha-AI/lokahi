@@ -74,7 +74,12 @@ A statement should carry the DAK checkpoint that anchors its receipt
 `wrap_receipts(receipts, checkpoints, ...)` attaches the anchor per receipt
 and, by default, refuses to wrap an unanchored receipt. `build_statement`
 signs what it is given — including a wrong anchor — because detecting that
-mismatch is the verifier's job, not the signer's prerogative.
+mismatch is the verifier's job, not the signer's prerogative. One
+structural exception: a receipt violating the receipt profile (T-173) —
+`status="partial"` without a valid `bound{limit, unit, consumed,
+remainder}`, or an invalid bound — is refused rather than wrapped, and
+`verify_statement` re-checks the same rule (see
+`docs/upstream/receipt-profile-proposal.md`).
 
 ## Offline verification
 

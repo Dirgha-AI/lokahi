@@ -21,7 +21,8 @@ future CBOR envelope can carry the same payload and predicate unchanged.
 The offline verifier rejects, among other things: payload-digest mismatch,
 bad or unknown-key signatures, subject/predicate binding breaks, receipt-hash
 tampering, policy-digest mismatch, missing or mismatched checkpoint anchors,
-and expired receipts.
+expired receipts, and receipt-profile violations (T-173: a partial receipt
+without a valid ``bound{limit, unit, consumed, remainder}``).
 """
 from __future__ import annotations
 
@@ -151,11 +152,19 @@ def build_statement(
     The signer signs whatever payload is presented — including a mismatched
     checkpoint anchor if the caller supplies one. Detecting that mismatch is
     the verifier's job, which is the correct split: transparency-log style
-    signing must not silently repair caller-supplied anchors.
+    signing must not silently repair caller-supplied anchors. One exception
+    is structural: a receipt that violates the receipt profile (T-173) --
+    ``status="partial"`` without a valid ``bound{limit, unit, consumed,
+    remainder}``, or an invalid bound at any status -- is refused here
+    rather than wrapped, because emitting it would mint a profile-invalid
+    statement. The verifier re-checks the same rule on presented statements.
     """
     for field_name in ("receipt_id", "hash", "policy_digest", "decision"):
         if field_name not in receipt:
             raise ScittError(f"receipt is missing required field: {field_name}")
+    profile_problems = dak.receipt_profile_problems(receipt)
+    if profile_problems:
+        raise ScittError(f"receipt violates the receipt profile: {'; '.join(profile_problems)}")
     if not isinstance(key_id, str) or not key_id:
         raise ScittError("key_id must be a non-empty string")
     predicate: dict[str, Any] = {
@@ -367,6 +376,10 @@ def verify_statement(
         isinstance(expires_at, (int, float)) and now_value <= float(expires_at),
         "" if isinstance(expires_at, (int, float)) else "receipt has no numeric expires_at",
     )
+    # Receipt profile (T-173): partial <=> valid bound, as in the DAK chain
+    # verifier. Pre-profile receipts conform by absence.
+    profile_problems = dak.receipt_profile_problems(receipt) if receipt else ["missing receipt"]
+    report.add("receipt profile", not profile_problems, "; ".join(profile_problems))
 
     # Checkpoint anchor.
     checkpoint = predicate.get("checkpoint")
