@@ -25,6 +25,33 @@ Modes (env ``LOKAHI_CONTENT_CLASSIFIER``):
                     (``AWS_ACCESS_KEY_ID``, ``PRIVATE_KEY_BLOCK``; see
                     ``HIGH_CONFIDENCE_TYPES``) forbid pre-consent.
 
+Masking (Phase 1b, env ``LOKAHI_CONTENT_MASK``): opt-in via exactly
+``on``/``1``/``true`` (case-insensitive, surrounding whitespace ignored;
+unset/empty and ``off``/``0``/``false`` mean off; anything else is a
+config error, mirroring classifier-mode validation). Masking applies
+*only* in ``enforce`` mode, at the same pre-consent seam, after the
+forbid check and before the consent digest: ``mask_arguments`` replaces
+each matched span of the maskable types (``AWS_ACCESS_KEY_ID``,
+``PRIVATE_KEY_BLOCK``, ``JWT``; see ``MASKABLE_TYPES``) with
+``[REDACTED:<TYPE>]`` in a deep copy of the arguments, and the gateway
+then binds nonce/digest/consent and the forwarded request to the masked
+copy. Interaction, precisely: enforce-mode forbid stays first, so an
+``AWS_ACCESS_KEY_ID``/``PRIVATE_KEY_BLOCK`` call is refused pre-consent
+and is *never* rescued by masking (no ``masked`` evidence is recorded
+for it -- the call does not proceed). A masked JWT finding is recorded
+(findings plus a ``masked`` list) but is removed from the record the
+gateway composes post-gate, so a JWT-only call proceeds with the masked
+bytes instead of escalating on a secret that no longer exists in them;
+any unmasked finding (e.g. ``GENERIC_SECRET_ASSIGNMENT``) still
+escalates under the usual stricter-only combine. ``GENERIC_SECRET_
+ASSIGNMENT`` never masks: its span is a whole ``key = "…"`` assignment,
+and redacting it would corrupt legitimate structured configuration
+(placeholders, rotation config) whose key name is part of the value.
+The ``masked`` field is added to the hash-chained record only when
+masking actually replaced something, and carries types/paths only --
+never original values. With masking off/unset the arguments, digests
+and record shape are byte-identical to Phase 1a.
+
 Receipt hygiene (design doc section 3): a record carries the classifier
 name/version/profile, its verdict, finding *types* with arg paths and
 integer milli-scores, and a digest of the scanned arguments. Matched text
@@ -37,14 +64,16 @@ Scope limits, deliberate for 1a:
   * Argument *values* only (dict keys are manifest-whitelisted identifiers,
     already policy-checked before this seam). Non-string values are not
     scanned and cannot match these text patterns.
-  * Arguments are **never mutated**: masking/clamp-redact of the forwarded
-    copy is Phase 1b. In 1a the host still executes the original bytes on a
-    ``compliant`` verdict; findings only tighten the verdict.
+  * Arguments are never mutated in place. Phase 1b masking (above) is
+    opt-in and operates on a deep copy; with it off the host still
+    executes the original bytes on a ``compliant`` verdict and findings
+    only tighten the verdict.
   * Tool results are Phase 2 and out of scope here -- the gateway is a
     decision filter and never sees a result.
 """
 from __future__ import annotations
 
+import copy
 import hashlib
 import json
 import os
@@ -53,12 +82,20 @@ from dataclasses import dataclass
 from typing import Any, Iterable
 
 ENV_VAR = "LOKAHI_CONTENT_CLASSIFIER"
+MASK_ENV_VAR = "LOKAHI_CONTENT_MASK"
 
 MODE_OFF = "off"
 MODE_ADVISORY = "advisory"
 MODE_ENFORCE = "enforce"
 MODES = (MODE_OFF, MODE_ADVISORY, MODE_ENFORCE)
 DEFAULT_MODE = MODE_ADVISORY
+
+# Phase 1b masking toggle (env ``LOKAHI_CONTENT_MASK``). Exact accepted
+# spellings, matched case-insensitively after stripping whitespace:
+# masking is on only for MASK_ON_VALUES; unset/empty means off (opt-in).
+MASK_ON_VALUES = frozenset({"on", "1", "true"})
+MASK_OFF_VALUES = frozenset({"off", "0", "false"})
+MASK_DEFAULT = False
 
 CLASSIFIER_NAME = "regex-secrets"
 CLASSIFIER_VERSION = "1"
@@ -123,6 +160,21 @@ PATTERNS: tuple[SecretPattern, ...] = (
 # escalate (the stricter-only combine in the gateway).
 HIGH_CONFIDENCE_TYPES = frozenset({"AWS_ACCESS_KEY_ID", "PRIVATE_KEY_BLOCK"})
 
+# Finding types whose matched spans Phase 1b masking replaces. JWT is
+# maskable here even though it never forbids in enforce mode (see
+# HIGH_CONFIDENCE_TYPES): its shape is an unambiguous credential token,
+# unlike GENERIC_SECRET_ASSIGNMENT, whose whole-assignment span must
+# never be redacted (rewriting ``password = "…"`` would corrupt
+# legitimate structured config; the assignment still escalates/forbids
+# through the usual verdict composition, it just is not masked).
+MASKABLE_TYPES = frozenset({"AWS_ACCESS_KEY_ID", "PRIVATE_KEY_BLOCK", "JWT"})
+
+# Single source of truth: masking substitution reuses the very regexes
+# the scanner searches with, derived from PATTERNS above -- never a
+# second copy of the shapes. Pinned by test (masked output rescans
+# clean for the masked types, and this map is PATTERNS by identity).
+_PATTERN_BY_NAME: dict[str, re.Pattern[str]] = {p.name: p.regex for p in PATTERNS}
+
 _SEVERITY = {"compliant": 0, "escalate": 1, "forbidden": 2}
 _BY_SEVERITY = {v: k for k, v in _SEVERITY.items()}
 
@@ -149,6 +201,45 @@ def mode_from_env(env: Any = None) -> str:
     if raw is None or not str(raw).strip():
         return DEFAULT_MODE
     return normalize_mode(str(raw))
+
+
+def normalize_mask(value: Any) -> bool:
+    """Validate a masking toggle value (constructor argument). Raises ValueError.
+
+    Accepted: a bool (returned unchanged) or a string in
+    ``MASK_ON_VALUES``/``MASK_OFF_VALUES`` (case-insensitive, stripped).
+    The raw value is never echoed into the error message.
+    """
+    if isinstance(value, bool):
+        return value
+    if not isinstance(value, str):
+        raise ValueError(
+            f"{MASK_ENV_VAR} must be a boolean or one of "
+            f"{'|'.join(sorted(MASK_ON_VALUES | MASK_OFF_VALUES))}, got {type(value).__name__}"
+        )
+    lowered = value.strip().lower()
+    if lowered in MASK_ON_VALUES:
+        return True
+    if lowered in MASK_OFF_VALUES:
+        return False
+    raise ValueError(
+        f"{MASK_ENV_VAR} must be one of {'|'.join(sorted(MASK_ON_VALUES | MASK_OFF_VALUES))}"
+    )
+
+
+def mask_from_env(env: Any = None) -> bool:
+    """Masking toggle from ``LOKAHI_CONTENT_MASK``; unset/empty means off.
+
+    Raises ValueError on an unrecognised value (the raw value is not
+    echoed), mirroring ``mode_from_env``: callers at startup turn that
+    into a config error; the gateway turns a mid-run change to an
+    invalid value into a refusal.
+    """
+    source = os.environ if env is None else env
+    raw = source.get(MASK_ENV_VAR)
+    if raw is None or not str(raw).strip():
+        return MASK_DEFAULT
+    return normalize_mask(str(raw))
 
 
 def _canonical_bytes(arguments: Any) -> bytes:
@@ -203,6 +294,77 @@ def scan_arguments(arguments: Any) -> list[dict[str, Any]]:
                 )
     findings.sort(key=lambda f: (f["arg_path"], f["type"]))
     return findings
+
+
+def mask_arguments(
+    arguments: Any, findings: Iterable[dict[str, Any]] | None
+) -> tuple[Any, list[dict[str, Any]]]:
+    """Phase 1b masking (pure): deep-copy ``arguments`` with secret spans replaced.
+
+    For each finding (capped at ``MAX_FINDINGS`` like the scanner's
+    recorded list) whose type is maskable (``MASKABLE_TYPES``), every
+    span matched by that pattern's regex -- the *same* regex object the
+    scanner searches with (``_PATTERN_BY_NAME``, derived from
+    ``PATTERNS``) -- in the string at the finding's ``arg_path`` is
+    replaced with ``[REDACTED:<TYPE>]``. ``GENERIC_SECRET_ASSIGNMENT``
+    findings are deliberately ignored (see ``MASKABLE_TYPES``): masking
+    a whole ``key = "…"`` assignment would corrupt legitimate
+    structured config. Malformed/unknown findings are skipped.
+    Non-string leaves are copied untouched. The input is never mutated;
+    the result is a fresh structure (dicts/lists/tuples rebuilt,
+    other leaves deep-copied).
+
+    Returns ``(masked_arguments, mask_record)`` where ``mask_record``
+    is a list of ``{"type", "arg_path"}`` dicts -- one per finding that
+    actually replaced at least one span -- sorted by (arg_path, type)
+    like findings. It never contains matched text, so it is safe to
+    hash-chain into the receipt/ledger inside the content_classifier
+    record. Masking replaces matched spans only (e.g. a PEM header, not
+    the key body that follows it -- the pattern matches the header).
+    """
+    wanted: dict[str, set[str]] = {}
+    capped = ([] if findings is None else list(findings))[:MAX_FINDINGS]
+    for finding in capped:
+        if not isinstance(finding, dict):
+            continue
+        ftype = finding.get("type")
+        fpath = finding.get("arg_path")
+        if ftype not in MASKABLE_TYPES or not isinstance(fpath, str):
+            continue
+        wanted.setdefault(fpath, set()).add(ftype)
+
+    replaced: set[tuple[str, str]] = set()
+
+    def _walk(value: Any, path: str = "") -> Any:
+        # Path generation mirrors _iter_strings exactly (bare top-level
+        # keys, dotted nesting, bracketed list items), so a finding's
+        # arg_path lands on the same leaf the scanner reported.
+        if isinstance(value, str):
+            masked_text = value
+            for ftype in sorted(wanted.get(path, ())):
+                pattern = _PATTERN_BY_NAME[ftype]
+                new_text = pattern.sub(lambda _m, t=ftype: f"[REDACTED:{t}]", masked_text)
+                if new_text != masked_text:
+                    replaced.add((ftype, path))
+                    masked_text = new_text
+            return masked_text
+        if isinstance(value, dict):
+            return {
+                key: _walk(item, f"{key}" if not path else f"{path}.{key}")
+                for key, item in value.items()
+            }
+        if isinstance(value, list):
+            return [_walk(item, f"{path}[{index}]") for index, item in enumerate(value)]
+        if isinstance(value, tuple):
+            return tuple(_walk(item, f"{path}[{index}]") for index, item in enumerate(value))
+        return copy.deepcopy(value)
+
+    masked_arguments = _walk(arguments)
+    mask_record = [
+        {"type": ftype, "arg_path": fpath}
+        for ftype, fpath in sorted(replaced, key=lambda pair: (pair[1], pair[0]))
+    ]
+    return masked_arguments, mask_record
 
 
 def has_high_confidence(findings: Iterable[dict[str, Any]]) -> bool:

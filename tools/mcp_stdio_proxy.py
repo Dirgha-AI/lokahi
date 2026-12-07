@@ -364,7 +364,9 @@ class LokahiMCPGateway:
     Layers, in order: fail-secure gate -> WASM pre-flight -> manifest and 15
     rules -> threshold consent merge -> optional decisions tier. The Phase 1a
     content classifier (regex secrets in tool arguments) scans after temporal
-    clamping and composes stricter-only after the consent merge.
+    clamping and composes stricter-only after the consent merge; Phase 1b
+    opt-in masking (enforce mode only) replaces masked spans in a copy of
+    the arguments before the consent digest binds, never in place.
     """
 
     def __init__(
@@ -380,6 +382,7 @@ class LokahiMCPGateway:
         approval_window_seconds: int | None = None,
         experimental_decisions: Any = None,
         content_classifier_mode: str | None = None,
+        content_classifier_mask: Any = None,
         preflight: Optional[WasmtimePreflight] = None,
         require_preflight: bool = False,
         slm_judge: Optional[SLMJudge] = None,
@@ -485,6 +488,27 @@ class LokahiMCPGateway:
                 raise GatewayConfigError(str(exc)) from exc
         if self._content_classifier_mode_override is not None:
             self.content_classifier_mode = self._content_classifier_mode_override
+        # Phase 1b masking toggle (T-359): `content_classifier_mask=` pins
+        # it (bool, or an accepted spelling such as "on"), else
+        # LOKAHI_CONTENT_MASK is re-read per call, defaulting to off
+        # (opt-in). Mirrors the mode handling above: an invalid value is
+        # a startup config error, a mid-run invalid change a refusal at
+        # the seam. Masking itself applies only in enforce mode (below).
+        if content_classifier_mask is not None:
+            try:
+                self._content_classifier_mask_override = content_classifier.normalize_mask(
+                    content_classifier_mask
+                )
+            except ValueError as exc:
+                raise GatewayConfigError(str(exc)) from exc
+        else:
+            self._content_classifier_mask_override = None
+            try:
+                self.content_classifier_mask = content_classifier.mask_from_env()
+            except ValueError as exc:
+                raise GatewayConfigError(str(exc)) from exc
+        if self._content_classifier_mask_override is not None:
+            self.content_classifier_mask = self._content_classifier_mask_override
         # Ledger is created here so fail-secure + WebXR can share it.
         # T-313: when a ledger already exists — a supplied Ledger object or
         # the JSONL file at `ledger_path` — it is rehydrated and
@@ -1033,20 +1057,30 @@ class LokahiMCPGateway:
                 forwarded_arguments[temporal.amount_arg] = temporal.executed[temporal.amount_arg]
 
         # --------------------------------------------------------------
-        # Content classifier, Phase 1a (T-359; design doc section 2): the
-        # one scan per call sits here -- after temporal clamping, before
-        # the digest/consent window -- exactly where the temporal clamp
-        # sits, so what is scanned is the post-whitelist arguments the
-        # approval digest binds to. Only enforce-mode high-confidence
+        # Content classifier, Phase 1a/1b (T-359; design doc section 2):
+        # the one scan per call sits here -- after temporal clamping,
+        # before the digest/consent window -- exactly where the temporal
+        # clamp sits, so what is scanned is the post-whitelist arguments
+        # the approval digest binds to. Only enforce-mode high-confidence
         # findings act pre-consent, by forbidding through `_record` like
         # the temporal-forbidden path above; every other finding composes
-        # post-gate below (stricter-only). Arguments are never mutated in
-        # 1a (masking the forwarded copy is Phase 1b). Deterministic
+        # post-gate below (stricter-only). Phase 1b masking (opt-in,
+        # enforce-mode only, LOKAHI_CONTENT_MASK) runs after that forbid
+        # check -- masking never rescues a forbidden call -- and before
+        # the digest: `arguments`/`forwarded_arguments` are replaced by
+        # the masked deep copy, so nonce/digest/consent, the decisions
+        # tier and the forwarded request all see masked bytes, while the
+        # caller's rpc_msg is never mutated. A masked finding is recorded
+        # (findings + `masked`) but removed from the effective record
+        # composed post-gate; unmasked findings still tighten. The
+        # original arguments are never mutated in place. Deterministic
         # refusals above (fail-secure, kill switch, ACL, pins, policy)
         # return before this seam, so the classifier is never probed by
         # a call the gate was going to refuse on identity/policy grounds.
         # --------------------------------------------------------------
         content_record = None
+        effective_content_record = None
+        masked_changed = False
         content_mode = self.content_classifier_mode
         if self._content_classifier_mode_override is None:
             try:
@@ -1068,8 +1102,33 @@ class LokahiMCPGateway:
                     ),
                 )
             self.content_classifier_mode = content_mode
+        # Masking toggle, resolved like the mode (env re-read per call
+        # unless pinned): a mid-run invalid value fails secure here,
+        # exactly like an invalid classifier mode above.
+        content_mask = self.content_classifier_mask
+        if self._content_classifier_mask_override is None:
+            try:
+                content_mask = content_classifier.mask_from_env()
+            except ValueError:
+                return self._record(
+                    rpc_msg,
+                    Decision(
+                        FORBIDDEN,
+                        ["content_classifier_invalid_mask"],
+                        actuator_interlock=self._hold,
+                    ),
+                    action,
+                    now,
+                    extra=(
+                        {"sequence": temporal.ledger_record(), "sequence_verdict": temporal.verdict}
+                        if temporal is not None
+                        else {}
+                    ),
+                )
+            self.content_classifier_mask = content_mask
         if content_mode != content_classifier.MODE_OFF:
             content_record = content_classifier.classify_arguments(arguments, content_mode)
+            effective_content_record = content_record
             if content_record is not None and content_record["verdict"] == "forbidden":
                 extra_pre: dict[str, Any] = {"content_classifier": content_record}
                 if temporal is not None:
@@ -1090,6 +1149,38 @@ class LokahiMCPGateway:
                     now,
                     extra_pre,
                 )
+            # Phase 1b masking: only past the forbid check above (a
+            # forbidden call is never rescued), only in enforce mode with
+            # the toggle on. Applied to forwarded_arguments (post-temporal-
+            # clamp) so a temporal clamp and masking compose; the masked
+            # copy then replaces `arguments` itself, so the nonce/digest
+            # below, consent, the decisions tier and dispatch all bind to
+            # masked bytes. `masked` evidence (types/paths only) joins the
+            # hash-chained record only when something actually changed;
+            # masked findings leave the effective composition record.
+            if (
+                content_mode == content_classifier.MODE_ENFORCE
+                and content_mask
+                and content_record is not None
+                and content_record.get("findings")
+            ):
+                masked_arguments, mask_record = content_classifier.mask_arguments(
+                    forwarded_arguments, content_record["findings"]
+                )
+                if mask_record:
+                    arguments = masked_arguments
+                    forwarded_arguments = masked_arguments
+                    masked_changed = True
+                    content_record = {**content_record, "masked": mask_record}
+                    masked_pairs = {(m["type"], m["arg_path"]) for m in mask_record}
+                    effective_content_record = {
+                        **content_record,
+                        "findings": [
+                            f
+                            for f in content_record["findings"]
+                            if (f["type"], f["arg_path"]) not in masked_pairs
+                        ],
+                    }
 
         nonce = call_nonce(tool_name, arguments)
         digest = compute_action_digest(self.manifest, action, nonce)
@@ -1174,8 +1265,11 @@ class LokahiMCPGateway:
         # learned decisions tier below reviews what is still compliant.
         # An already escalate/forbidden engine verdict is returned
         # unchanged, reasons and all -- the classifier can never relax it.
-        if content_record is not None:
-            decision = self._apply_content_classifier(decision, content_record)
+        # Phase 1b: the effective record drops findings masking already
+        # replaced (receipt record keeps them, plus `masked`); unmasked
+        # findings still tighten exactly as in 1a.
+        if effective_content_record is not None:
+            decision = self._apply_content_classifier(decision, effective_content_record)
 
         if decision.verdict != ESCALATE:
             self.pending.pop(digest, None)  # a refusal or approval closes this round
@@ -1191,6 +1285,15 @@ class LokahiMCPGateway:
                 if isinstance(forwarded.get("params"), dict):
                     forwarded["params"]["arguments"] = forwarded_arguments
                 extra["forwarded_request"] = forwarded
+        if masked_changed:
+            # Dispatch sees the masked copy (which also carries any
+            # temporal clamp, since masking started from the clamped
+            # forwarded_arguments). Built like the temporal branch above;
+            # _record returns it only on a compliant verdict.
+            forwarded = json.loads(json.dumps(rpc_msg))
+            if isinstance(forwarded.get("params"), dict):
+                forwarded["params"]["arguments"] = forwarded_arguments
+            extra["forwarded_request"] = forwarded
         if decision.verdict == ESCALATE and closes is not None:
             extra["approval_window_closes"] = closes
         if consent_result is not None:
@@ -1256,7 +1359,9 @@ class LokahiMCPGateway:
 
         Stricter-only, mirroring `_apply_decision_tier`: a clear record, or
         an engine verdict already at least as strict, is returned unchanged
-        (original reasons preserved). Otherwise the verdict tightens to
+        (original reasons preserved). The gateway passes the *effective*
+        record (Phase 1b: findings masking replaced are already removed;
+        the receipt record retains them plus `masked`). Otherwise the verdict tightens to
         escalate (or forbidden, unreachable here because enforce-mode
         high-confidence findings already forbade pre-consent) with one
         ``content_classifier:<type>:<arg_path>`` reason per finding.
