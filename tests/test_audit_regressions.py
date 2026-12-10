@@ -22,6 +22,7 @@ sys.path.insert(0, TOOLS)
 from lokahi import (  # noqa: E402
     Action,
     Approval,
+    Ledger,
     Manifest,
     Signer,
     compute_action_digest,
@@ -32,7 +33,7 @@ from lokahi_consent import (  # noqa: E402
     Ed25519Verifier,
     Threshold,
 )
-from mcp_stdio_proxy import LokahiMCPGateway, ApprovalStore, call_nonce  # noqa: E402
+from mcp_stdio_proxy import GatewayConfigError, LokahiMCPGateway, ApprovalStore, call_nonce  # noqa: E402
 
 KEY = b"audit-regression-manifest-key-000000"
 NOW = 1_800_000_000.0  # 2027-01-15
@@ -614,6 +615,171 @@ class TestHardening(unittest.TestCase):
         result = gw.intercept(msg, now=NOW)
         self.assertFalse(result.get("allowed"))
         self.assertIn("malformed_arguments", result["error"]["data"]["reasons"])
+
+
+# ---------------------------------------------------------------------------
+# L-05 — approval windows must survive a restart (BUGS.md)
+# ---------------------------------------------------------------------------
+
+L05_WINDOW = 900
+
+
+class TestL05ApprovalWindowRestart(unittest.TestCase):
+    """L-05: a restart used to drop `pending` and open a fresh window.
+
+    Windows are now rebuilt at startup from the hash-chained ledger (the
+    same rehydration as T-313 sequence budgets and the T-315 kill switch):
+    restoring a window only restores its original clock — it never grants
+    consent — and a ledger whose window evidence was tampered with refuses
+    startup instead of being trusted.
+    """
+
+    def setUp(self):
+        self.signer = Signer(KEY)
+        self.verifiers, self.seeds = _validator_set(3)
+        self.manifest = _manifest(self.signer, approval_window_seconds=L05_WINDOW)
+
+    def _gateway(self, store, **kw):
+        framework = ConsentFramework(
+            self.manifest, self.verifiers, threshold=Threshold(2, 3)
+        )
+        return LokahiMCPGateway(
+            self.manifest,
+            self.signer,
+            approvers={},
+            approval_store=store,
+            consent_framework=framework,
+            **kw,
+        )
+
+    def _open_round(self, gw, now=NOW):
+        first = gw.intercept(_call("email_author", {"meter_id": "M-1"}), now=now)
+        self.assertFalse(first.get("allowed"))
+        self.assertEqual(first["error"]["data"]["verdict"], "escalate")
+        self.assertEqual(
+            first["error"]["data"]["approval_window_closes"], now + L05_WINDOW
+        )
+        return first["error"]["data"]["action_digest"]
+
+    def test_l05_window_survives_restart_over_ledger_file(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            ledger_path = os.path.join(tmp, "ledger.jsonl")
+            first = self._gateway(ApprovalStore(), ledger_path=ledger_path)
+            digest = self._open_round(first)
+
+            restarted = self._gateway(ApprovalStore(), ledger_path=ledger_path)
+            self.assertEqual(restarted.pending.get(digest), NOW)
+            retry = restarted.intercept(
+                _call("email_author", {"meter_id": "M-1"}, 2), now=NOW + 60
+            )
+            self.assertFalse(retry.get("allowed"))  # restored != approved
+            self.assertEqual(retry["error"]["data"]["verdict"], "escalate")
+            self.assertEqual(
+                retry["error"]["data"]["approval_window_closes"], NOW + L05_WINDOW
+            )
+
+    def test_l05_window_survives_restart_over_shared_ledger_object(self):
+        first = self._gateway(ApprovalStore())
+        digest = self._open_round(first)
+
+        restarted = self._gateway(ApprovalStore(), ledger=first.ledger)
+        self.assertEqual(restarted.pending.get(digest), NOW)
+
+    def test_l05_expired_window_after_restart_is_refused_not_reopened(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            ledger_path = os.path.join(tmp, "ledger.jsonl")
+            first = self._gateway(ApprovalStore(), ledger_path=ledger_path)
+            self._open_round(first)
+
+            restarted = self._gateway(ApprovalStore(), ledger_path=ledger_path)
+            late = restarted.intercept(
+                _call("email_author", {"meter_id": "M-1"}, 2), now=NOW + L05_WINDOW
+            )
+            self.assertFalse(late.get("allowed"))
+            self.assertIn("non_response", late["error"]["data"]["reasons"])
+
+    def test_l05_restart_never_auto_approves(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            ledger_path = os.path.join(tmp, "ledger.jsonl")
+            first = self._gateway(ApprovalStore(), ledger_path=ledger_path)
+            self._open_round(first)
+
+            restarted = self._gateway(ApprovalStore(), ledger_path=ledger_path)
+            retry = restarted.intercept(
+                _call("email_author", {"meter_id": "M-1"}, 2), now=NOW + 60
+            )
+            self.assertFalse(retry.get("allowed"))
+            self.assertEqual(retry["error"]["data"]["verdict"], "escalate")
+            self.assertEqual(retry["error"]["data"]["quorum_met"], 0)
+
+    def test_l05_closed_round_stays_closed_after_restart(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            ledger_path = os.path.join(tmp, "ledger.jsonl")
+            store = ApprovalStore()
+            first = self._gateway(store, ledger_path=ledger_path)
+            digest = self._open_round(first)
+            for ap in _sign_yes(digest, self.seeds, ["validator:0", "validator:1"]):
+                store.add(ap)
+            allowed = first.intercept(
+                _call("email_author", {"meter_id": "M-1"}, 2), now=NOW + 60
+            )
+            self.assertTrue(allowed["allowed"])
+
+            restarted = self._gateway(ApprovalStore(), ledger_path=ledger_path)
+            self.assertNotIn(digest, restarted.pending)
+
+    def test_l05_tampered_ledger_refuses_startup(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            ledger_path = os.path.join(tmp, "ledger.jsonl")
+            first = self._gateway(ApprovalStore(), ledger_path=ledger_path)
+            self._open_round(first)
+
+            with open(ledger_path, encoding="utf-8") as f:
+                lines = f.read().splitlines()
+            entry = json.loads(lines[0])
+            # Stretch the window on paper: the hash chain must catch it.
+            entry["approval_window_closes"] = NOW + 999_999
+            lines[0] = json.dumps(entry, sort_keys=True)
+            with open(ledger_path, "w", encoding="utf-8") as f:
+                f.write("\n".join(lines) + "\n")
+
+            with self.assertRaises(GatewayConfigError):
+                self._gateway(ApprovalStore(), ledger_path=ledger_path)
+
+    def test_l05_legacy_entry_without_closes_restores_from_entry_ts(self):
+        # Pre-fix ledgers have no approval_window_closes in the entry; the
+        # first ESCALATE entry's ts is when the window opened. Strip the
+        # field and re-seal the chain, as an old file on disk would look.
+        with tempfile.TemporaryDirectory() as tmp:
+            ledger_path = os.path.join(tmp, "ledger.jsonl")
+            first = self._gateway(ApprovalStore(), ledger_path=ledger_path)
+            digest = self._open_round(first)
+
+            with open(ledger_path, encoding="utf-8") as f:
+                entries = [json.loads(line) for line in f if line.strip()]
+            resealed = Ledger()
+            for entry in entries:
+                body = {k: v for k, v in entry.items() if k != "hash"}
+                body.pop("approval_window_closes", None)
+                resealed._seal(body)
+            with open(ledger_path, "w", encoding="utf-8") as f:
+                for entry in resealed.entries:
+                    f.write(json.dumps(entry, sort_keys=True) + "\n")
+
+            restarted = self._gateway(ApprovalStore(), ledger_path=ledger_path)
+            self.assertEqual(restarted.pending.get(digest), NOW)
+            late = restarted.intercept(
+                _call("email_author", {"meter_id": "M-1"}, 2), now=NOW + L05_WINDOW
+            )
+            self.assertIn("non_response", late["error"]["data"]["reasons"])
+
+    def test_l05_absent_ledger_file_starts_with_fresh_window(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            ledger_path = os.path.join(tmp, "does-not-exist.jsonl")
+            gw = self._gateway(ApprovalStore(), ledger_path=ledger_path)
+            self.assertEqual(gw.pending, {})
+            digest = self._open_round(gw)
+            self.assertEqual(gw.pending.get(digest), NOW)
 
 
 if __name__ == "__main__":

@@ -686,6 +686,11 @@ class LokahiMCPGateway:
         window = approval_window_seconds if approval_window_seconds is not None else manifest.approval_window_seconds
         self.approval_window_seconds = int(window) if window is not None else DEFAULT_APPROVAL_WINDOW_SECONDS
         self.pending: dict[str, float] = {}  # action digest -> when its approval window opened
+        # L-05: rebuild open windows from the (already chain-verified)
+        # ledger, like T-313 budgets and T-315 pauses, so a restart keeps
+        # the original clock instead of opening a fresh window. Restoring
+        # a window never approves anything; consent is still checked live.
+        self.pending.update(self._rebuild_pending_windows())
         self._hold = "safe_mechanical_hold" if manifest.physical_envelope is not None else "pass"
         self._policy_error: str | None = None
         if manifest.tools is None:
@@ -703,6 +708,46 @@ class LokahiMCPGateway:
         except Exception as exc:  # noqa: BLE001 - an unreadable budget refuses, never defaults
             self.temporal = None
             self._sequence_error = f"{type(exc).__name__}: {exc}"
+
+    def _rebuild_pending_windows(self) -> dict[str, float]:
+        """L-05: replay ledger entries to reopen still-pending windows.
+
+        An `escalate` entry with an action digest keeps its round open; any
+        later non-escalate entry for the same digest closes it. The window
+        start comes from the entry's `approval_window_closes` (absolute, so
+        a changed window length after restart cannot stretch it), or — for
+        entries written before closes was ledgered — the ts of the first
+        escalate entry, which is when that window opened. Entries reaching
+        here already passed hash-chain verification at startup; a malformed
+        window value refuses startup rather than guessing a clock.
+        """
+        pending: dict[str, float] = {}
+        for entry in self.ledger.entries:
+            digest = entry.get("action_digest")
+            if not isinstance(digest, str) or not digest:
+                continue
+            if entry.get("verdict") != ESCALATE:
+                pending.pop(digest, None)
+                continue
+            if digest in pending:
+                continue  # a retry never moves the original window
+            closes = entry.get("approval_window_closes")
+            raw = closes if closes is not None else entry.get("ts")
+            if isinstance(raw, bool) or not isinstance(raw, (int, float)):
+                raise GatewayConfigError(
+                    "ledger entry for a pending approval window has a "
+                    f"non-numeric window bound: {raw!r}; refusing to guess a clock"
+                )
+            opened = float(raw)
+            if closes is not None:
+                opened -= self.approval_window_seconds
+            if opened != opened or opened in (float("inf"), float("-inf")):
+                raise GatewayConfigError(
+                    "ledger entry for a pending approval window has a "
+                    "non-finite window bound; refusing to guess a clock"
+                )
+            pending[digest] = opened
+        return pending
 
     def authorize_approval(self, operator: str) -> tuple[bool, str]:
         """Apply configured role authorization before accepting an approval."""
@@ -791,7 +836,7 @@ class LokahiMCPGateway:
         extra = dict(extra or {})
         forwarded = extra.pop("forwarded_request", rpc_msg)
         evidence_extra = {}
-        for key in ("action_digest", "sequence", "approval_fingerprints", "content_classifier"):
+        for key in ("action_digest", "sequence", "approval_fingerprints", "content_classifier", "approval_window_closes"):
             if extra.get(key) is not None:
                 evidence_extra[key] = extra[key]
         entry = self.ledger.append(decision, action, self.manifest, ts=now, extra=evidence_extra)
