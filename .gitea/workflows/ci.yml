@@ -195,13 +195,13 @@ jobs:
           # A venv of its own: the `python` job caches one without pytest, so
           # sharing it would let a stale marker hide the packages added here.
           venv="${RUNNER_TEMP:-${TMPDIR:-/tmp}}/lokahi-suite-venv-${{ matrix.python-version }}"
-          if [ ! -f "$venv/.lokahi-suite-ready" ]; then
+          if [ ! -f "$venv/.lokahi-suite-ready-v2" ]; then
             rm -rf "$venv"
             "$LOKAHI_PY" -m venv "$venv"
             "$venv/bin/python" -m pip install --upgrade pip
             "$venv/bin/python" -m pip install \
-              "pytest>=7.0" "cryptography>=42.0" "wasmtime>=15.0" numpy
-            : > "$venv/.lokahi-suite-ready"
+              "pytest>=7.0" "cryptography>=42.0" "wasmtime>=15.0" numpy "fastmcp>=4.2,<5"
+            : > "$venv/.lokahi-suite-ready-v2"
           fi
           echo "LOKAHI_PY=$venv/bin/python" >> "$GITHUB_ENV"
 
