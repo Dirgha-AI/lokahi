@@ -48,13 +48,14 @@ Open entries are the honest boundary of the safety claim in the README.
      verifies inconclusive (exit 2), never a silent pass; evidence that
      does not recount fails (exit 1). The recount is manifest-free, so
      group/role/gateway-operator COI checks remain gateway-side.
-- **Phase-0 evidence:** `tests/test_frost_phase0.py` (17 tests: keygen
+- **Phase-0 evidence:** `tests/test_frost_phase0.py` (17 tests: 15 at
+  `f9e07f4` plus 2 convergence regressions at `f1da1b9` — keygen
   separation incl. subprocess two-validator isolation, mass-mint removal,
   pubkey-only registration, ledger carries yes/no signatures, recount
   match, dropped-vote / tampered-signature / inflated-quorum catches,
   legacy-entry inconclusive, and an F-01 residency refusal carrying a full
-  quorum that still recounts clean offline) at `f9e07f4`, converged at
-  `f1da1b9` on `feat/frost-phase0`. F-01 regression (`TestC1ConsentCannotBypassRules`,
+  quorum that still recounts clean offline) on `feat/frost-phase0`.
+  F-01 regression (`TestC1ConsentCannotBypassRules`,
   8 tests) still passes: consent evidence changes nothing about decisions.
 
 ### L-03 The gate decides on tool requests; it is not OS sandboxing
