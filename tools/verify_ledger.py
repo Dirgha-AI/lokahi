@@ -59,8 +59,19 @@ entry's claimed ``quorum_met``/``quorum_required`` (and a compliant verdict
 against the dissent veto). A quorum-claiming entry with no ``layerA``
 evidence (every pre-Phase-0 entry) is **inconclusive** (exit 2), never a
 silent pass; evidence that does not recount to the claim is a verification
-failure (exit 1). Without ``--approvers`` no recount is requested and the
-verdict is chain-only, exactly as before. Scope limit, stated plainly: this
+failure (exit 1). On top of the per-entry recount, recount mode walks the
+whole ledger for single-use approval fingerprints (I3 recount requirement,
+I3-APPROVAL-ONCE-DESIGN-2026-12-11.md §4/§5): a fingerprint -- ``operator:nonce``,
+the identity ``lokahi_temporal.check_replay`` compares (its compliant-entry
+scan, ``lokahi_temporal.py:555-562``) -- appearing on **two distinct
+compliant entries** is a recount mismatch (``consent-replay-reuse``, exit 1)
+at the second entry, because an approval nonce is spent once it lands on an
+allowed entry. Only compliant entries spend (or trigger): a refused entry's
+votes were never consumed. Distinct fresh approvals bound to the same digest
+are *not* flagged by this walk -- that digest-level rule is the gateway's
+``check_replay`` arm, not the recount's. Without ``--approvers`` no recount
+is requested and the verdict is chain-only, exactly as before. Scope limit,
+stated plainly: this
 recount needs no manifest, so it cannot reproduce manifest-side checks
 (consent group membership, role policy, the gateway operator's own
 conflict-of-interest exclusion); those remain gateway-side until a
@@ -135,6 +146,7 @@ REASON_BAD_KEY = "bad-key"
 REASON_BAD_APPROVERS = "bad-approvers"
 REASON_CONSENT_EVIDENCE_MISSING = "consent-evidence-missing"
 REASON_CONSENT_RECOUNT_MISMATCH = "consent-recount-mismatch"
+REASON_CONSENT_REPLAY_REUSE = "consent-replay-reuse"
 
 SIGNATURES_NOT_REQUESTED = "not_requested"
 SIGNATURES_CHECKED = "checked"
@@ -315,6 +327,26 @@ def _recount_consent(entry: dict, consent_verifiers: dict, consent_threshold: Op
     return True, ""
 
 
+def _layera_fingerprints(entry: dict) -> list[str]:
+    """Approval fingerprints (``operator:nonce``) of an entry's layerA votes.
+
+    The fingerprint is the identity the gateway records for consumed
+    approvals (``mcp_stdio_proxy._approval_fingerprints``) and that
+    ``lokahi_temporal.check_replay`` matches against fingerprints already on
+    compliant entries (``lokahi_temporal.py:558-562``); the approval nonce is
+    single-use across the whole ledger (``lokahi_temporal.py:542-545``).
+    Called only after ``_recount_consent`` has validated every vote, so the
+    fields read here are known strings.
+    """
+    fingerprints = []
+    layer_a = entry.get("layerA") or {}
+    for bucket in ("yes", "no"):
+        for vote in layer_a.get(bucket) or []:
+            if isinstance(vote, dict) and vote.get("operator") and vote.get("nonce"):
+                fingerprints.append(f"{vote['operator']}:{vote['nonce']}")
+    return fingerprints
+
+
 def _report(
     *,
     valid: bool,
@@ -366,6 +398,9 @@ def verify_ledger_file(
     quorum-claiming entry's ``layerA`` evidence is recounted (see
     ``_recount_consent``) and a quorum-claiming entry without evidence
     fails inconclusive (``consent-evidence-missing``), never silently.
+    Recount mode also walks spent approval fingerprints across entries:
+    the same ``operator:nonce`` fingerprint on two distinct compliant
+    entries fails at the second (``consent-replay-reuse``).
     """
     ledger_path = str(path)
     if signatures == SIGNATURES_CHECKED and verifier is None:
@@ -387,6 +422,10 @@ def verify_ledger_file(
     total = sum(1 for line in lines if line.strip())
 
     consent_checked = 0
+    # I3 recount walk: approval fingerprint -> seq of the first compliant
+    # entry that spent it. Per-entry recount alone (fresh seen_nonces per
+    # entry) cannot see the same approval ledgered twice.
+    spent_approvals: dict[str, int] = {}
 
     def fail(line: int, reason: str, detail: str, checked: int = 0) -> dict:
         return _report(
@@ -477,6 +516,25 @@ def verify_ledger_file(
                 )
                 if not recount_ok:
                     return fail(lineno, REASON_CONSENT_RECOUNT_MISMATCH, recount_detail)
+                if entry.get("verdict") == "compliant":
+                    # Cross-entry single-use walk (I3 design §4/§5): only
+                    # compliant entries spend fingerprints, mirroring
+                    # check_replay's compliant-only scan
+                    # (lokahi_temporal.py:555-562). A fingerprint spent on an
+                    # earlier compliant entry reappearing here means one
+                    # signed approval was counted as consent twice.
+                    fingerprints = _layera_fingerprints(entry)
+                    reused = sorted({fp for fp in fingerprints if fp in spent_approvals})
+                    if reused:
+                        return fail(
+                            lineno, REASON_CONSENT_REPLAY_REUSE,
+                            "approval fingerprint(s) "
+                            + ", ".join(reused)
+                            + f" already spent on compliant entry seq {spent_approvals[reused[0]]}"
+                            + " (approval nonces are single-use across the ledger)",
+                        )
+                    for fingerprint in fingerprints:
+                        spent_approvals.setdefault(fingerprint, entry["seq"])
                 consent_checked += 1
         prev = entry["hash"]
         index += 1
@@ -534,7 +592,9 @@ def main(argv: Optional[list[str]] = None) -> int:
         help="approvers.json registry (public keys only, gateway format). When supplied, "
         "each quorum-claiming entry's ledgered layerA signatures are recounted; an entry "
         "claiming quorum without that evidence is inconclusive (exit 2), and evidence "
-        "that does not recount to the claim fails (exit 1).",
+        "that does not recount to the claim fails (exit 1). Recount mode also fails "
+        "(exit 1, consent-replay-reuse) when the same approval fingerprint "
+        "(operator:nonce) appears on two distinct compliant entries.",
     )
     parser.add_argument("--json", action="store_true", help="Print one JSON report object to stdout")
     try:

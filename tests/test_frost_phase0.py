@@ -491,5 +491,146 @@ class TestL02FrostPhase0VerifierRecount(unittest.TestCase):
             self.assertEqual(json.loads(proc.stdout)["reason"], "bad-approvers")
 
 
+# ---------------------------------------------------------------------------
+# 4. I3 recount fingerprint walk (I3-APPROVAL-ONCE-DESIGN-2026-12-11.md §4/§5)
+#
+# The per-entry recount above re-runs check_consent's loop with a fresh
+# seen_nonces per entry, so the same signed approval copied into two
+# compliant entries recounts clean in each entry separately. The walk adds
+# the cross-entry single-use check the design requires regardless of the
+# gateway Q1 ruling: a spent approval fingerprint (operator:nonce, the
+# identity lokahi_temporal.check_replay uses) appearing on compliant
+# entries twice is a recount mismatch.
+# ---------------------------------------------------------------------------
+
+@unittest.skipUnless(CRYPTOGRAPHY_AVAILABLE, "cryptography extra not installed")
+class TestI3RecountFingerprintWalk(unittest.TestCase):
+    def setUp(self):
+        from mcp_stdio_proxy import ApprovalStore
+        self.signer = Signer(KEY)
+        self.verifiers, self.seeds = _validator_set(3)
+        self.manifest = _manifest(self.signer)
+        self.store = ApprovalStore()
+        self.gw = _gateway(self.manifest, self.signer, self.verifiers, self.store)
+        first = self.gw.intercept(_call("email_author", {"meter_id": "M-1"}), now=NOW)
+        self.assertFalse(first.get("allowed"))
+        digest_str = first["error"]["data"]["action_digest"]
+        for i, op in enumerate(["validator:0", "validator:1"]):
+            self.store.add(_sign_vote(digest_str, self.seeds, op, "yes", "y", i))
+        result = self.gw.intercept(_call("email_author", {"meter_id": "M-1"}, 2), now=NOW)
+        self.assertTrue(result.get("allowed"), result)
+        self.entries = [dict(e) for e in self.gw.ledger.entries]
+
+    def _registry_file(self, tmp):
+        path = os.path.join(tmp, "approvers.json")
+        with open(path, "w", encoding="utf-8") as f:
+            json.dump(_approvers_registry(self.verifiers), f)
+        return path
+
+    def _run_verify(self, tmp, entries, *extra):
+        path = _write_jsonl(os.path.join(tmp, "ledger.jsonl"), entries)
+        return run_verify(["--ledger", path, "--approvers", self._registry_file(tmp),
+                           "--json", *extra])
+
+    def test_same_approval_reused_across_two_compliant_entries_is_consent_replay_reuse(self):
+        """(a) The same signed yes votes (same operator:nonce fingerprints,
+        same bound digest) ledgered on two distinct compliant entries must
+        fail the recount at the second entry: consent-replay-reuse, exit 1.
+        Each entry recounts clean alone (per-entry seen_nonces), so only the
+        cross-entry spent walk can catch this."""
+        dup = dict(self.entries[-1])
+        self.assertEqual(dup["verdict"], "compliant")
+        dup["seq"] = len(self.entries)
+        crafted = _rehash_chain([dict(e) for e in self.entries] + [dup])
+        with tempfile.TemporaryDirectory() as tmp:
+            proc = self._run_verify(tmp, crafted)
+            self.assertEqual(proc.returncode, 1, proc.stdout + proc.stderr)
+            report = json.loads(proc.stdout)
+            self.assertFalse(report["valid"])
+            self.assertEqual(report["reason"], "consent-replay-reuse")
+            self.assertEqual(report["first_bad_line"], len(crafted))
+
+    def test_distinct_fresh_approvals_same_digest_recount_clean_q1_boundary(self):
+        """(b) Characterization of the Q1-pending boundary: two compliant
+        entries bound to the SAME action_digest but carrying distinct fresh
+        approvals (new nonces + signatures, i.e. a fresh quorum repeat)
+        recount clean. The walk flags only same-approval reuse; refusing a
+        fresh-quorum identical-digest repeat (decision_replayed) is the
+        gateway-gate territory Salik's Q1 ruling governs, deliberately not
+        implemented in the recount walk."""
+        original = self.entries[-1]
+        digest_str = original["action_digest"]
+        fresh_yes = [
+            _sign_vote(digest_str, self.seeds, op, "yes", "fresh", i).to_dict()
+            for i, op in enumerate(["validator:0", "validator:1"])
+        ]
+        orig_fps = {f"{v['operator']}:{v['nonce']}" for v in original["layerA"]["yes"]}
+        fresh_fps = {f"{v['operator']}:{v['nonce']}" for v in fresh_yes}
+        self.assertFalse(orig_fps & fresh_fps)
+        dup = dict(original)
+        dup["seq"] = len(self.entries)
+        dup["layerA"] = {
+            "yes": fresh_yes, "no": [],
+            "approvals_sha256": _layera_sha({"yes": fresh_yes, "no": []}),
+        }
+        if "approval_fingerprints" in dup:
+            dup["approval_fingerprints"] = sorted(fresh_fps)
+        crafted = _rehash_chain([dict(e) for e in self.entries] + [dup])
+        with tempfile.TemporaryDirectory() as tmp:
+            proc = self._run_verify(tmp, crafted)
+            self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
+            report = json.loads(proc.stdout)
+            self.assertTrue(report["valid"])
+
+    def test_legacy_entry_without_layera_stays_inconclusive_exit2_under_walk(self):
+        """(c) Legacy quorum-claiming entries with no layerA keep the
+        existing exit-2 inconclusive path (consent-evidence-missing)
+        unchanged; the walk neither passes nor crashes on them."""
+        legacy = []
+        for e in self.entries:
+            e = dict(e)
+            e.pop("layerA", None)
+            legacy.append(e)
+        legacy = _rehash_chain(legacy)
+        with tempfile.TemporaryDirectory() as tmp:
+            proc = self._run_verify(tmp, legacy)
+            self.assertEqual(proc.returncode, 2, proc.stdout + proc.stderr)
+            report = json.loads(proc.stdout)
+            self.assertFalse(report["valid"])
+            self.assertEqual(report["reason"], "consent-evidence-missing")
+
+    def test_f01_residency_refusal_with_quorum_recounts_clean_under_walk(self):
+        """(d) F-01 pattern: a full valid quorum cannot override a residency
+        refusal, and the forbidden entry still recounts clean. Forbidden
+        entries do not spend approval fingerprints (check_replay collects
+        spent fingerprints from compliant entries only), so the walk must
+        not flag this entry."""
+        from mcp_stdio_proxy import ApprovalStore
+        manifest = _manifest(self.signer, tools={
+            "send_to_us_cloud": {
+                "class": "irreversible", "stores_in": ["US"],
+                "args": {"meter_id": "meter_id"},
+            },
+        })
+        store = ApprovalStore()
+        gw = _gateway(manifest, self.signer, self.verifiers, store)
+        first = gw.intercept(_call("send_to_us_cloud", {"meter_id": "M-1"}), now=NOW)
+        self.assertFalse(first.get("allowed"), first)
+        digest_str = first["error"]["data"]["action_digest"]
+        for i, op in enumerate(["validator:0", "validator:1"]):
+            store.add(_sign_vote(digest_str, self.seeds, op, "yes", "y", i))
+        result = gw.intercept(_call("send_to_us_cloud", {"meter_id": "M-1"}, 2), now=NOW)
+        self.assertFalse(result.get("allowed"), result)
+        self.assertIn("residency_violation:US", result["error"]["data"]["reasons"])
+        entry = gw.ledger.entries[-1]
+        self.assertEqual(entry["verdict"], "forbidden")
+        self.assertEqual(len(entry["layerA"]["yes"]), 2)
+        with tempfile.TemporaryDirectory() as tmp:
+            proc = self._run_verify(tmp, [dict(e) for e in gw.ledger.entries])
+            self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
+            report = json.loads(proc.stdout)
+            self.assertTrue(report["valid"])
+
+
 if __name__ == "__main__":
     unittest.main(verbosity=2)
