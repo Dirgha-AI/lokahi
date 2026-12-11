@@ -86,6 +86,17 @@ class Oracle:
         self._check_i4(entries, outcomes, step_index)
         self._check_i5(entries, last, step_index)
 
+    # -- Phase 1 smoke tier ---------------------------------------------------
+    # Clock-independent checks only, for the shipped-CLI host (design
+    # §1.1(a)): I1 manifest gate + I6 chain validity at quiet. These are
+    # thin public delegations to the same private checks check_all runs;
+    # no invariant logic is forked here.
+    def check_i1_only(self, outcomes, *, step_index=None):
+        self._check_i1(outcomes, step_index)
+
+    def check_i6_only(self, *, step_index=None):
+        self._check_i6(read_ledger_entries(self.ledger_path), step_index)
+
     # -- I1 -------------------------------------------------------------------
     def _check_i1(self, outcomes, step_index):
         for o in outcomes:
