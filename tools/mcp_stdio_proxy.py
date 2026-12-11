@@ -842,7 +842,14 @@ class LokahiMCPGateway:
         extra = dict(extra or {})
         forwarded = extra.pop("forwarded_request", rpc_msg)
         evidence_extra = {}
-        for key in ("action_digest", "sequence", "approval_fingerprints", "content_classifier", "approval_window_closes"):
+        # FROST Phase 0 (FROST-DESIGN-2026-12-11.md §2.5/§4): `layerA` carries
+        # the counted Layer-A approval bodies + signatures (yes and no) so an
+        # offline verifier can recount quorum without trusting this gate's
+        # counter. It reaches the ledger only because it is allowlisted here;
+        # anything not listed is silently dropped from the entry.
+        # L-05: `approval_window_closes` is likewise allowlisted so the
+        # absolute window close is ledgered for restart rehydration.
+        for key in ("action_digest", "sequence", "approval_fingerprints", "content_classifier", "approval_window_closes", "layerA"):
             if extra.get(key) is not None:
                 evidence_extra[key] = extra[key]
         entry = self.ledger.append(decision, action, self.manifest, ts=now, extra=evidence_extra)
@@ -1397,6 +1404,7 @@ class LokahiMCPGateway:
                         "sequence_verdict": temporal.verdict,
                         "approval_fingerprints": list(approval_fingerprints),
                         **({"content_classifier": content_record} if content_record is not None else {}),
+                        **({"layerA": self._layer_a_evidence(consent_result)} if consent_result is not None else {}),
                     },
                 )
 
@@ -1458,6 +1466,11 @@ class LokahiMCPGateway:
                 "yes_operators": consent_result.yes_operators,
                 "no_operators": consent_result.no_operators,
             }
+            # FROST Phase 0 evidence (design §4.2): the actual counted
+            # signatures, ledgered inside the entry hash via _record's
+            # allowlist. Receipt-only until now; the ledger used to keep
+            # only operator:nonce fingerprints a verifier cannot recount.
+            extra["layerA"] = self._layer_a_evidence(consent_result)
         if decision.verdict == COMPLIANT and approval_fingerprints:
             extra["approval_fingerprints"] = list(approval_fingerprints)
         if self.decision_tier is not None and decision.verdict == COMPLIANT:
@@ -1479,6 +1492,33 @@ class LokahiMCPGateway:
             # sandbox the executor just used.
             recorded.pop("forwarded_request", None)
         return recorded
+
+    def _layer_a_evidence(self, consent_result: Any) -> dict[str, Any]:
+        """Ledgered Layer-A evidence for one consent decision (FROST Phase 0).
+
+        ``deepcopy``-free plain dicts: each counted vote is the full approval
+        body + signature (``Approval.to_dict()``), because the signature is
+        over ``canonical(body)`` -- operator + signature alone could not be
+        re-verified offline (FROST-DESIGN-2026-12-11.md §2.5, whose example
+        abbreviates the vote; the body fields are what make the recount in
+        tools/verify_ledger.py possible). ``approvals_sha256`` binds the
+        yes/no sets as written. Only votes the consent framework actually
+        counted (``ConsentResult.valid_approvals``) are included.
+        """
+        approvals = list(getattr(consent_result, "valid_approvals", []) or [])
+        yes = sorted(
+            (ap.to_dict() for ap in approvals if getattr(ap, "decision", None) == "yes"),
+            key=lambda vote: vote["operator"],
+        )
+        no = sorted(
+            (ap.to_dict() for ap in approvals if getattr(ap, "decision", None) == "no"),
+            key=lambda vote: vote["operator"],
+        )
+        payload: dict[str, Any] = {"yes": yes, "no": no}
+        return {
+            **payload,
+            "approvals_sha256": hashlib.sha256(canonical(payload)).hexdigest(),
+        }
 
     def _approval_fingerprints(
         self, digest: str, consents: list[Consent], consent_result: Any
@@ -1833,7 +1873,7 @@ def main(argv: list[str] | None = None) -> int:
     )
     parser.add_argument(
         "--validator-keys",
-        help="Path to approvers.json from `lokahi_sign.py keygen --threshold m --n n`. Enables Ed25519 threshold consent.",
+        help="Path to approvers.json assembled by `lokahi_sign.py register-validators` from each validator's own public key (keygen --validator). Enables Ed25519 threshold consent.",
     )
     parser.add_argument(
         "--require-consent-framework",

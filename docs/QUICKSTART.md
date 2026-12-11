@@ -62,10 +62,26 @@ python3 tools/lokahi_sign.py manifest --key-file steward.key \
 
 Two of three stewards must sign an irreversible action.
 
+Each validator generates their own key on their own device and shares only
+the public key — no single process ever holds every validator's private key:
+
 ```bash
-python3 tools/lokahi_sign.py keygen --threshold 2 --n 3 --out-dir validators
-# validators/0.key … 2.key  +  validators/approvers.json
+# run by each steward, on their own machine:
+python3 tools/lokahi_sign.py keygen --validator --operator validator:0 --out validator0.key
+python3 tools/lokahi_sign.py keygen --validator --operator validator:1 --out validator1.key
+python3 tools/lokahi_sign.py keygen --validator --operator validator:2 --out validator2.key
+
+# run by the manifest steward, from the three .pub files only:
+python3 tools/lokahi_sign.py register-validators --threshold 2 --n 3 \
+  --out validators/approvers.json \
+  --pubkey validator:0=validator0.key.pub \
+  --pubkey validator:1=validator1.key.pub \
+  --pubkey validator:2=validator2.key.pub
 ```
+
+(The old one-process `keygen --threshold … --out-dir` mass-mint has been
+removed and always refuses — there is no `--demo-only` exception in this
+CLI; tests and demos generate key material in-process.)
 
 ## 5. Start the gateway
 

@@ -25,11 +25,38 @@ Open entries are the honest boundary of the safety claim in the README.
 ### L-02 Ed25519 is not threshold signing
 
 - **Raised:** 2026-12-04 (moved from README "Current limits" item 2)
-- **Status:** open
+- **Status:** open — partially mitigated by FROST Phase 0 (`feat/frost-phase0`)
 - **Evidence:** each validator signs independently and the gate counts distinct
-  valid signatures (`tools/lokahi_consent.py`). There is no key splitting and no
-  FROST group key (FROST threshold signing, RFC 9591, is roadmap); a compromised
-  gate operator can see every signature.
+  valid signatures (`tools/lokahi_consent.py`). There is still no key splitting
+  and no FROST group key (FROST threshold signing, RFC 9591, is the hybrid
+  Layer-B roadmap; see `FROST-DESIGN-2026-12-11.md` §2.3/§4), so the threshold
+  remains a gate-side software count and a compromised gate operator can see
+  every signature. Phase 0 closed the two audited evidence/keygen holes
+  around that count, without changing decision semantics:
+  1. **Keygen:** validators now generate their own keys locally
+     (`lokahi_sign.py keygen --validator --operator <id>`) and share only the
+     public key; `register-validators` assembles `approvers.json` from `.pub`
+     files only. The old one-process mass-mint has been removed and always
+     refuses (no `--demo-only` exception; the flag is a deprecated no-op kept
+     so old scripts get the refusal message) — at genesis, the keygen operator
+     no longer holds every validator's private key.
+  2. **Ledger evidence:** consent entries now ledger the counted Layer-A
+     approval bodies + signatures (`layerA`, inside the entry hash via
+     `_record`'s allowlist), and `verify_ledger --approvers <registry>`
+     recounts distinct valid signatures against the claimed quorum.
+     A quorum-claiming entry without that evidence (all pre-Phase-0 entries)
+     verifies inconclusive (exit 2), never a silent pass; evidence that
+     does not recount fails (exit 1). The recount is manifest-free, so
+     group/role/gateway-operator COI checks remain gateway-side.
+- **Phase-0 evidence:** `tests/test_frost_phase0.py` (17 tests: 15 at
+  `f9e07f4` plus 2 convergence regressions at `f1da1b9` — keygen
+  separation incl. subprocess two-validator isolation, mass-mint removal,
+  pubkey-only registration, ledger carries yes/no signatures, recount
+  match, dropped-vote / tampered-signature / inflated-quorum catches,
+  legacy-entry inconclusive, and an F-01 residency refusal carrying a full
+  quorum that still recounts clean offline) on `feat/frost-phase0`.
+  F-01 regression (`TestC1ConsentCannotBypassRules`,
+  8 tests) still passes: consent evidence changes nothing about decisions.
 
 ### L-03 The gate decides on tool requests; it is not OS sandboxing
 

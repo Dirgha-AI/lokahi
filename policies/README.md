@@ -17,7 +17,17 @@ python tools/lokahi_sign.py keygen --ed25519 --out steward.key
 python tools/lokahi_sign.py manifest --key-file steward.key \
   --in policies/utility/water-board.manifest.json --out manifest.json
 
-python tools/lokahi_sign.py keygen --threshold 2 --n 3 --out-dir validators
+# Each validator generates their own key on their own device (only the .pub
+# is shared), then the steward assembles the registry from public keys:
+python tools/lokahi_sign.py keygen --validator --operator validator:0 --out validator0.key
+python tools/lokahi_sign.py keygen --validator --operator validator:1 --out validator1.key
+python tools/lokahi_sign.py keygen --validator --operator validator:2 --out validator2.key
+python tools/lokahi_sign.py register-validators --threshold 2 --n 3 \
+  --out validators/approvers.json \
+  --pubkey validator:0=validator0.key.pub \
+  --pubkey validator:1=validator1.key.pub \
+  --pubkey validator:2=validator2.key.pub
+
 python tools/mcp_stdio_proxy.py \
   --manifest manifest.json --key-file steward.key \
   --validator-keys validators/approvers.json \
