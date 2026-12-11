@@ -53,8 +53,8 @@ Open entries are the honest boundary of the safety claim in the README.
   pubkey-only registration, ledger carries yes/no signatures, recount
   match, dropped-vote / tampered-signature / inflated-quorum catches,
   legacy-entry inconclusive, and an F-01 residency refusal carrying a full
-  quorum that still recounts clean offline) at `f9e07f4` on
-  `feat/frost-phase0`. F-01 regression (`TestC1ConsentCannotBypassRules`,
+  quorum that still recounts clean offline) at `f9e07f4`, converged at
+  `f1da1b9` on `feat/frost-phase0`. F-01 regression (`TestC1ConsentCannotBypassRules`,
   8 tests) still passes: consent evidence changes nothing about decisions.
 
 ### L-03 The gate decides on tool requests; it is not OS sandboxing
