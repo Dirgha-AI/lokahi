@@ -298,13 +298,16 @@ def run_in_process(suite: Suite) -> None:
                                                now=NOW, consumer="team:a")))
 
     # --- fail-secure -----------------------------------------------------
-    gw_fs = LokahiMCPGateway(manifest, signer, approvers={}, approval_store=ApprovalStore())
+    from lokahi_consent import Ed25519Signer, Ed25519Verifier
+    _rearm_signer = Ed25519Signer.generate()
+    gw_fs = LokahiMCPGateway(manifest, signer, approvers={}, approval_store=ApprovalStore(),
+                             rearm_verifier=Ed25519Verifier.from_public_bytes(_rearm_signer.public_bytes()))
     gw_fs.failsecure.enter_secure_state("conformance", now=NOW)
     suite.check("locked gateway refuses everything", lambda: any(
         r.startswith("secure_state_active")
         for r in reasons_of(gw_fs.intercept(call("read_meter", {"meter_id": "M-1"}), now=NOW))
     ))
-    gw_fs.failsecure.rearm("conformance-rearm", now=NOW)
+    gw_fs.failsecure.rearm(_rearm_signer.sign(gw_fs.failsecure.rearm_payload()), now=NOW)
     suite.check("re-armed gateway allows again",
                 lambda: gw_fs.intercept(call("read_meter", {"meter_id": "M-1"}, 2), now=NOW).get("allowed"))
 

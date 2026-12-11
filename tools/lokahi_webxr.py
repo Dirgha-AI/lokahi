@@ -196,8 +196,11 @@ class WebXRTeleopBroker:
     def request_rearm(self, rearm_signature: str, now: Optional[float] = None) -> dict[str, Any]:
         """Operator requests re-arm from the WebXR console.
 
-        Records the re-arm request and signature. The actual re-arm is
-        completed by the FailSecureManager.rearm() call.
+        Records the re-arm request and signature ONLY. This broker holds no
+        privilege token and verifies nothing: ``accepted`` here is not an
+        authorization. The actual re-arm is completed by
+        FailSecureManager.rearm(), which verifies the signature against its
+        configured rearm verifier before issuing any privilege.
         """
         now = now if now is not None else time.time()
         if self.session is None:
@@ -224,7 +227,8 @@ class WebXRTeleopBroker:
             "session_id": self.session.session_id,
             "rearm_signature": rearm_signature,
             "ledger_entry": entry,
-            "message": "Re-arm requested. System will re-arm after validation.",
+            "message": "Re-arm requested (recorded only, not verified here). "
+                       "FailSecureManager.rearm() must verify the signature before any privilege is restored.",
         }
 
     def release_session(self, now: Optional[float] = None) -> dict[str, Any]:
