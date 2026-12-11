@@ -26,6 +26,11 @@ What it does not prove (stated plainly, because an auditor will ask):
   not deception at call time).
 
 Standard library for assembly; `cryptography` only if Ed25519 keys are used.
+
+CLI verify exit codes (Wave 5A-1 contract): 0 = every check passed,
+1 = a check failed, 2 = inconclusive (pack unreadable/absent),
+3 = usage/infra (unreadable key/validators files, argparse errors).
+``verify --json`` prints ``{"ok": ..., "checks": [...]}``.
 """
 from __future__ import annotations
 
@@ -1081,6 +1086,8 @@ def main(argv: Optional[list[str]] = None) -> int:
         parser.add_argument("--validators", help="JSON: {operator: ed25519 public key hex}")
         parser.add_argument("--pack-key", help="Key text or file for the pack signature")
         parser.add_argument("--pack-key-file")
+        parser.add_argument("--json", dest="json_output", action="store_true",
+                            help="Print the report as one JSON object")
 
     v = sub.add_parser("verify", help="Verify a pack offline")
     _add_verify_args(v)
@@ -1091,7 +1098,21 @@ def main(argv: Optional[list[str]] = None) -> int:
     vz = sub.add_parser("verify-zip", help="Verify a ZIP evidence bundle offline")
     _add_verify_args(vz)
 
-    a = p.parse_args(argv)
+    try:
+        a = p.parse_args(argv)
+    except SystemExit as exc:  # argparse usage errors exit 3, not 2
+        raise SystemExit(3 if exc.code == 2 else exc.code) from exc
+
+    def _report_exit(report) -> int:
+        # Verify verdicts (Wave 5A-1): 0 = ok, 1 = a check failed.
+        # Load failures are handled by callers (2 inconclusive for an
+        # unreadable pack, 3 for unreadable caller-supplied key files).
+        if getattr(a, "json_output", False):
+            print(json.dumps({"ok": report.ok, "checks": report.checks},
+                             indent=2, sort_keys=True))
+        else:
+            print(report.render())
+        return 0 if report.ok else 1
 
     def _key_value(inline: Optional[str], path: Optional[str]) -> Optional[str]:
         if path:
@@ -1147,6 +1168,48 @@ def main(argv: Optional[list[str]] = None) -> int:
         return 0
 
     if a.command in ("verify-range", "verify-zip"):
+        try:
+            validators = None
+            if a.validators:
+                with open(a.validators, encoding="utf-8") as f:
+                    validators = json.load(f)
+            key_kwargs = dict(
+                manifest_key=_key_value(a.manifest_key, a.manifest_key_file),
+                validators=validators,
+                pack_key=_key_value(a.pack_key, a.pack_key_file),
+            )
+        except (OSError, ValueError, UnicodeDecodeError) as exc:
+            # Caller-supplied key/validators input unreadable: usage/infra.
+            print(f"error: {exc}", file=sys.stderr)
+            return 3
+        if a.command == "verify-range":
+            try:
+                with open(a.pack, encoding="utf-8") as f:
+                    range_bundle = json.load(f)
+            except (OSError, ValueError) as exc:
+                # No readable pack evidence: inconclusive, not a verdict.
+                if a.json_output:
+                    print(json.dumps({"ok": False, "error": str(exc)},
+                                     indent=2, sort_keys=True))
+                else:
+                    print(f"error: {exc}", file=sys.stderr)
+                return 2
+            report = verify_range_evidence(range_bundle, **key_kwargs)
+        else:
+            report = verify_range_zip(a.pack, **key_kwargs)
+        return _report_exit(report)
+
+    try:
+        with open(a.pack, encoding="utf-8") as f:
+            bundle = json.load(f)
+    except (OSError, ValueError) as exc:
+        # No readable pack evidence: inconclusive, not a verdict.
+        if a.json_output:
+            print(json.dumps({"ok": False, "error": str(exc)}, indent=2, sort_keys=True))
+        else:
+            print(f"error: {exc}", file=sys.stderr)
+        return 2
+    try:
         validators = None
         if a.validators:
             with open(a.validators, encoding="utf-8") as f:
@@ -1156,33 +1219,12 @@ def main(argv: Optional[list[str]] = None) -> int:
             validators=validators,
             pack_key=_key_value(a.pack_key, a.pack_key_file),
         )
-        if a.command == "verify-range":
-            try:
-                with open(a.pack, encoding="utf-8") as f:
-                    range_bundle = json.load(f)
-            except (OSError, ValueError) as exc:
-                print(f"error: {exc}", file=sys.stderr)
-                return 2
-            report = verify_range_evidence(range_bundle, **key_kwargs)
-        else:
-            report = verify_range_zip(a.pack, **key_kwargs)
-        print(report.render())
-        return 0 if report.ok else 1
-
-    with open(a.pack, encoding="utf-8") as f:
-        bundle = json.load(f)
-    validators = None
-    if a.validators:
-        with open(a.validators, encoding="utf-8") as f:
-            validators = json.load(f)
-    report = verify_evidence(
-        bundle,
-        manifest_key=_key_value(a.manifest_key, a.manifest_key_file),
-        validators=validators,
-        pack_key=_key_value(a.pack_key, a.pack_key_file),
-    )
-    print(report.render())
-    return 0 if report.ok else 1
+    except (OSError, ValueError, UnicodeDecodeError) as exc:
+        # Caller-supplied key/validators input unreadable: usage/infra.
+        print(f"error: {exc}", file=sys.stderr)
+        return 3
+    report = verify_evidence(bundle, **key_kwargs)
+    return _report_exit(report)
 
 
 if __name__ == "__main__":

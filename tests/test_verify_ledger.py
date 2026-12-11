@@ -159,14 +159,14 @@ class TestChainVerdicts(unittest.TestCase):
         self.assertEqual(report["reason"], "missing-fields")
         self.assertEqual(report["first_bad_line"], 2)
 
-    def test_missing_file_exit_1_human_and_json(self):
+    def test_missing_file_exit_2_human_and_json(self):
         with tempfile.TemporaryDirectory() as tmp:
             missing = os.path.join(tmp, "nope.jsonl")
             human = run_cli(["--ledger", missing])
-            self.assertEqual(human.returncode, 1)
+            self.assertEqual(human.returncode, 2)  # inconclusive: no evidence
             self.assertIn("unreadable", human.stdout + human.stderr)
             as_json = run_cli(["--ledger", missing, "--json"])
-            self.assertEqual(as_json.returncode, 1)
+            self.assertEqual(as_json.returncode, 2)
             report = json.loads(as_json.stdout)
             self.assertFalse(report["valid"])
             self.assertEqual(report["reason"], "unreadable")
@@ -214,27 +214,27 @@ class TestChainVerdicts(unittest.TestCase):
 
 
 class TestUsage(unittest.TestCase):
-    def test_missing_ledger_argument_exit_2(self):
+    def test_missing_ledger_argument_exit_3(self):
         proc = run_cli([])
-        self.assertEqual(proc.returncode, 2)
+        self.assertEqual(proc.returncode, 3)
 
-    def test_bad_key_file_exit_2(self):
+    def test_bad_key_file_exit_3(self):
         with tempfile.TemporaryDirectory() as tmp:
             path = write_ledger(tmp, make_entries(1))
             key_path = os.path.join(tmp, "bad.key")
             with open(key_path, "w", encoding="utf-8") as f:
                 f.write("not-a-key\n")
             proc = run_cli(["--ledger", path, "--key", key_path])
-            self.assertEqual(proc.returncode, 2)
+            self.assertEqual(proc.returncode, 3)
             as_json = run_cli(["--ledger", path, "--key", key_path, "--json"])
-            self.assertEqual(as_json.returncode, 2)
+            self.assertEqual(as_json.returncode, 3)
             self.assertEqual(json.loads(as_json.stdout)["reason"], "bad-key")
 
-    def test_missing_key_file_exit_2(self):
+    def test_missing_key_file_exit_3(self):
         with tempfile.TemporaryDirectory() as tmp:
             path = write_ledger(tmp, make_entries(1))
             proc = run_cli(["--ledger", path, "--key", os.path.join(tmp, "nope.key")])
-            self.assertEqual(proc.returncode, 2)
+            self.assertEqual(proc.returncode, 3)
 
 
 def signed_entries(signer, count=3):
@@ -315,14 +315,14 @@ class TestSignatures(unittest.TestCase):
 
 @unittest.skipIf(CRYPTOGRAPHY_AVAILABLE, "cryptography extra installed; verifier exists")
 class TestSignaturesWithoutVerifier(unittest.TestCase):
-    def test_key_without_verifier_says_not_checked_and_decides_on_chain(self):
+    def test_key_without_verifier_says_not_checked_and_is_inconclusive(self):
         with tempfile.TemporaryDirectory() as tmp:
             path = write_ledger(tmp, make_entries(2))
             key_path = os.path.join(tmp, "signer.pub")
             with open(key_path, "w", encoding="ascii") as f:
                 f.write("ab" * 32 + "\n")
             proc = run_cli(["--ledger", path, "--key", key_path])
-            self.assertEqual(proc.returncode, 0, proc.stderr)
+            self.assertEqual(proc.returncode, 2, proc.stderr)
             self.assertIn("signatures NOT checked: no verifier available", proc.stdout)
             as_json = run_cli(["--ledger", path, "--key", key_path, "--json"])
             report = json.loads(as_json.stdout)

@@ -23,7 +23,8 @@ Three properties are the whole point:
    proves *who* signed it. A verifier that wants identity must pass `pubkey`.
 
 `lokahi-vla-verify` is the standalone verifier: exit 0 intact, 1 tampered,
-2 cannot evaluate (unreadable file, missing key).
+2 inconclusive / cannot evaluate (unreadable file, missing key -- the
+``UNVERIFIABLE`` status), 3 usage error (argparse errors).
 """
 from __future__ import annotations
 
@@ -756,7 +757,10 @@ def main(argv: Sequence[str] | None = None) -> int:
     parser.add_argument("--key", help="HMAC-SHA256 secret text for an hmac-sha256 receipt")
     parser.add_argument("--key-file", help="file holding the HMAC secret, or a 64-hex Ed25519 public key")
     parser.add_argument("--json", action="store_true", help="emit a machine-readable report")
-    args = parser.parse_args(argv)
+    try:
+        args = parser.parse_args(argv)
+    except SystemExit as exc:  # argparse usage errors exit 3, not 2
+        raise SystemExit(3 if exc.code == 2 else exc.code) from exc
 
     try:
         document = load_receipt(args.receipt)

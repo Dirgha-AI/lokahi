@@ -54,8 +54,12 @@ CLI::
     lokahi-receipt emit --format dirgha-envelope --input <verdicts.json> \
         --key <key-file> --out <envelope.json> [--pubkey-out <pem-file>]
 
-Exit codes for ``verify``: 0 verified, 1 failed, 3 insufficient provenance
-(mirroring the teleop verifier's exit codes), 2 usage/IO error.
+Exit codes for ``verify`` (Wave 5A-1 contract; the ``insufficient``
+status that used to exit 3 mirroring the teleop verifier is now 2):
+0 verified, 1 failed (tamper/chain/signature mismatch), 2 inconclusive
+(insufficient provenance / a required check not performed, or the
+receipt file cannot be read so no verdict can be established),
+3 usage/infra error (bad ``--pubkey``, argparse errors).
 """
 from __future__ import annotations
 
@@ -884,12 +888,16 @@ def main(argv: Optional[list[str]] = None) -> int:
     e.add_argument("--workspace", default="lokahi")
     e.add_argument("--created-at", help="ISO timestamp recorded as createdAt (omitted when not given)")
 
-    a = p.parse_args(argv)
+    try:
+        a = p.parse_args(argv)
+    except SystemExit as exc:  # argparse usage errors exit 3, not 2
+        raise SystemExit(3 if exc.code == 2 else exc.code) from exc
 
     if a.command == "verify":
         try:
             document = _load_json_file(a.file)
         except Exception as exc:  # noqa: BLE001
+            # No readable evidence: inconclusive, not a failure verdict.
             print(f"cannot read receipt: {exc}", file=sys.stderr)
             return 2
         public_key = None
@@ -901,7 +909,7 @@ def main(argv: Optional[list[str]] = None) -> int:
                 load_public_key(public_key)
             except Exception as exc:  # noqa: BLE001
                 print(f"cannot load public key: {exc}", file=sys.stderr)
-                return 2
+                return 3
         report = verify_dirgha_receipt(document, public_key=public_key)
         if a.json:
             print(json.dumps(report.to_dict(), indent=2, sort_keys=True))
@@ -909,7 +917,7 @@ def main(argv: Optional[list[str]] = None) -> int:
             print(report.render())
             if report.reason:
                 print(f"reason: {report.reason}")
-        return 0 if report.status == VERIFIED else 3 if report.status == INSUFFICIENT else 1
+        return 0 if report.status == VERIFIED else 2 if report.status == INSUFFICIENT else 1
 
     # emit
     try:

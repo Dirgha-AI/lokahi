@@ -495,7 +495,7 @@ def test_cli_validate_pack_and_schema(tmp_path):
 
     missing = _run_cli("validate", str(tmp_path / "missing.json"),
                        "--schema", schema_path)
-    assert missing.returncode == 2
+    assert missing.returncode == 3
 
 
 # ----------------------------------------------------------------------

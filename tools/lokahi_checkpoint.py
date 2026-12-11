@@ -31,6 +31,15 @@ as pass-with-signature. Store checkpoint files outside the ledger
 directory: an anchor the ledger's owner can rewrite together with the
 ledger anchors nothing. (The CLI warns when the checkpoint output lands
 in the ledger's own directory.)
+
+CLI ``verify`` exit codes (Wave 5A-1 contract): 0 = checkpoint
+verified against a signature-checked anchor, 1 = verification failed
+(including a truncated/head-mismatched ledger), 2 = inconclusive
+(the ledger/checkpoint could not be read, or the checkpoint signature
+was not actually verified -- unsigned checkpoint, or signed but no
+key supplied -- so trusted completeness was not established),
+3 = usage/infra error (bad ``--key-file``, argparse errors).
+``verify --json`` prints the report as one JSON object.
 """
 from __future__ import annotations
 
@@ -346,8 +355,12 @@ def main(argv: Optional[list[str]] = None) -> int:
     v.add_argument("--ledger", required=True, help="Ledger JSONL file")
     v.add_argument("--key", help="Checkpoint verification key text")
     v.add_argument("--key-file", help="File containing the verification key text")
+    v.add_argument("--json", action="store_true", help="Print the report as one JSON object")
 
-    a = p.parse_args(argv)
+    try:
+        a = p.parse_args(argv)
+    except SystemExit as exc:  # argparse usage errors exit 3, not 2
+        raise SystemExit(3 if exc.code == 2 else exc.code) from exc
 
     if a.command == "create":
         try:
@@ -377,17 +390,41 @@ def main(argv: Optional[list[str]] = None) -> int:
             checkpoint = json.load(f)
         entries = _read_jsonl(a.ledger)
     except (OSError, ValueError) as exc:
-        print(f"error: {exc}", file=sys.stderr)
+        # No readable evidence to establish a verdict: inconclusive.
+        if a.json:
+            print(json.dumps({"ok": False, "error": str(exc)}, indent=2, sort_keys=True))
+        else:
+            print(f"error: {exc}", file=sys.stderr)
         return 2
     key = None
     if a.key_file:
-        with open(a.key_file, encoding="ascii") as f:
-            key = f.read().strip()
+        try:
+            with open(a.key_file, encoding="ascii") as f:
+                key = f.read().strip()
+        except (OSError, UnicodeDecodeError) as exc:
+            print(f"error: {exc}", file=sys.stderr)
+            return 3
     elif a.key:
         key = a.key
     report = verify_checkpoint(checkpoint, entries, key=key)
-    print(report.render())
-    return 0 if report.ok else 1
+    if a.json:
+        print(json.dumps({
+            "ok": report.ok, "status": report.status,
+            "checkpoint_seq": report.checkpoint_seq, "head_seq": report.head_seq,
+            "node": report.node, "checks": report.checks,
+        }, indent=2, sort_keys=True))
+    else:
+        print(report.render())
+    if not report.ok:
+        return 1
+    # An ok report whose signature was never verified (unsigned
+    # checkpoint, or signed but no key supplied) passed only the
+    # coverage note: trusted completeness is inconclusive, not a pass.
+    signature_verified = any(
+        c.get("check") == "checkpoint signature" and c.get("passed")
+        for c in report.checks
+    )
+    return 0 if signature_verified else 2
 
 
 if __name__ == "__main__":

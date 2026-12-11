@@ -14,7 +14,9 @@ Run it where the suite is meant to run - on the build host, not a laptop:
 It writes ``STATUS.md`` at the repository root and exits 0 only if the suite
 ran, the collected count matched the executed count, and the collection floor
 in ``.github/workflows/ci.yml`` was met. A failing suite still writes the
-report; the exit code is the gate.
+report; the exit code is the gate. Exit codes (Wave 5A-1 contract):
+0 = gate clean, 1 = gate failed, 3 = usage/infra (argparse errors, or
+pytest produced no JUnit report so no verdict could be established).
 """
 from __future__ import annotations
 
@@ -129,7 +131,10 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument(
         "targets", nargs="*", default=["tests"], help="pytest targets (default: tests)",
     )
-    args = parser.parse_args(argv)
+    try:
+        args = parser.parse_args(argv)
+    except SystemExit as exc:  # argparse usage errors exit 3, not 2
+        raise SystemExit(3 if exc.code == 2 else exc.code) from exc
 
     repo = os.path.abspath(args.repo)
     out_path = os.path.abspath(args.out or os.path.join(repo, "STATUS.md"))
@@ -157,7 +162,7 @@ def main(argv: list[str] | None = None) -> int:
             sys.stderr.write("pytest produced no JUnit report\n")
             sys.stderr.write(run.stdout[-4000:])
             sys.stderr.write(run.stderr[-2000:])
-            return 2
+            return 3
         counts = _junit_counts(junit_path)
 
     total_floor, vla_floor = _read_ci_floor(repo)

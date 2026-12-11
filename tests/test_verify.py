@@ -7,7 +7,8 @@ the bound is exceeded); P1 forbid-precedence, P2
 no-allow-without-match, P3 fail-closed (INDETERMINATE is never ALLOW)
 and P4 user invariants, each with the exact counterexample
 assignment; the primary, flat and lokahi_schema-style domain shapes;
-and the CLI exit codes (0 pass / 1 violation / 2 refusal).
+and the CLI exit codes (0 pass / 1 violation / 2 bounded-inconclusive
+/ 3 usage-infra refusal).
 
 Run: python -m pytest tests/test_verify.py -q
 """
@@ -441,5 +442,5 @@ def test_cli_human_output_and_missing_file_refusal(tmp_path):
 
     result = run_cli("check", str(tmp_path / "absent.json"),
                      "--domain", domain_path, "--json")
-    assert result.returncode == 2
+    assert result.returncode == 3  # unreadable input: usage/infra, not bounded
     assert json.loads(result.stdout)["valid"] is False

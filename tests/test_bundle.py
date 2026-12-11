@@ -269,7 +269,7 @@ class TestCli(BundleCase):
         create_bundle(self.src, HMAC_KEY, tampered)
         (tampered / "README.txt").write_text("tampered\n", encoding="utf-8")
         refused = self.run_cli("verify", str(tampered), "--key", str(key))
-        self.assertNotEqual(refused.returncode, 0)
+        self.assertEqual(refused.returncode, 1)
         self.assertIn("refused", refused.stderr)
 
     @unittest.skipUnless(_ED25519, "cryptography (optional Ed25519 extra) not installed")

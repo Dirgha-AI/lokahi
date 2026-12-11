@@ -141,6 +141,29 @@ python3 tools/lokahi_evidence.py verify evidence.json \
 You should see every check pass. Tamper with `verdict` in `evidence.json` and
 verification fails.
 
+### Verify exit codes
+
+Every offline verify CLI in `tools/` shares one exit-code contract
+(Wave 5A-1; inconclusive is never a pass):
+
+| Code | Meaning |
+|---|---|
+| 0 | Pass: every check established and green |
+| 1 | Fail: a check affirmatively failed (tamper, hash/chain break, counterexample, drift, error findings) |
+| 2 | Inconclusive / bounded: no verdict could be established (evidence absent/unreadable, a required key or verifier missing, an unsigned checkpoint anchor's signature not verified, a domain over the `--max-combinations` bound, insufficient provenance) |
+| 3 | Usage / infra error: bad invocation (argparse), or an unreadable/malformed auxiliary input the caller supplied (key file, schema file, policy/domain file) |
+
+This applies to `tools/verify_ledger.py`, `tools/lokahi_verify.py check`,
+`tools/lokahi_receipt_compat.py verify` (`lokahi-receipt`), `lokahi-vla-verify`
+(`tools/vla/rollout_receipt.py`), `tools/lokahi_checkpoint.py verify`,
+`tools/lokahi_evidence.py verify|verify-range|verify-zip`,
+`tools/lokahi_bundle.py verify`, `tools/lokahi_schema.py validate*`,
+and `tools/lokahi_toolpin.py verify|check-manifest` (`tools/conformance.py`
+and `tools/status_report.py` use 0/1 for their gates and 3 for usage/infra).
+Verify commands accept `--json` for a machine-readable report where the
+script surface needs one. Per-command authority remains each module's
+docstring (e.g. `tools/verify_ledger.py`).
+
 ## 8. Prove the failure path
 
 ```bash

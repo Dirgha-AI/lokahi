@@ -7,7 +7,9 @@ build to prove the gate fails closed in the ways the specification claims:
     python tools/conformance.py            # in-process checks
     python tools/conformance.py --http URL # also probe a running HTTP gateway
 
-Exit code 0 only if every check passes. This suite is deliberately independent
+Exit code 0 only if every check passes, 1 if any check fails, 3 on
+usage errors (argparse); there is no inconclusive state -- a check
+that cannot run is a failed check. This suite is deliberately independent
 of the unit tests: it builds its own fixtures and asserts the externally visible
 contract, not internal helpers.
 
@@ -530,7 +532,10 @@ def main(argv: Optional[list[str]] = None) -> int:
     parser.add_argument("--http", help="Also probe a running gateway, e.g. http://127.0.0.1:8787")
     parser.add_argument("--http-token", help="Bearer token for the HTTP probes")
     parser.add_argument("--json", action="store_true", help="Emit machine-readable JSON")
-    args = parser.parse_args(argv)
+    try:
+        args = parser.parse_args(argv)
+    except SystemExit as exc:  # argparse usage errors exit 3, not 2
+        raise SystemExit(3 if exc.code == 2 else exc.code) from exc
 
     suite = Suite()
     run_in_process(suite)

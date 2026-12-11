@@ -275,7 +275,10 @@ def main(argv: Optional[list[str]] = None) -> int:
     man.add_argument("--pins", required=True)
     man.add_argument("--manifest", required=True)
 
-    a = p.parse_args(argv)
+    try:
+        a = p.parse_args(argv)
+    except SystemExit as exc:  # argparse usage errors exit 3, not 2
+        raise SystemExit(3 if exc.code == 2 else exc.code) from exc
 
     if a.command == "pin":
         snapshot = _load_json(a.tools_list)
@@ -292,22 +295,32 @@ def main(argv: Optional[list[str]] = None) -> int:
         print(f"pinned {len(pins['tools'])} tools for {manifest.node} -> {a.out}")
         return 0
 
+    # Verify exit codes (Wave 5A-1): 0 = clean, 1 = signature does not
+    # verify or catalogue/manifest drift, 3 = unreadable inputs.
     if a.command == "verify":
-        pins = _load_json(a.pins)
-        snapshot = _load_json(a.tools_list)
+        try:
+            pins = _load_json(a.pins)
+            snapshot = _load_json(a.tools_list)
+            verifier = _load_signer(a.key_file)
+        except (OSError, ValueError, KeyError) as exc:
+            print(f"lokahi: {exc}", file=sys.stderr)
+            return 3
         tools = snapshot.get("result", {}).get("tools") if isinstance(snapshot, dict) else snapshot
-        verifier = _load_signer(a.key_file)
         if not verify_pin_set(pins, verifier):
             print("lokahi: pin set signature does not verify", file=sys.stderr)
-            return 2
+            return 1
         events = check_catalogue(pins, tools or [])
         for e in events:
             print(f"DRIFT {e.kind:14s} {e.tool}  {e.detail}")
         print(f"{len(events)} drift event(s)")
         return 0 if not events else 1
 
-    pins = _load_json(a.pins)
-    manifest = Manifest.from_dict(_load_json(a.manifest))
+    try:
+        pins = _load_json(a.pins)
+        manifest = Manifest.from_dict(_load_json(a.manifest))
+    except (OSError, ValueError, KeyError) as exc:
+        print(f"lokahi: {exc}", file=sys.stderr)
+        return 3
     events = check_manifest(pins, manifest)
     for e in events:
         print(f"DRIFT {e.kind:14s} {e.tool}  {e.detail}")

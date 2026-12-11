@@ -20,7 +20,7 @@ Five jobs:
 | Job | Runs on | What it does |
 | --- | --- | --- |
 | `suite` | `self-hosted` | Matrix over Python 3.10 / 3.11 / 3.12 / 3.13: collects `tests/` with pytest, fails unless the collection is at least 757 tests including at least 353 from `tests/test_vla_*.py`, then runs the suite. |
-| `receipt` | `self-hosted` | Installs the wheel, drives a gated episode through `scripts/make_vla_receipt.py`, and asserts the `lokahi-vla-verify` exit-code contract: 0 intact, 1 tampered, 2 unreadable. |
+| `receipt` | `self-hosted` | Installs the wheel, drives a gated episode through `scripts/make_vla_receipt.py`, and asserts the `lokahi-vla-verify` exit-code contract: 0 intact, 1 tampered, 2 inconclusive/unreadable, 3 usage. |
 | `python` | `self-hosted` | Matrix over Python 3.10 / 3.11 / 3.12: builds the `wasm32-unknown-unknown` pre-flight module with cargo, runs `tests/test_audit_regressions.py` (four of its tests skip without that build), then runs the 8 conformance, benchmark and demo entry points. The rest of the unit tests are the `suite` job's, not this one's. |
 | `rust` | `self-hosted` | `cargo test --release` and the wasm32 release build in `tools/wasm_preflight`. |
 | `packaging` | `self-hosted` | Validates `pyproject.toml`, builds the wheel, installs it, runs `TestC3CLIFlows`, and fails if build artifacts show up as unignored git changes. |
