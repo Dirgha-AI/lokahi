@@ -47,13 +47,6 @@ Open entries are the honest boundary of the safety claim in the README.
   local and in-VPC gateways; federated multi-tenant SaaS OIDC/SCIM is not shipped
   in the open-source core.
 
-### L-05 Approval windows reset on restart
-
-- **Raised:** 2026-12-04 (moved from README "Current limits" item 5)
-- **Status:** open
-- **Evidence:** a restart opens a new window. It never approves anything, but
-  in-progress windows are lost.
-
 ### L-06 Distinct people are assumed, not proven
 
 - **Raised:** 2026-12-04 (moved from README "Current limits" item 6)
@@ -153,3 +146,31 @@ Open entries are the honest boundary of the safety claim in the README.
   dated `CHANGELOG.md` entry agree. No test was changed to fit a count.
 - **Evidence:** `tests/test_version_consistency.py` (4 tests) passes on the tree
   recorded in [`STATUS.md`](STATUS.md).
+
+### F-04 L-05: approval windows reset on restart
+
+- **Raised:** 2026-12-04 (moved from README "Current limits" item 5)
+- **Status:** fixed (ledger-backed gateways)
+- **What it was:** the gateway's `pending` map (action digest -> window open
+  time) was memory-only, so a restart silently reopened a fresh full-length
+  approval window. It never approved anything by itself, but in-progress
+  windows — and their original deadlines — were lost.
+- **Fix:** `approval_window_closes` is now ledgered evidence (inside the entry
+  hash), and startup rebuilds `pending` by replaying the hash-chained ledger
+  (`_rebuild_pending_windows` in `tools/mcp_stdio_proxy.py`), the same
+  rehydration T-313 budgets and T-315 pauses already used: an `escalate`
+  entry keeps its round open at the original absolute close, any later
+  non-escalate entry for the digest closes it, and pre-fix entries without
+  closes restore from the first escalate entry's ts. Restoring never
+  approves — consent is rechecked live against the restored clock, an
+  expired restored window is `non_response`, and a tampered ledger refuses
+  startup (chain verification, T-313) rather than being trusted. Scope: a
+  gateway with a purely in-memory ledger has nothing durable to rebuild
+  from and still starts fresh windows, exactly as its budgets and pauses
+  reset today.
+- **Evidence:** `tests/test_audit_regressions.py::TestL05ApprovalWindowRestart`
+  (8 tests; the restart-over-file, restart-over-shared-ledger, expired-after-
+  restart, and legacy-entry tests fail on the pre-fix tree) at `160ae37`,
+  2026-12-10. Full local suite at that commit: 1871 passed, 20 skipped
+  (the three FastMCP modules skip at import locally — `fastmcp` not
+  installed — so that surface is not claimed green here; see L-11).
