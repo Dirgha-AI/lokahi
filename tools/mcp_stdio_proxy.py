@@ -450,6 +450,7 @@ class LokahiMCPGateway:
         kill_switch: Any = None,
         tool_executor: Any = None,
         ledger_signer: Any = None,
+        rearm_verifier: Any = None,
     ) -> None:
         if signer is None:
             raise GatewayConfigError("a manifest verification key is required; refusing to start without one")
@@ -645,7 +646,12 @@ class LokahiMCPGateway:
         # Layer 4: Fail-secure state & WebXR teleoperation (share the ledger).
         _FailSecureManager, _WebXRTeleopBroker, _fs_available = _import_failsecure()
         if _fs_available:
-            self.failsecure = _FailSecureManager(self.ledger, manifest.node)
+            # No rearm_verifier -> failsecure can lock but never re-arm
+            # (fail-closed). Embedders that offer operator re-arm must pass a
+            # public-only verifier for the operator's re-arm key.
+            self.failsecure = _FailSecureManager(
+                self.ledger, manifest.node, rearm_verifier=rearm_verifier
+            )
             if failsecure_endpoint:
                 self.webxr = _WebXRTeleopBroker(
                     endpoint=failsecure_endpoint,

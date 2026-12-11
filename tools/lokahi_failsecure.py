@@ -25,7 +25,32 @@ import time
 from dataclasses import dataclass, field
 from typing import Any, Optional
 
-from lokahi import Decision, FORBIDDEN, COMPLIANT, ESCALATE, Action, Manifest, Signer
+from lokahi import Decision, FORBIDDEN, COMPLIANT, ESCALATE, Action, Manifest, Signer, canonical
+
+
+def rearm_authorization_payload(
+    manifest_node: str,
+    transition_count: int,
+    entered_at: Optional[float],
+    reason: str,
+) -> bytes:
+    """Canonical bytes an operator must sign to re-arm one lock episode.
+
+    Binding node + transition_count + entered_at + reason makes a signature
+    for one secure-state entry useless for any later entry (the count and
+    timestamp move), and the domain tag separates it from every other
+    lokahi signature context. Sign with the operator's Ed25519 private key;
+    configure the manager with the matching public verifier.
+    """
+    return canonical(
+        {
+            "domain": "lokahi-rearm/1",
+            "manifest_node": manifest_node,
+            "transition_count": transition_count,
+            "entered_at": entered_at,
+            "reason": reason,
+        }
+    )
 
 
 @dataclass
@@ -50,9 +75,21 @@ class FailSecureManager:
     revokes the privilege token and locks the actuator/agent.
     """
 
-    def __init__(self, ledger: Any, manifest_node: str) -> None:
+    def __init__(
+        self,
+        ledger: Any,
+        manifest_node: str,
+        rearm_verifier: Any = None,
+    ) -> None:
+        """``rearm_verifier`` must provide ``verify(payload: bytes, signature: str) -> bool``
+        (e.g. ``lokahi_consent.Ed25519Verifier`` over the operator's public key).
+        With no verifier configured, ``rearm()`` fails closed: the system can
+        enter secure state but can never be re-armed. That is deliberate --
+        an unverified re-arm string is not an authorization.
+        """
         self.ledger = ledger
         self.manifest_node = manifest_node
+        self.rearm_verifier = rearm_verifier
         self.state = FailSecureState()
         # A privilege token is issued when the system is operational.
         # Setting it to None revokes all execution privileges.
@@ -141,14 +178,28 @@ class FailSecureManager:
                        "Take manual control of the actuator/agent.",
         }
 
+    def rearm_payload(self) -> bytes:
+        """Bytes the operator must sign to re-arm the current lock episode."""
+        return rearm_authorization_payload(
+            self.manifest_node,
+            self.state.transition_count,
+            self.state.entered_at,
+            self.state.reason,
+        )
+
     def rearm(
         self, rearm_signature: str, now: Optional[float] = None
     ) -> Decision:
         """Re-arm the system from secure state.
 
         Requires a cryptographic re-arm authorization signature from a human
-        operator via the WebXR console. After re-arm, a new privilege token
-        is issued and execution is permitted again.
+        operator via the WebXR console: a signature, verifiable by the
+        configured ``rearm_verifier``, over ``rearm_authorization_payload(...)``
+        for the *current* lock episode (see ``rearm_payload()``). Any other
+        string -- including the empty string, and any string at all when no
+        verifier is configured -- is refused with no state change. After a
+        verified re-arm, a new privilege token is issued and execution is
+        permitted again.
         """
         now = now if now is not None else time.time()
         if not self.state.active:
@@ -156,6 +207,20 @@ class FailSecureManager:
                 COMPLIANT,
                 ["already_armed"],
                 actuator_interlock="pass",
+            )
+
+        payload = self.rearm_payload()
+        verified = False
+        if self.rearm_verifier is not None and isinstance(rearm_signature, str) and rearm_signature:
+            try:
+                verified = bool(self.rearm_verifier.verify(payload, rearm_signature))
+            except Exception:  # noqa: BLE001 - a verifier fault must fail closed
+                verified = False
+        if not verified:
+            return Decision(
+                FORBIDDEN,
+                ["rearm_signature_invalid"],
+                actuator_interlock="safe_mechanical_hold",
             )
 
         self.state.active = False

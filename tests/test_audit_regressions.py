@@ -279,8 +279,11 @@ class TestC2PrivilegeDrop(unittest.TestCase):
     def setUp(self):
         self.signer = Signer(KEY)
         self.manifest = _manifest(self.signer)
+        self.rearm_signer = Ed25519Signer.generate()
+        rearm_verifier = Ed25519Verifier.from_public_bytes(self.rearm_signer.public_bytes())
         self.gw = LokahiMCPGateway(
-            self.manifest, self.signer, approvers={}, approval_store=ApprovalStore()
+            self.manifest, self.signer, approvers={}, approval_store=ApprovalStore(),
+            rearm_verifier=rearm_verifier,
         )
 
     def test_request_denied_after_secure_state(self):
@@ -300,7 +303,8 @@ class TestC2PrivilegeDrop(unittest.TestCase):
         self.assertFalse(
             self.gw.intercept(_call("read_meter", {"meter_id": "M-1"}), now=NOW).get("allowed")
         )
-        self.gw.failsecure.rearm("human-rearm-signature", now=NOW)
+        sig = self.rearm_signer.sign(self.gw.failsecure.rearm_payload())
+        self.gw.failsecure.rearm(sig, now=NOW)
         allowed = self.gw.intercept(_call("read_meter", {"meter_id": "M-1"}, 2), now=NOW)
         self.assertTrue(allowed.get("allowed"), allowed)
 

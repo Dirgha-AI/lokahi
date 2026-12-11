@@ -15,10 +15,16 @@ try:
     from lokahi_failsecure import FailSecureManager, FailSecureState
     from lokahi_webxr import WebXRTeleopBroker, WebXRSession, TeleopAction
     from lokahi import Action, Decision, Manifest, Signer, Ledger, COMPLIANT, FORBIDDEN
+    from lokahi_consent import Ed25519Signer, Ed25519Verifier
 
     _STAGE4_AVAILABLE = True
 except ImportError:
     _STAGE4_AVAILABLE = False
+
+
+def _rearm_keypair():
+    signer = Ed25519Signer.generate()
+    return signer, Ed25519Verifier.from_public_bytes(signer.public_bytes())
 
 KEY = b"prototype-key-not-for-protection"
 NOW = 1_800_000_000.0
@@ -62,7 +68,8 @@ class TestFailSecureState(unittest.TestCase):
         self.s = Signer(KEY)
         self.m = _make_manifest(self.s)
         self.ledger = Ledger()
-        self.fsm = FailSecureManager(self.ledger, self.m.node)
+        self.rearm_signer, rearm_verifier = _rearm_keypair()
+        self.fsm = FailSecureManager(self.ledger, self.m.node, rearm_verifier=rearm_verifier)
 
     def test_initial_state_operational(self):
         """Freshly constructed manager is operational with a privilege token."""
@@ -94,16 +101,28 @@ class TestFailSecureState(unittest.TestCase):
         old_token = self.fsm.state.privilege_token  # should be None
         self.assertIsNone(old_token)
 
-        decision = self.fsm.rearm("rearm-sig-abc123", now=NOW)
+        sig = self.rearm_signer.sign(self.fsm.rearm_payload())
+        decision = self.fsm.rearm(sig, now=NOW)
         self.assertTrue(self.fsm.has_privilege())
         self.assertFalse(self.fsm.state.active)
         self.assertFalse(self.fsm.state.teleop_active)
         self.assertEqual(self.fsm.state.rearmed_at, NOW)
-        self.assertEqual(self.fsm.state.rearm_signature, "rearm-sig-abc123")
+        self.assertEqual(self.fsm.state.rearm_signature, sig)
         self.assertEqual(decision.verdict, COMPLIANT)
         self.assertIn("rearmed", decision.reasons)
         # New token issued after re-arm
         self.assertIsNotNone(self.fsm.state.privilege_token)
+
+    def test_rearm_rejects_arbitrary_signature(self):
+        """CR-L25 regression: any unverified string must not restore privilege."""
+        self.fsm.enter_secure_state("test_exception", now=NOW)
+        for bogus in ("anything", "", "human-rearm-signature", "rearm-sig-abc123"):
+            decision = self.fsm.rearm(bogus, now=NOW)
+            self.assertEqual(decision.verdict, FORBIDDEN, bogus)
+            self.assertIn("rearm_signature_invalid", decision.reasons)
+            self.assertFalse(self.fsm.has_privilege(), bogus)
+            self.assertIsNone(self.fsm.state.privilege_token)
+            self.assertTrue(self.fsm.state.active)
 
     def test_rearm_when_already_armed_is_noop(self):
         """Re-arming an already-operational system returns compliant."""
@@ -254,7 +273,8 @@ class TestFailSecureIntegration(unittest.TestCase):
 
     def test_exception_to_secure_state_to_teleop(self):
         """An exception enters secure state; WebXR teleop can be triggered."""
-        fsm = FailSecureManager(self.ledger, self.m.node)
+        _, rearm_verifier = _rearm_keypair()
+        fsm = FailSecureManager(self.ledger, self.m.node, rearm_verifier=rearm_verifier)
         broker = WebXRTeleopBroker(
             endpoint="wss://webxr.example.com/teleop",
             ledger=self.ledger,
@@ -279,7 +299,8 @@ class TestFailSecureIntegration(unittest.TestCase):
 
     def test_full_lifecycle(self):
         """Full lifecycle: operational → exception → secure → teleop → re-arm."""
-        fsm = FailSecureManager(self.ledger, self.m.node)
+        rearm_signer, rearm_verifier = _rearm_keypair()
+        fsm = FailSecureManager(self.ledger, self.m.node, rearm_verifier=rearm_verifier)
         self.assertTrue(fsm.has_privilege())
 
         # Exception
@@ -301,10 +322,11 @@ class TestFailSecureIntegration(unittest.TestCase):
             payload={"command": "safe_hold"},
             now=NOW,
         )
-        broker.request_rearm("rearm-sig-lifecycle", now=NOW)
+        sig = rearm_signer.sign(fsm.rearm_payload())
+        broker.request_rearm(sig, now=NOW)
 
-        # Re-arm
-        decision = fsm.rearm("rearm-sig-lifecycle", now=NOW)
+        # Re-arm (broker request alone authorizes nothing; manager verifies)
+        decision = fsm.rearm(sig, now=NOW)
         self.assertEqual(decision.verdict, COMPLIANT)
         self.assertTrue(fsm.has_privilege())
         self.assertFalse(fsm.state.active)

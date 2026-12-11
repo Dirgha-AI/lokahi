@@ -16,6 +16,7 @@ if HERE not in sys.path:
     sys.path.insert(0, HERE)
 
 from lokahi import Manifest, Signer  # noqa: E402
+from lokahi_consent import Ed25519Signer, Ed25519Verifier  # noqa: E402
 from mcp_stdio_proxy import ApprovalStore, LokahiMCPGateway  # noqa: E402
 
 NOW = 1_800_000_000.0
@@ -35,8 +36,10 @@ def main() -> int:
         tools={"read_meter": {"class": "read", "args": {"meter_id": "meter_id"}}},
     ).sign(signer)
 
+    rearm_signer = Ed25519Signer.generate()
     gateway = LokahiMCPGateway(
-        manifest, signer, approvers={}, approval_store=ApprovalStore()
+        manifest, signer, approvers={}, approval_store=ApprovalStore(),
+        rearm_verifier=Ed25519Verifier.from_public_bytes(rearm_signer.public_bytes()),
     )
     call = {
         "jsonrpc": "2.0",
@@ -53,7 +56,7 @@ def main() -> int:
     print(f"2. after lock  : allowed={second.get('allowed')} "
           f"reasons={second['error']['data']['reasons']}")
 
-    gateway.failsecure.rearm("human-rearm-signature", now=NOW)
+    gateway.failsecure.rearm(rearm_signer.sign(gateway.failsecure.rearm_payload()), now=NOW)
     third = gateway.intercept(call, now=NOW)
     print(f"3. after rearm : allowed={third.get('allowed')}")
 
