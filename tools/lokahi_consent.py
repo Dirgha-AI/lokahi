@@ -201,6 +201,12 @@ class ConsentResult:
     quorum_required: int     # m
     quorum_met: int          # distinct "yes" count
     details: dict = field(default_factory=dict)
+    # FROST Phase 0 (FROST-DESIGN-2026-12-11.md §4): the counted Approval
+    # records themselves (first valid vote per operator per decision), so the
+    # gateway can ledger the actual Layer-A signatures as evidence an offline
+    # verifier can recount (tools/verify_ledger.py --approvers). Evidence
+    # only: populating it never changes a decision.
+    valid_approvals: list[Approval] = field(default_factory=list)
 
 
 class ConsentFramework:
@@ -428,6 +434,7 @@ class ConsentFramework:
                     "dissent_count": len(no_operators),
                     "dissent_operators": no_operators,
                 },
+                valid_approvals=[*valid_yes.values(), *valid_no.values()],
             )
 
         # Ahimsa timeout (Rule 14): silence is veto.
@@ -444,6 +451,7 @@ class ConsentFramework:
                     "window_closed": True,
                     "missing_signatures": threshold.m - quorum_met,
                 },
+                valid_approvals=[*valid_yes.values(), *valid_no.values()],
             )
 
         # Quorum met.
@@ -456,6 +464,7 @@ class ConsentFramework:
                 no_operators=no_operators,
                 quorum_required=threshold.m,
                 quorum_met=quorum_met,
+                valid_approvals=[*valid_yes.values(), *valid_no.values()],
             )
 
         # Not enough yes votes yet, window still open -> escalate (await more consent).
@@ -470,6 +479,7 @@ class ConsentFramework:
             details={
                 "window_closes_at": None,  # set by caller if known
             },
+            valid_approvals=[*valid_yes.values(), *valid_no.values()],
         )
 
     # ------------------------------------------------------------------

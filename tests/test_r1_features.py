@@ -845,13 +845,26 @@ class TestRoles(unittest.TestCase):
 
 class TestConsentGroups(unittest.TestCase):
     def test_threshold_keygen_records_group_membership(self):
+        # FROST Phase 0: the group membership is now recorded by
+        # register-validators, assembled from each validator's own .pub —
+        # the one-process mass-mint this test used to exercise is demo-only.
         import tempfile
         import lokahi_sign
 
         with tempfile.TemporaryDirectory() as temp:
+            pubs = []
+            for i in range(3):
+                key_path = os.path.join(temp, f"validator{i}.key")
+                rc = lokahi_sign.main([
+                    "keygen", "--validator", "--operator", f"validator:{i}",
+                    "--out", key_path,
+                ])
+                self.assertEqual(rc, 0)
+                pubs.append(f"validator:{i}={key_path}.pub")
             rc = lokahi_sign.main([
-                "keygen", "--threshold", "2", "--n", "3", "--group", "water-board",
-                "--out-dir", temp,
+                "register-validators", "--threshold", "2", "--n", "3",
+                "--group", "water-board", "--out", os.path.join(temp, "approvers.json"),
+                *[item for pub in pubs for item in ("--pubkey", pub)],
             ])
             self.assertEqual(rc, 0)
             with open(os.path.join(temp, "approvers.json"), encoding="utf-8") as stream:

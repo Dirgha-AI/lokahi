@@ -47,6 +47,25 @@ library, so ``--key`` then verifies the chain only and says so in so
 many words: ``signatures NOT checked: no verifier available``. It never
 claims a signature check it did not perform.
 
+Consent recount (optional, ``--approvers``): FROST Phase 0
+(FROST-DESIGN-2026-12-11.md §2.5/§4) ledgers the counted Layer-A approval
+bodies + signatures inside each consent entry (``layerA``). With
+``--approvers <approvers.json>`` (the gateway's registry format: public keys
+only) this verifier re-checks every ledgered vote -- registered operator,
+signature over ``canonical(Approval.body())``, action-digest binding to the
+entry, nonce uniqueness, expiry at the entry timestamp, emergency-declarant
+conflict-of-interest -- and recounts distinct yes/no operators against the
+entry's claimed ``quorum_met``/``quorum_required`` (and a compliant verdict
+against the dissent veto). A quorum-claiming entry with no ``layerA``
+evidence (every pre-Phase-0 entry) is **inconclusive** (exit 2), never a
+silent pass; evidence that does not recount to the claim is a verification
+failure (exit 1). Without ``--approvers`` no recount is requested and the
+verdict is chain-only, exactly as before. Scope limit, stated plainly: this
+recount needs no manifest, so it cannot reproduce manifest-side checks
+(consent group membership, role policy, the gateway operator's own
+conflict-of-interest exclusion); those remain gateway-side until a
+manifest-aware verifier lands with the FROST hybrid layer.
+
 What this does **not** prove:
 
 * **Completeness beyond the presented file.** Any valid *prefix* of a
@@ -70,17 +89,20 @@ CLI::
 
 Exit codes (Wave 5A-1 contract): 0 = valid (an empty file is valid,
 0 entries), 1 = verification failure (tamper, hash/chain break,
-malformed entry), 2 = inconclusive (ledger absent/unreadable so no
-verdict can be established, or ``--key`` was supplied but no verifier
-is available so signatures were not checked), 3 = usage/infra error
-(including an unreadable or malformed ``--key`` file and argparse
-errors). ``--json`` prints exactly one JSON object to stdout in every
-verdict case; otherwise a human summary.
+malformed entry, consent evidence that does not recount), 2 =
+inconclusive (ledger absent/unreadable so no verdict can be established,
+``--key``/``--approvers`` supplied but no verifier is available so those
+checks were not performed, or a quorum-claiming entry carries no
+``layerA`` consent evidence to recount), 3 = usage/infra error
+(including an unreadable or malformed ``--key``/``--approvers`` file and
+argparse errors). ``--json`` prints exactly one JSON object to stdout in
+every verdict case; otherwise a human summary.
 """
 
 from __future__ import annotations
 
 import argparse
+import hashlib
 import json
 import os
 import sys
@@ -90,16 +112,18 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 if __package__ != "lokahi" and HERE not in sys.path:  # source checkout only
     sys.path.insert(0, HERE)
 
-from lokahi import CANON_PY, GENESIS, canonical, digest  # noqa: E402
+from lokahi import Approval, CANON_PY, GENESIS, SUSPENSION_QUORUM, canonical, digest  # noqa: E402
 
 __all__ = [
     "NOT_CHECKED_NOTE",
+    "CONSENT_NOT_CHECKED_NOTE",
     "verify_ledger_file",
     "render_report",
     "main",
 ]
 
 NOT_CHECKED_NOTE = "signatures NOT checked: no verifier available"
+CONSENT_NOT_CHECKED_NOTE = "consent recount NOT checked: no verifier available"
 
 REASON_MALFORMED_JSON = "malformed-json"
 REASON_HASH_MISMATCH = "hash-mismatch"
@@ -108,10 +132,17 @@ REASON_SIGNATURE_INVALID = "signature-invalid"
 REASON_MISSING_FIELDS = "missing-fields"
 REASON_UNREADABLE = "unreadable"
 REASON_BAD_KEY = "bad-key"
+REASON_BAD_APPROVERS = "bad-approvers"
+REASON_CONSENT_EVIDENCE_MISSING = "consent-evidence-missing"
+REASON_CONSENT_RECOUNT_MISMATCH = "consent-recount-mismatch"
 
 SIGNATURES_NOT_REQUESTED = "not_requested"
 SIGNATURES_CHECKED = "checked"
 SIGNATURES_NOT_CHECKED_NO_VERIFIER = "not_checked_no_verifier"
+
+CONSENT_NOT_REQUESTED = "not_requested"
+CONSENT_CHECKED = "checked"
+CONSENT_NOT_CHECKED_NO_VERIFIER = "not_checked_no_verifier"
 
 
 def _load_ed25519_verifier(text: str):
@@ -146,6 +177,144 @@ def _hex_key(text: str) -> bytes:
     return raw
 
 
+def _load_consent_registry(text: str):
+    """Parse an approvers registry (the gateway's ``--validator-keys`` format:
+    ``{"threshold": {"m":…,"n":…}, "validators": {operator: pubhex}}``) into
+    ``{operator: Ed25519Verifier}`` plus the threshold config (or None).
+
+    Raises ``ImportError`` when ``cryptography`` is absent (no verifier) and
+    ``ValueError`` for malformed registry content.
+    """
+    from lokahi_consent import Ed25519Verifier
+
+    try:
+        data = json.loads(text)
+    except ValueError as exc:
+        raise ValueError(f"approvers registry is not valid JSON: {exc}") from exc
+    if not isinstance(data, dict):
+        raise ValueError("approvers registry must be a JSON object")
+    validators = data.get("validators")
+    if not isinstance(validators, dict) or not validators:
+        raise ValueError("approvers registry must carry a non-empty validators object")
+    threshold = data.get("threshold")
+    if threshold is not None:
+        if not isinstance(threshold, dict):
+            raise ValueError("approvers registry threshold must be an object with m and n")
+        m_val, n_val = threshold.get("m"), threshold.get("n")
+        if (not isinstance(m_val, int) or isinstance(m_val, bool)
+                or not isinstance(n_val, int) or isinstance(n_val, bool)
+                or m_val < 1 or n_val < m_val):
+            raise ValueError("approvers registry threshold must satisfy 1 <= m <= n")
+    verifiers = {}
+    for operator, pub_hex in validators.items():
+        if not isinstance(operator, str) or not operator:
+            raise ValueError("approvers registry operator ids must be non-empty strings")
+        pub_text = str(pub_hex).strip()
+        if pub_text.startswith("ed25519pub:"):
+            pub_text = pub_text[len("ed25519pub:"):]
+        try:
+            raw = _hex_key(pub_text)
+        except ValueError as exc:
+            raise ValueError(f"public key for {operator}: {exc}") from exc
+        verifiers[operator] = Ed25519Verifier.from_public_bytes(raw)
+    return verifiers, threshold
+
+
+def _recount_consent(entry: dict, consent_verifiers: dict, consent_threshold: Optional[dict]):
+    """Recount one entry's ``layerA`` evidence. Returns ``(ok, detail)``.
+
+    Mirrors ``ConsentFramework.check_consent``'s counting core over the
+    ledgered votes: registered operator, signature over the canonical
+    approval body, digest bound to this entry, nonce used once, unexpired
+    at the entry timestamp, emergency declarant excluded; then distinct
+    yes/no counts against the entry's claimed quorum numbers (and the
+    dissent veto for a compliant verdict). Manifest-side group/role checks
+    are not reproducible without a manifest and are out of scope here.
+    """
+    layer_a = entry.get("layerA")
+    if not isinstance(layer_a, dict):
+        return False, "layerA is not an object"
+    yes_votes, no_votes = layer_a.get("yes"), layer_a.get("no")
+    if not isinstance(yes_votes, list) or not isinstance(no_votes, list):
+        return False, "layerA yes/no must be lists of votes"
+    expected_sha = layer_a.get("approvals_sha256")
+    if expected_sha is not None:
+        actual_sha = hashlib.sha256(canonical({"yes": yes_votes, "no": no_votes})).hexdigest()
+        if actual_sha != expected_sha:
+            return False, "layerA approvals_sha256 does not match the ledgered votes"
+    entry_digest = entry.get("action_digest")
+    if not isinstance(entry_digest, str) or not entry_digest:
+        return False, "entry carries layerA but no action_digest to bind the votes to"
+    ts = entry.get("ts")
+    declared_by = entry.get("declared_by")
+    seen_nonces: set = set()
+    counts = {"yes": [], "no": []}
+    for bucket, votes in (("yes", yes_votes), ("no", no_votes)):
+        for vote in votes:
+            if not isinstance(vote, dict):
+                return False, f"layerA {bucket} vote is not an object"
+            for field_name in Approval.FIELDS + ("signature",):
+                if not isinstance(vote.get(field_name), str) or not vote.get(field_name):
+                    return False, f"layerA {bucket} vote lacks a valid {field_name}"
+            if vote["decision"] != bucket:
+                return False, f"layerA {bucket} vote carries decision {vote['decision']!r}"
+            if vote["action_digest"] != entry_digest:
+                return False, "layerA vote is bound to a different action_digest"
+            operator = vote["operator"]
+            verifier = consent_verifiers.get(operator)
+            if verifier is None:
+                return False, f"layerA vote from unregistered operator {operator}"
+            if declared_by is not None and operator == declared_by:
+                return False, f"layerA vote from the emergency declarant {operator} (conflict of interest)"
+            if vote["nonce"] in seen_nonces:
+                return False, f"layerA nonce reused: {vote['nonce']}"
+            approval = Approval(
+                operator=vote["operator"], node=vote["node"], decision=vote["decision"],
+                action_digest=vote["action_digest"], expires=vote["expires"],
+                nonce=vote["nonce"], signature=vote["signature"],
+            )
+            if isinstance(ts, (int, float)) and not isinstance(ts, bool) and approval.expired(float(ts)):
+                return False, f"layerA vote from {operator} was expired at the entry timestamp"
+            try:
+                signature_ok = bool(verifier.verify(canonical(approval.body()), vote["signature"]))
+            except Exception:  # noqa: BLE001 - a verifier error is a failed check, never a pass
+                signature_ok = False
+            if not signature_ok:
+                return False, f"layerA signature from {operator} does not verify"
+            seen_nonces.add(vote["nonce"])
+            if operator not in counts[bucket]:
+                counts[bucket].append(operator)
+    recount_yes, recount_no = len(counts["yes"]), len(counts["no"])
+    quorum_required = entry.get("quorum_required")
+    quorum_met = entry.get("quorum_met")
+    if isinstance(quorum_required, int) and quorum_required > 0:
+        if consent_threshold is not None and quorum_required != consent_threshold.get("m"):
+            return False, (
+                f"entry quorum_required {quorum_required} != registry threshold "
+                f"m={consent_threshold.get('m')}"
+            )
+        if quorum_met != recount_yes:
+            return False, f"claimed quorum_met {quorum_met} != recounted {recount_yes} valid yes signature(s)"
+        if entry.get("verdict") == "compliant":
+            if recount_yes < quorum_required:
+                return False, f"compliant entry recounts {recount_yes} yes signature(s), below required {quorum_required}"
+            if recount_no >= SUSPENSION_QUORUM:
+                return False, f"compliant entry carries {recount_no} valid dissent signature(s) (suspension quorum {SUSPENSION_QUORUM})"
+        if entry.get("verdict") == "forbidden" and "suspended_by_ring" in (entry.get("reasons") or []):
+            if recount_no < SUSPENSION_QUORUM:
+                return False, f"suspended_by_ring entry recounts only {recount_no} dissent signature(s)"
+    # No positive quorum_required claim to compare against: engine-refusal
+    # (F-01, invariant 1) and replay entries carry the Decision defaults
+    # quorum_required=0/quorum_met=0 even when valid framework votes were
+    # ledgered as layerA evidence. Those placeholder numbers are not a
+    # claim that zero votes existed, so they must not be compared to the
+    # recount -- the signatures above were still fully validated, and a
+    # compliant verdict carrying a real quorum claim is checked by the
+    # positive branch above. (Recovery fix: the original elif compared
+    # quorum_met=0 to a recounted 2 and failed legitimate F-01 refusals.)
+    return True, ""
+
+
 def _report(
     *,
     valid: bool,
@@ -157,6 +326,8 @@ def _report(
     signatures: str,
     signatures_checked: int = 0,
     note: Optional[str] = None,
+    consent: str = CONSENT_NOT_REQUESTED,
+    consent_checked: int = 0,
 ) -> dict:
     return {
         "valid": valid,
@@ -168,6 +339,8 @@ def _report(
         "signatures": signatures,
         "signatures_checked": signatures_checked,
         "note": note,
+        "consent": consent,
+        "consent_checked": consent_checked,
     }
 
 
@@ -177,6 +350,9 @@ def verify_ledger_file(
     verifier: Any = None,
     signatures: str = SIGNATURES_NOT_REQUESTED,
     note: Optional[str] = None,
+    consent_verifiers: Optional[dict] = None,
+    consent_threshold: Optional[dict] = None,
+    consent: str = CONSENT_NOT_REQUESTED,
 ) -> dict:
     """Verify the JSONL ledger at ``path`` read-only. Returns the report dict.
 
@@ -184,10 +360,18 @@ def verify_ledger_file(
     ``verify(payload: bytes, signature_hex: str) -> bool`` (the
     ``lokahi_consent`` Ed25519 types). ``signatures`` is one of
     ``"not_requested"`` / ``"checked"`` / ``"not_checked_no_verifier"``.
+
+    ``consent_verifiers`` (``{operator: verifier}`` from an approvers
+    registry) is required iff ``consent == "checked"``; then every
+    quorum-claiming entry's ``layerA`` evidence is recounted (see
+    ``_recount_consent``) and a quorum-claiming entry without evidence
+    fails inconclusive (``consent-evidence-missing``), never silently.
     """
     ledger_path = str(path)
     if signatures == SIGNATURES_CHECKED and verifier is None:
         raise ValueError("signatures='checked' requires a verifier")
+    if consent == CONSENT_CHECKED and consent_verifiers is None:
+        raise ValueError("consent='checked' requires consent_verifiers")
     try:
         with open(ledger_path, encoding="utf-8") as f:
             lines = f.readlines()
@@ -195,18 +379,21 @@ def verify_ledger_file(
         return _report(
             valid=False, ledger=ledger_path, entries=0, first_bad_line=None,
             reason=REASON_UNREADABLE, detail=str(exc),
-            signatures=signatures, note=note,
+            signatures=signatures, note=note, consent=consent,
         )
 
     # Entries are the non-blank lines, as Ledger.from_jsonl reads them;
     # line numbers reported to the caller stay physical (1-based).
     total = sum(1 for line in lines if line.strip())
 
+    consent_checked = 0
+
     def fail(line: int, reason: str, detail: str, checked: int = 0) -> dict:
         return _report(
             valid=False, ledger=ledger_path, entries=total, first_bad_line=line,
             reason=reason, detail=detail, signatures=signatures,
             signatures_checked=checked, note=note,
+            consent=consent, consent_checked=consent_checked,
         )
 
     prev = GENESIS
@@ -276,6 +463,21 @@ def verify_ledger_file(
                     signatures_checked,
                 )
             signatures_checked += 1
+        if consent == CONSENT_CHECKED:
+            quorum_required = entry.get("quorum_required")
+            needs_recount = isinstance(quorum_required, int) and quorum_required > 0
+            if needs_recount and "layerA" not in entry:
+                return fail(
+                    lineno, REASON_CONSENT_EVIDENCE_MISSING,
+                    "entry claims quorum but carries no layerA signature evidence to recount (inconclusive, not a pass)",
+                )
+            if "layerA" in entry:
+                recount_ok, recount_detail = _recount_consent(
+                    entry, consent_verifiers or {}, consent_threshold,
+                )
+                if not recount_ok:
+                    return fail(lineno, REASON_CONSENT_RECOUNT_MISMATCH, recount_detail)
+                consent_checked += 1
         prev = entry["hash"]
         index += 1
 
@@ -284,6 +486,7 @@ def verify_ledger_file(
         valid=True, ledger=ledger_path, entries=total, first_bad_line=None,
         reason=None, detail=detail, signatures=signatures,
         signatures_checked=signatures_checked, note=note,
+        consent=consent, consent_checked=consent_checked,
     )
 
 
@@ -299,6 +502,8 @@ def render_report(report: dict) -> str:
         lines.append(f"entries: {report['entries']}")
     if report.get("signatures") == SIGNATURES_CHECKED:
         lines.append(f"signatures verified: {report.get('signatures_checked', 0)}")
+    if report.get("consent") == CONSENT_CHECKED:
+        lines.append(f"consent recount checked: {report.get('consent_checked', 0)} entries")
     if report.get("note"):
         lines.append(report["note"])
     return "\n".join(lines)
@@ -314,7 +519,8 @@ def main(argv: Optional[list[str]] = None) -> int:
     parser = argparse.ArgumentParser(
         prog="python -m tools.verify_ledger",
         description="Offline verifier for a Lokahi ledger JSONL file. Read-only; "
-        "checks the hash chain (and, with --key, per-entry Ed25519 signatures when present).",
+        "checks the hash chain (and, with --key, per-entry Ed25519 signatures when present; "
+        "and, with --approvers, recounts ledgered consent signatures against claimed quorum).",
     )
     parser.add_argument("--ledger", required=True, help="Ledger JSONL file to verify (read-only)")
     parser.add_argument(
@@ -322,6 +528,13 @@ def main(argv: Optional[list[str]] = None) -> int:
         help="Ed25519 public key file: bare hex, ed25519pub:<hex>, or PEM SPKI. "
         "Entries carrying a signature are then checked against it; without the "
         "'cryptography' package signatures are reported as NOT checked.",
+    )
+    parser.add_argument(
+        "--approvers",
+        help="approvers.json registry (public keys only, gateway format). When supplied, "
+        "each quorum-claiming entry's ledgered layerA signatures are recounted; an entry "
+        "claiming quorum without that evidence is inconclusive (exit 2), and evidence "
+        "that does not recount to the claim fails (exit 1).",
     )
     parser.add_argument("--json", action="store_true", help="Print one JSON report object to stdout")
     try:
@@ -331,7 +544,7 @@ def main(argv: Optional[list[str]] = None) -> int:
 
     signatures = SIGNATURES_NOT_REQUESTED
     verifier = None
-    note = None
+    notes: list = []
     if args.key:
         try:
             with open(args.key, encoding="utf-8") as f:
@@ -343,35 +556,70 @@ def main(argv: Optional[list[str]] = None) -> int:
         except ImportError:
             verifier = None
             signatures = SIGNATURES_NOT_CHECKED_NO_VERIFIER
-            note = NOT_CHECKED_NOTE
+            notes.append(NOT_CHECKED_NOTE)
         except ValueError as exc:
             return _bad_key(args, f"cannot load --key file: {exc}")
         else:
             signatures = SIGNATURES_CHECKED
 
+    consent = CONSENT_NOT_REQUESTED
+    consent_verifiers = None
+    consent_threshold = None
+    if args.approvers:
+        try:
+            with open(args.approvers, encoding="utf-8") as f:
+                approvers_text = f.read()
+        except (OSError, UnicodeDecodeError) as exc:
+            return _bad_approvers(args, f"cannot read --approvers file: {exc}")
+        try:
+            consent_verifiers, consent_threshold = _load_consent_registry(approvers_text)
+        except ImportError:
+            consent_verifiers = None
+            consent_threshold = None
+            consent = CONSENT_NOT_CHECKED_NO_VERIFIER
+            notes.append(CONSENT_NOT_CHECKED_NOTE)
+        except ValueError as exc:
+            return _bad_approvers(args, f"cannot load --approvers file: {exc}")
+        else:
+            consent = CONSENT_CHECKED
+
     report = verify_ledger_file(
-        args.ledger, verifier=verifier, signatures=signatures, note=note,
+        args.ledger, verifier=verifier, signatures=signatures,
+        note="; ".join(notes) if notes else None,
+        consent_verifiers=consent_verifiers, consent_threshold=consent_threshold,
+        consent=consent,
     )
     if args.json:
         print(json.dumps(report, indent=2, sort_keys=True))
     else:
         print(render_report(report))
     if report["valid"]:
-        # --key requested but no verifier: signatures inconclusive.
+        # A requested check that could not be performed is inconclusive.
         if report.get("signatures") == SIGNATURES_NOT_CHECKED_NO_VERIFIER:
             return 2
+        if report.get("consent") == CONSENT_NOT_CHECKED_NO_VERIFIER:
+            return 2
         return 0
-    if report.get("reason") == REASON_UNREADABLE:
-        # Ledger absent/unreadable: no evidence for a verdict.
+    if report.get("reason") in (REASON_UNREADABLE, REASON_CONSENT_EVIDENCE_MISSING):
+        # No evidence for a verdict (ledger absent, or quorum claimed
+        # without ledgered signature evidence to recount).
         return 2
     return 1
 
 
 def _bad_key(args: argparse.Namespace, detail: str) -> int:
+    return _bad_input(args, detail, REASON_BAD_KEY)
+
+
+def _bad_approvers(args: argparse.Namespace, detail: str) -> int:
+    return _bad_input(args, detail, REASON_BAD_APPROVERS)
+
+
+def _bad_input(args: argparse.Namespace, detail: str, reason: str) -> int:
     if args.json:
         report = _report(
             valid=False, ledger=str(args.ledger), entries=0, first_bad_line=None,
-            reason=REASON_BAD_KEY, detail=detail, signatures=SIGNATURES_NOT_REQUESTED,
+            reason=reason, detail=detail, signatures=SIGNATURES_NOT_REQUESTED,
         )
         print(json.dumps(report, indent=2, sort_keys=True))
     else:
