@@ -103,6 +103,11 @@ errors -- they are provably wrong, not merely uncovered).
 Stdlib only. Validation never raises on malformed policy/schema input;
 it returns findings. The one exception is a bad ``mode`` *argument*
 (a programmer error), which raises ``ValueError``.
+
+CLI exit codes (Wave 5A-1 contract): 0 = no error findings,
+1 = error findings, 3 = usage/infra (unreadable/unparseable schema or
+policy file, argparse errors). There is no inconclusive state here:
+every finding is decidable from the two input documents.
 """
 from __future__ import annotations
 
@@ -1086,7 +1091,10 @@ def main(argv: Optional[list[str]] = None) -> int:
                            help="override the schema mode (default: schema's, else strict)")
         p.add_argument("--json", dest="json_output", action="store_true",
                        help="print findings as JSON")
-    args = parser.parse_args(argv)
+    try:
+        args = parser.parse_args(argv)
+    except SystemExit as exc:  # argparse usage errors exit 3, not 2
+        raise SystemExit(3 if exc.code == 2 else exc.code) from exc
     try:
         if args.command == "validate-schema":
             schema_doc = load_schema(args.schema)
@@ -1095,12 +1103,13 @@ def main(argv: Optional[list[str]] = None) -> int:
         target_path = getattr(args, "pack", None) or getattr(args, "policy")
         document = _load_json_document(target_path)
     except SchemaError as exc:
+        # Unreadable/invalid caller-supplied schema or policy: usage/infra.
         print(f"error: {exc}", file=sys.stderr)
-        return 2
+        return 3
     except (OSError, ValueError, RecursionError) as exc:
         print(f"error: cannot load {target_path if 'target_path' in locals() else 'input'}: {exc}",
               file=sys.stderr)
-        return 2
+        return 3
     if args.command == "validate-pack":
         findings = validate_pack(document, schema_doc, mode=args.mode)
     elif args.command == "validate-policy":

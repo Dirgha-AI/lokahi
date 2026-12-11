@@ -68,10 +68,14 @@ CLI::
 
     python -m tools.verify_ledger --ledger <path> [--key <ed25519-public-key-file>] [--json]
 
-Exit codes: 0 = valid (an empty file is valid, 0 entries), 1 =
-verification failure or unreadable ledger, 2 = usage error (including an
-unreadable or malformed ``--key`` file). ``--json`` prints exactly one
-JSON object to stdout in every verdict case; otherwise a human summary.
+Exit codes (Wave 5A-1 contract): 0 = valid (an empty file is valid,
+0 entries), 1 = verification failure (tamper, hash/chain break,
+malformed entry), 2 = inconclusive (ledger absent/unreadable so no
+verdict can be established, or ``--key`` was supplied but no verifier
+is available so signatures were not checked), 3 = usage/infra error
+(including an unreadable or malformed ``--key`` file and argparse
+errors). ``--json`` prints exactly one JSON object to stdout in every
+verdict case; otherwise a human summary.
 """
 
 from __future__ import annotations
@@ -320,7 +324,10 @@ def main(argv: Optional[list[str]] = None) -> int:
         "'cryptography' package signatures are reported as NOT checked.",
     )
     parser.add_argument("--json", action="store_true", help="Print one JSON report object to stdout")
-    args = parser.parse_args(argv)
+    try:
+        args = parser.parse_args(argv)
+    except SystemExit as exc:  # argparse usage errors exit 3, not 2
+        raise SystemExit(3 if exc.code == 2 else exc.code) from exc
 
     signatures = SIGNATURES_NOT_REQUESTED
     verifier = None
@@ -349,7 +356,15 @@ def main(argv: Optional[list[str]] = None) -> int:
         print(json.dumps(report, indent=2, sort_keys=True))
     else:
         print(render_report(report))
-    return 0 if report["valid"] else 1
+    if report["valid"]:
+        # --key requested but no verifier: signatures inconclusive.
+        if report.get("signatures") == SIGNATURES_NOT_CHECKED_NO_VERIFIER:
+            return 2
+        return 0
+    if report.get("reason") == REASON_UNREADABLE:
+        # Ledger absent/unreadable: no evidence for a verdict.
+        return 2
+    return 1
 
 
 def _bad_key(args: argparse.Namespace, detail: str) -> int:
@@ -361,7 +376,7 @@ def _bad_key(args: argparse.Namespace, detail: str) -> int:
         print(json.dumps(report, indent=2, sort_keys=True))
     else:
         print(f"verify_ledger: {detail}", file=sys.stderr)
-    return 2
+    return 3
 
 
 if __name__ == "__main__":

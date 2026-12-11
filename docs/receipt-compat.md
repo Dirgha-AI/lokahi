@@ -25,7 +25,10 @@ the receipt/refusal semantics, the cross-format mapping, and an honest
 
 Both are exposed as `lokahi-receipt` (equivalently
 `python tools/lokahi_receipt_compat.py ...` from a checkout). Exit codes for
-`verify`: 0 verified, 1 failed, 3 insufficient provenance, 2 usage/IO error.
+`verify` (Wave 5A-1 contract; insufficient provenance moved from the old
+teleop-mirrored 3 to 2): 0 verified, 1 failed, 2 inconclusive
+(insufficient provenance, or the receipt cannot be read), 3 usage/infra
+error (bad `--pubkey`, argparse errors).
 
 ### Verify a Dirgha receipt in Lokahi
 
@@ -47,7 +50,7 @@ notChecked: seq_contiguity
 RECEIPT VERIFIED
 ```
 
-Without `--pubkey` the same receipt exits 3 with the signature recorded as
+Without `--pubkey` the same receipt exits 2 (inconclusive) with the signature recorded as
 `NOT CHECKED` / `notChecked: signature, seq_contiguity` — never a silent pass.
 
 A GPU receipt verifies the same way (fields, payload hash, commercial

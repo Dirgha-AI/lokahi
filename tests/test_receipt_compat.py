@@ -482,7 +482,7 @@ def test_cli_verify_trace_fixture_and_tamper_exit_codes():
     assert "notChecked: seq_contiguity" in ok.stdout
 
     no_key = _run_cli("verify", "--format", "dirgha-receipt", TRACE)
-    assert no_key.returncode == 3, no_key.stdout + no_key.stderr
+    assert no_key.returncode == 2, no_key.stdout + no_key.stderr  # inconclusive
     assert "INSUFFICIENT PROVENANCE" in no_key.stdout
     assert "signature" in no_key.stdout  # named as not checked, not passed
 

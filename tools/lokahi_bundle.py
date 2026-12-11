@@ -58,6 +58,12 @@ CLI::
     python tools/lokahi_bundle.py verify policies.lokahi-bundle.tar.gz \
         --key signing-public.pem            # repeat --key for more keys
 
+``verify`` exit codes (Wave 5A-1 contract): 0 = verified, 1 = refused
+(malformed bundle, hash/integrity mismatch, or no signature verifies
+against a trusted key), 3 = usage/infra (unreadable/unusable trusted
+key file, argparse errors). ``verify --json`` prints the verified
+manifest as JSON on success.
+
 ``lokahi_http`` can load a verified bundle at startup (see
 ``bundle_path`` / ``bundle_trusted_keys`` there); a bundle that does not
 verify refuses startup.
@@ -803,8 +809,12 @@ def main(argv: list[str] | None = None) -> int:
     v = sub.add_parser("verify", help="Verify a bundle against trusted key(s)")
     v.add_argument("bundle", help="Bundle directory or .tar.gz to verify")
     v.add_argument("--key", required=True, action="append", help="Trusted key file (repeatable): PEM public/private, ed25519pub:<hex> file, or HMAC key file")
+    v.add_argument("--json", dest="json_output", action="store_true", help="Print the verified manifest as JSON")
 
-    args = parser.parse_args(argv)
+    try:
+        args = parser.parse_args(argv)
+    except SystemExit as exc:  # argparse usage errors exit 3, not 2
+        raise SystemExit(3 if exc.code == 2 else exc.code) from exc
     try:
         if args.command == "create":
             out = args.out or (args.source + ".lokahi-bundle.tar.gz")
@@ -813,14 +823,23 @@ def main(argv: list[str] | None = None) -> int:
             return 0
         trusted = [_load_trusted_key_file(p) for p in args.key]
         manifest = verify_bundle(args.bundle, trusted)
-        print(f"OK: {args.bundle} verified ({len(manifest['files'])} file(s), signature trusted)")
+        if args.json_output:
+            print(json.dumps(manifest, indent=2, sort_keys=True))
+        else:
+            print(f"OK: {args.bundle} verified ({len(manifest['files'])} file(s), signature trusted)")
         return 0
-    except BundleError as exc:
+    except (BundleIntegrityError, BundleSignatureError, BundleFormatError) as exc:
+        # Verify: the bundle affirmatively failed (tamper, malformed,
+        # or no trusted signature). Create keeps its legacy 2.
         print(f"lokahi-bundle: refused: {exc}", file=sys.stderr)
-        return 2
+        return 1 if args.command == "verify" else 2
+    except BundleError as exc:
+        # Verify: plain BundleError here is an unusable trusted key.
+        print(f"lokahi-bundle: refused: {exc}", file=sys.stderr)
+        return 3 if args.command == "verify" else 2
     except OSError as exc:
         print(f"lokahi-bundle: {exc}", file=sys.stderr)
-        return 2
+        return 3 if args.command == "verify" else 2
 
 
 if __name__ == "__main__":

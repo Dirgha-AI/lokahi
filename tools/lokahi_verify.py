@@ -114,11 +114,13 @@ CLI::
         --domain <domain.json> [--invariant '<expr>'] [--json]
         [--max-combinations N]
 
-Exit codes: 0 = every property holds over the whole domain,
-1 = at least one counterexample, 2 = refused (unreadable input,
-invalid domain/policy/invariant, or the combination bound would be
-exceeded). With ``--json`` the refusal is also emitted as a JSON
-report with ``"valid": false`` on stdout.
+Exit codes (Wave 5A-1 contract): 0 = every property holds over the
+whole domain, 1 = at least one counterexample, 2 = inconclusive /
+bounded (the combination bound would be exceeded, so no verdict over
+the whole domain was established), 3 = usage/infra error (unreadable
+input, invalid domain/policy/invariant, argparse errors). With
+``--json`` the refusal is also emitted as a JSON report with
+``"valid": false`` on stdout.
 
 Report (``lokahi-verify-report/1``): per-property
 ``checked`` assignment counts and counterexample lists (each entry
@@ -1522,7 +1524,9 @@ def _print_error(exc: VerifyError, as_json: bool) -> int:
         print(json.dumps(report, indent=2, sort_keys=True))
     else:
         print(f"error: {exc}", file=sys.stderr)
-    return 2
+    # Bound exceeded is bounded/inconclusive; every other refusal is
+    # a usage/infra error in the input the caller supplied.
+    return 2 if isinstance(exc, BoundExceededError) else 3
 
 
 def main(argv: Optional[list[str]] = None) -> int:
@@ -1555,7 +1559,10 @@ def main(argv: Optional[list[str]] = None) -> int:
              f"(default: {DEFAULT_MAX_COMBINATIONS})")
     check.add_argument("--json", dest="json_output", action="store_true",
                        help="print the full verification report as JSON")
-    args = parser.parse_args(argv)
+    try:
+        args = parser.parse_args(argv)
+    except SystemExit as exc:  # argparse usage errors exit 3, not 2
+        raise SystemExit(3 if exc.code == 2 else exc.code) from exc
     try:
         policy_ir = _load_json_document(args.policy, "policy")
         domain = _load_json_document(args.domain, "domain")
