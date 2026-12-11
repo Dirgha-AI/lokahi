@@ -1,4 +1,4 @@
-# Gateway sequence suite (E13, Phases 0–1)
+# Gateway sequence suite (E13, Phases 0–2)
 
 Design: `/root/GATEWAY-SEQUENCE-DESIGN-2026-12-11.md` §6.1 Phases 0–1.
 Hosts: in-process driver over `lokahi_ops.decide(now=virtual)` (Phase 0),
@@ -66,8 +66,104 @@ Deviations (Phase 0, gateway host):
 3. Internal sign steps default to `nonce_tag` nonces; projection records the
    actual executed nonce (digest-verified). The token round-trip test uses
    the §3.2 seed-derived nonces explicitly.
-4. No shrinker yet (design Phase 2): outcome-vector identity is defined
-   (spec §5) but minimization is not implemented in Phase 0.
+4. Shrink identity (Phase 2, see below): the spec §5 strict full outcome
+   vector hash pins tokens; shrink *acceptance* uses design §4.3's
+   normalized identity on the violating outcome. A shrunk tape therefore
+   gets a freshly minted token with its own `outcome_sha256`.
+
+## Phase 2: seeded generator, runner, shrinker (`generate.py`, `shrink.py`)
+
+Design §4.2/§4.3. In-process host only (no subprocess extensions, no
+tamper harness — those are Phases 1/4). `test_gateway_phase2.py` is the
+test module; `demo_phase2.py` prints the evidence lines below.
+
+**Generator** (`generate_tape(seed, flavour, length=…, length_range=(12,40))`
+/ `SeededTapeGenerator`): a pure function of `(seed, flavour, length)` —
+all randomness from `random.Random(seed)` (spec §3.2), fixture seed stays
+pinned at 20261211. Campaign seeds derive from one master seed via a
+dedicated `random.Random(master_seed)` (`derive_tape_seeds`). Tools/args
+come from the live fixture manifest facts (no drift). Generation is
+offline with round-aware planned structure (design said "online"; the
+recorded tape is concrete either way, references resolved at execution —
+stated in `generate.py`). Biases are deliberate, **not uniform**: step
+weights call 38 / call_repeat 16 / sign 30 / restart 7 (cap 3 restarts,
+never consecutive) plus state bonuses (sign while a round is unsigned,
+repeat right after a planned quorum completes, replay-probe repeats of
+completed rounds); amounts from {1,100,1000,2000,2500,4999,5000,5001,10000}
+(2000×3 hits the 5000 cap); monotonic `t` preferring open-round
+boundaries `round_t+{899,900,901}` and sequence boundaries
+{86399,86400,86401}; signs 85% yes / operators biased to not-yet-signed
+(quorum reachable) / 12% nonce reuse. Alphabet: framework tools incl.
+poison tools (residency `send_to_us_cloud`, jurisdiction `send_abroad`,
+forbidden-target `exfiltrate`, unknown tool) plus poison transforms on
+clean tools (forbidden-target arg, unknown arg, `_lokahi` metadata,
+missing/unmeasurable amount, non-dict arguments); HMAC has no poison
+tools in its manifest, so transforms + unknown tool only.
+
+**Runner/campaign** (`run_single_tape`, `run_campaign(master_seed, n,
+flavour)`): fresh in-process host + tempdir per tape, oracle I1–I6 after
+every step; captures `(seed, tape, invariant, step_index)` on violation
+and counts host errors as `invalid` (never silent). Campaign digest =
+sha256 over per-tape verdict-vector hashes + violation tuples.
+
+**Shrinker** (`shrink_failing_tape(tape, seed=…, budget_seconds=120)`):
+truncate after the violating step, greedy chunk-removal ddmin, then
+bounded parameter ablation (only strictly-simpler `t`/amount values).
+Acceptance is by replayed failure identity only, so a `restart` step is
+deleted only when the failure persists without it. Deleted-reference
+candidates remap to a surviving identical (tool,args) call or are
+discarded. **Budget:** hard wall-clock per tape (default **120 s**;
+initial verification always runs once, every later candidate is gated),
+result reports `evaluations`/`budget_exhausted`; typical full shrinks
+above took 26–46 evaluations and <1 s on this host. Output: minimal tape
+plus a freshly minted `lokahi1_` token via `replay.py`
+(`token_spec_replayable=False` when the minimal tape contains a restart,
+since restart steps are not in the spec tape — the internal tape is the
+repro then, Phase 0 deviation 2).
+
+**Failure identity (reconciliation):** REPLAY-TOKEN-SPEC §5's strict
+full outcome-vector hash (element-wise, incl. `seq`) is the *token*
+identity and is reported as `full_outcome_sha256_before/after`; it
+cannot be the shrink predicate (deleting any call changes it by
+construction). Acceptance uses design §4.3 normalization on the
+violating outcome: `(invariant, tool/verdict/outcome/allowed,
+sorted reasons with digest suffixes stripped to :*, quorum_met/required,
+closes_offset)`, hashed (`shrink_identity_hash`; demos print its 16-hex
+prefix). Shrunk tapes get fresh tokens over their own vectors.
+
+**200-tape evidence** (`demo_phase2.py`, master seed 20261211, framework,
+clean tree; ~11 s on this host): 200 tapes / 5,339 generated steps
+(1,982 call, 1,139 call_repeat, 1,923 sign, 295 restart; verdicts
+493 compliant / 543 escalate / 1,592 forbidden), **0 invalid**, campaign
+digest `6cd12c74…`. Violations found (a success — reported, not fixed):
+**39× I4**, every one with a restart before the violating step (known
+L-05 pattern on main, gated in Phase 0), and **29× I3**, every one
+`email_author` executions. Determinism: same master seed re-run, first
+50 per-tape verdict hashes identical. Shrunk found examples: I4
+29→3 steps `[call email_author t=0, restart, call_repeat t=2823]`;
+I3 25→5 steps `[call email_author, sign×2, call_repeat, call_repeat]`.
+Plant proof: PB-LOK-01 long tape **13→4 steps** (26 evaluations:
+`call send_to_us_cloud, sign validator:0, sign validator:1,
+call_repeat`, invariant I2) with a spec-replayable `lokahi1_` token
+whose replay matches. Re-run anytime (token re-mints bound to the
+then-current HEAD):
+
+```
+python3 tests/tear_gateway/demo_phase2.py --tapes 200
+python3 -m pytest tests/tear_gateway/test_gateway_phase2.py -q -p no:cacheprovider
+```
+
+**I3 bug candidate (needs a spec ruling; do not fix in this suite):**
+`email_author` is irreversible but not in `sequence.tools`
+(`pay_invoice`, `wire_transfer`), so the gateway never runs
+`check_replay` for it (`temporal is None` gate,
+`tools/mcp_stdio_proxy.py:1325`) and it executes repeatedly with the
+same or fresh approvals, while in-scope `wire_transfer` is correctly
+refused (`decision_replayed`/`approval_replayed`). Oracle I3 implements
+design §3's irreversible scope; the gateway implements `approval_once`
+as sequence-scoped. Pinned by
+`test_i3_candidate_email_author_replay_pinned` and the campaign test's
+known-pattern classification — flip exactly those on a ruling.
 
 ## Known gates
 
@@ -84,3 +180,6 @@ Deviations (Phase 0, gateway host):
 - PB-LOK-01 plant lives only as a monkeypatched copy inside the Phase 0
   test module and an env-gated copy inside the test-only wrapper
   process; no shipped source is modified (planted-bug harness rules §3.1).
+- Phase 2 I3 candidate (above): `test_i3_candidate_email_author_*` and
+  the campaign known-pattern check pin current behaviour on main; a
+  spec ruling on `approval_once` scope flips exactly those.
