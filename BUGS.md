@@ -36,9 +36,10 @@ Open entries are the honest boundary of the safety claim in the README.
   1. **Keygen:** validators now generate their own keys locally
      (`lokahi_sign.py keygen --validator --operator <id>`) and share only the
      public key; `register-validators` assembles `approvers.json` from `.pub`
-     files only. The old one-process mass-mint is demo-only (`--demo-only`,
-     refused in production contexts) — at genesis, the keygen operator no
-     longer holds every validator's private key.
+     files only. The old one-process mass-mint has been removed and always
+     refuses (no `--demo-only` exception; the flag is a deprecated no-op kept
+     so old scripts get the refusal message) — at genesis, the keygen operator
+     no longer holds every validator's private key.
   2. **Ledger evidence:** consent entries now ledger the counted Layer-A
      approval bodies + signatures (`layerA`, inside the entry hash via
      `_record`'s allowlist), and `verify_ledger --approvers <registry>`
@@ -47,12 +48,14 @@ Open entries are the honest boundary of the safety claim in the README.
      verifies inconclusive (exit 2), never a silent pass; evidence that
      does not recount fails (exit 1). The recount is manifest-free, so
      group/role/gateway-operator COI checks remain gateway-side.
-- **Phase-0 evidence:** `tests/test_frost_phase0.py` (15 tests: keygen
-  separation incl. subprocess two-validator isolation, mass-mint refusal,
+- **Phase-0 evidence:** `tests/test_frost_phase0.py` (17 tests: keygen
+  separation incl. subprocess two-validator isolation, mass-mint removal,
   pubkey-only registration, ledger carries yes/no signatures, recount
-  match, dropped-vote and tampered-signature catches, legacy-entry
-  inconclusive). F-01 regression (`TestC1ConsentCannotBypassRules`, 8 tests)
-  still passes: consent evidence changes nothing about decisions.
+  match, dropped-vote / tampered-signature / inflated-quorum catches,
+  legacy-entry inconclusive, and an F-01 residency refusal carrying a full
+  quorum that still recounts clean offline) at `f9e07f4` on
+  `feat/frost-phase0`. F-01 regression (`TestC1ConsentCannotBypassRules`,
+  8 tests) still passes: consent evidence changes nothing about decisions.
 
 ### L-03 The gate decides on tool requests; it is not OS sandboxing
 

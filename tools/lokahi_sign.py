@@ -170,16 +170,16 @@ def keygen(
     group: Optional[str] = None,
     validator: bool = False,
     operator: Optional[str] = None,
-    demo_only: bool = False,
 ) -> int:
     """Generate key file(s).
 
     --validator --operator id --out file: ONE validator generates their own
     key locally; only the .pub file is shared (FROST Phase 0).
     --ed25519: single Ed25519 manifest signing key.
-    --threshold m --n n --out-dir dir: DEMO-ONLY mass-mint (refuses without
-    --demo-only; see below).
-    --group name: include a matching consent group in approvers.json.
+    --threshold m --n n --out-dir dir: REMOVED mass-mint; always refuses
+    (FROST Phase 0 §4.1 replaces central minting with per-validator
+    self-keygen + register-validators; there is no demo exception).
+    --group name: with register-validators, record a consent group.
     """
     if validator:
         if threshold is not None or n is not None:
@@ -233,73 +233,23 @@ def keygen(
         if group is not None and not group.strip():
             print("lokahi: --group cannot be empty", file=sys.stderr)
             return 2
-        if not _ED25519_AVAILABLE:
-            print(
-                "lokahi: threshold keys require the 'cryptography' package",
-                file=sys.stderr,
-            )
-            return 2
-        if not out_dir:
-            print("lokahi: --out-dir is required with --threshold/--n", file=sys.stderr)
-            return 2
-        if group and not group.strip():
-            print("lokahi: --group cannot be empty", file=sys.stderr)
-            return 2
-        # FROST Phase 0 demotion (FROST-DESIGN-2026-12-11.md §1.1/§4.1): the
-        # mass-mint below puts every validator's private key in ONE process.
-        # It survives only as an explicitly labelled demo mode, and never in
-        # a production context. Production flow: each validator runs
-        # `keygen --validator` on their own device and shares only the .pub.
-        if not demo_only:
-            print(
-                "lokahi: refusing to mint all validator keys in one process. "
-                "Each validator must generate their own key locally "
-                "(keygen --validator --operator <id> --out <keyfile>) and share "
-                "only the public key; assemble approvers.json with "
-                "register-validators. Pass --demo-only only for local demo/test "
-                "key material.",
-                file=sys.stderr,
-            )
-            return 2
-        if _in_production_context():
-            print(
-                "lokahi: refusing demo-only mass-mint in a production context "
-                "(LOKAHI_ENV=production / LOKAHI_PRODUCTION set). Validators "
-                "must self-keygen (keygen --validator) on their own devices.",
-                file=sys.stderr,
-            )
-            return 2
+        # FROST Phase 0 (FROST-DESIGN-2026-12-11.md §1.1/§4.1): the old
+        # mass-mint put every validator's private key in ONE process -- the
+        # genesis-knowledge hole. It is removed, not demoted: there is no
+        # demo exception in this CLI (tests/demos generate key material
+        # in-process). Real flow: each validator runs `keygen --validator`
+        # on their own device and shares only the .pub; the steward
+        # assembles approvers.json with register-validators.
         print(
-            "WARNING: DEMO-ONLY mass-mint: this one process is generating every "
-            "validator's private key into one directory. Never use this output "
-            "for real consent. Real flow: keygen --validator per device, then "
-            "register-validators from .pub files only.",
+            "lokahi: refusing to mint all validator keys in one process; "
+            "the keygen --threshold mass-mint has been removed (FROST Phase 0). "
+            "Each validator must generate their own key locally "
+            "(keygen --validator --operator <id> --out <keyfile>) and share "
+            "only the public key; assemble approvers.json with "
+            "register-validators. There is no --demo-only exception.",
             file=sys.stderr,
         )
-        os.makedirs(out_dir, exist_ok=True)
-
-        validators = {}
-        for i in range(n):
-            signer = Ed25519Signer.generate()
-            key_path = os.path.join(out_dir, f"{i}.key")
-            pub_path = os.path.join(out_dir, f"{i}.key.pub")
-            flags = os.O_WRONLY | os.O_CREAT | os.O_TRUNC
-            with os.fdopen(os.open(key_path, flags, 0o600), "w", encoding="ascii") as f:
-                f.write("ed25519:" + signer.private_bytes().hex() + "\n")
-            with open(pub_path, "w", encoding="ascii") as f:
-                f.write(signer.public_bytes().hex() + "\n")
-            # approvers.json maps operator id -> public key hex
-            validators[f"validator:{i}"] = signer.public_bytes().hex()
-
-        approvers_path = os.path.join(out_dir, "approvers.json")
-        _write_approvers(
-            approvers_path,
-            _approvers_config(threshold, n, validators, group=group, demo_only=True),
-        )
-        print(f"DEMO-ONLY: wrote {n} Ed25519 validator key pairs to {out_dir}/")
-        print(f"wrote threshold config (m={threshold}, n={n}) to {approvers_path}")
-        print("Distribute each {i}.key to validator {i}; keep approvers.json for the gate.")
-        return 0
+        return 2
 
     # Default: HMAC-SHA256 (v0.1.4)
     if not out:
@@ -382,23 +332,24 @@ def main(argv: list[str] | None = None) -> int:
         "--threshold",
         type=int,
         default=None,
-        help="Threshold m for m-of-n validator key generation",
+        help="REMOVED: the one-process threshold mass-mint no longer exists; "
+        "use keygen --validator per validator + register-validators",
     )
     k.add_argument(
         "--n",
         type=int,
         default=None,
-        help="Total number n of validators for threshold key generation",
+        help="REMOVED with --threshold (see above)",
     )
     k.add_argument(
         "--out-dir",
         default=None,
-        help="Output directory for DEMO-ONLY threshold mass-mint (requires --demo-only)",
+        help="REMOVED with --threshold (see above)",
     )
     k.add_argument(
         "--group",
         default=None,
-        help="Optional named consent group to record in approvers.json",
+        help="Optional named consent group (record it with register-validators)",
     )
     k.add_argument(
         "--validator",
@@ -414,8 +365,9 @@ def main(argv: list[str] | None = None) -> int:
     k.add_argument(
         "--demo-only",
         action="store_true",
-        help="Allow the old one-process mass-mint (keygen --threshold) for local demo/test only; "
-        "refused in production contexts (LOKAHI_ENV=production / LOKAHI_PRODUCTION)",
+        help="Deprecated and without effect: the one-process mass-mint was removed "
+        "in FROST Phase 0. Accepted only so old scripts fail with the refusal "
+        "message above instead of an argparse error.",
     )
 
     r = sub.add_parser(
@@ -451,7 +403,6 @@ def main(argv: list[str] | None = None) -> int:
             group=a.group,
             validator=a.validator,
             operator=a.operator,
-            demo_only=a.demo_only,
         )
     if a.command == "register-validators":
         pubkeys = {}

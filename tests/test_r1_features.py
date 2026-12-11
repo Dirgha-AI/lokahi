@@ -847,7 +847,7 @@ class TestConsentGroups(unittest.TestCase):
     def test_threshold_keygen_records_group_membership(self):
         # FROST Phase 0: the group membership is now recorded by
         # register-validators, assembled from each validator's own .pub —
-        # the one-process mass-mint this test used to exercise is demo-only.
+        # the one-process mass-mint this test used to exercise was removed.
         import tempfile
         import lokahi_sign
 

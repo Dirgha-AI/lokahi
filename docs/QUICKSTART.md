@@ -79,8 +79,9 @@ python3 tools/lokahi_sign.py register-validators --threshold 2 --n 3 \
   --pubkey validator:2=validator2.key.pub
 ```
 
-(The old one-process `keygen --threshold … --out-dir` mass-mint now refuses
-unless passed `--demo-only`, and never runs in a production context.)
+(The old one-process `keygen --threshold … --out-dir` mass-mint has been
+removed and always refuses — there is no `--demo-only` exception in this
+CLI; tests and demos generate key material in-process.)
 
 ## 5. Start the gateway
 

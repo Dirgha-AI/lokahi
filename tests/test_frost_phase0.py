@@ -116,22 +116,26 @@ class TestL02FrostPhase0KeygenSeparation(unittest.TestCase):
                              "refused mass-mint must not create any key material")
             self.assertIn("demo-only", proc.stderr.lower() + proc.stdout.lower())
 
-    def test_mass_mint_demo_only_is_labelled_and_refuses_in_production_env(self):
+    def test_mass_mint_removed_no_demo_exception_even_in_production_env(self):
+        """FROST Phase 0 §4.1 replaces central minting outright: the
+        threshold mass-mint is removed, so --demo-only (now a deprecated
+        no-op flag) and a production env both still refuse and write
+        nothing. (Recovery completion: the dead agent had demoted the
+        mint to a demo-only mode instead of removing it; the design says
+        replace, and the recovery scope is per-validator keygen +
+        pubkey registration only.)"""
         with tempfile.TemporaryDirectory() as tmp:
             out_dir = os.path.join(tmp, "validators")
-            proc = run_sign(["keygen", "--threshold", "2", "--n", "3",
-                             "--out-dir", out_dir, "--demo-only"],
-                            env_extra={"LOKAHI_ENV": "production"})
-            self.assertEqual(proc.returncode, 2, proc.stdout + proc.stderr)
-            self.assertFalse(os.path.exists(out_dir))
-
+            for extra in (["--demo-only"], []):
+                proc = run_sign(["keygen", "--threshold", "2", "--n", "3",
+                                 "--out-dir", out_dir, *extra],
+                                env_extra={"LOKAHI_ENV": "production"})
+                self.assertEqual(proc.returncode, 2, proc.stdout + proc.stderr)
+                self.assertFalse(os.path.exists(out_dir))
             proc = run_sign(["keygen", "--threshold", "2", "--n", "3",
                              "--out-dir", out_dir, "--demo-only"])
-            self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
-            self.assertIn("DEMO", proc.stderr + proc.stdout)
-            with open(os.path.join(out_dir, "approvers.json"), encoding="utf-8") as f:
-                config = json.load(f)
-            self.assertTrue(config.get("demo_only"))
+            self.assertEqual(proc.returncode, 2, proc.stdout + proc.stderr)
+            self.assertFalse(os.path.exists(out_dir))
 
     def test_registration_assembly_uses_pubkeys_only_in_existing_format(self):
         import lokahi_sign
@@ -426,6 +430,55 @@ class TestL02FrostPhase0VerifierRecount(unittest.TestCase):
             report = json.loads(proc.stdout)
             self.assertFalse(report["valid"])
             self.assertEqual(report["reason"], "consent-evidence-missing")
+
+    def test_inflated_quorum_claim_is_caught(self):
+        """Re-sealed chain, votes intact, quorum_met inflated 2 -> 99:
+        the recount (2) contradicts the claim -> exit 1."""
+        tampered = [dict(e) for e in self.entries]
+        tampered[-1]["quorum_met"] = 99
+        tampered = _rehash_chain(tampered)
+        with tempfile.TemporaryDirectory() as tmp:
+            proc = self._run_verify(tmp, tampered)
+            self.assertEqual(proc.returncode, 1, proc.stdout + proc.stderr)
+            report = json.loads(proc.stdout)
+            self.assertEqual(report["reason"], "consent-recount-mismatch")
+
+    def test_f01_residency_refusal_with_quorum_evidence_recounts_clean(self):
+        """F-01 + Phase 0: a full valid quorum cannot override a residency
+        refusal, and the resulting entry must still recount clean offline.
+
+        The entry carries quorum_required=0/quorum_met=0 (the engine
+        Decision defaults preserved by merge invariant 1) while layerA
+        ledgers the 2 valid yes votes. Recovery regression: the dead
+        agent's verifier compared quorum_met=0 against the recount (2)
+        and failed this legitimate entry exit 1."""
+        from mcp_stdio_proxy import ApprovalStore
+        manifest = _manifest(self.signer, tools={
+            "send_to_us_cloud": {
+                "class": "irreversible", "stores_in": ["US"],
+                "args": {"meter_id": "meter_id"},
+            },
+        })
+        store = ApprovalStore()
+        gw = _gateway(manifest, self.signer, self.verifiers, store)
+        first = gw.intercept(_call("send_to_us_cloud", {"meter_id": "M-1"}), now=NOW)
+        self.assertFalse(first.get("allowed"), first)
+        digest_str = first["error"]["data"]["action_digest"]
+        for i, op in enumerate(["validator:0", "validator:1"]):
+            store.add(_sign_vote(digest_str, self.seeds, op, "yes", "y", i))
+        result = gw.intercept(_call("send_to_us_cloud", {"meter_id": "M-1"}, 2), now=NOW)
+        self.assertFalse(result.get("allowed"), result)
+        self.assertIn("residency_violation:US", result["error"]["data"]["reasons"])
+        entry = gw.ledger.entries[-1]
+        self.assertEqual(entry["verdict"], "forbidden")
+        self.assertEqual(entry["quorum_required"], 0)
+        self.assertEqual(len(entry["layerA"]["yes"]), 2)
+        with tempfile.TemporaryDirectory() as tmp:
+            proc = self._run_verify(tmp, [dict(e) for e in gw.ledger.entries])
+            self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
+            report = json.loads(proc.stdout)
+            self.assertTrue(report["valid"])
+            self.assertEqual(report["consent"], "checked")
 
     def test_bad_approvers_file_exit_3(self):
         with tempfile.TemporaryDirectory() as tmp:

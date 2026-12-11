@@ -152,7 +152,7 @@ Lokahi v1.0.0 enforces a four-layer cascade plus a fail-secure fallback:
 
 ### Deliverable
 - `tools/lokahi_consent.py` — `ConsentFramework` class.
-- `tools/lokahi_sign.py` — per-validator self-keygen (`keygen --validator --operator <id>`) plus `register-validators` assembling `approvers.json` from public keys only. The old one-process mass-mint (`keygen --threshold m --n n`) is demo-only and refuses in production contexts (FROST Phase 0).
+- `tools/lokahi_sign.py` — per-validator self-keygen (`keygen --validator --operator <id>`) plus `register-validators` assembling `approvers.json` from public keys only. The old one-process mass-mint (`keygen --threshold m --n n`) has been removed and always refuses, with no demo exception (FROST Phase 0).
 - `tools/lokahi_approve.py` — threshold signing from each validator's device.
 - CLI: `--validator-keys <path>` and `--require-consent-framework`.
 
