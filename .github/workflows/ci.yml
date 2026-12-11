@@ -24,6 +24,9 @@ jobs:
       matrix:
         # 3.10 is pyproject.toml's floor (`requires-python = ">=3.10"`); the
         # range is open-ended, so the newest CPython GitHub ships runs too.
+        # Exception: fastmcp 4.2.x requires Python >=3.11, so the 3.10 leg
+        # installs everything except fastmcp and the FastMCP-dependent MCP
+        # tests skip there via pytest.importorskip (see Install step below).
         python-version: ["3.10", "3.11", "3.12", "3.13"]
 
     steps:
@@ -37,7 +40,18 @@ jobs:
     - name: Install test dependencies
       run: |
         python -m pip install --upgrade pip
-        python -m pip install "pytest>=7.0" "cryptography>=42.0" "wasmtime>=15.0" numpy "hypothesis>=6.0" "fastmcp>=4.2,<5"
+        python -m pip install "pytest>=7.0" "cryptography>=42.0" "wasmtime>=15.0" numpy "hypothesis>=6.0"
+        # fastmcp 4.2.x declares Requires-Python >=3.11, so it cannot install
+        # on the 3.10 leg (pyproject.toml's floor). Install it only where the
+        # matrix interpreter supports it; on 3.10 the FastMCP-dependent MCP
+        # modules skip cleanly via pytest.importorskip("fastmcp") and the
+        # rest of the suite still runs. On >=3.11 the requirement is exactly
+        # "fastmcp>=4.2,<5", as before.
+        if python -c 'import sys; raise SystemExit(0 if sys.version_info >= (3, 11) else 1)'; then
+          python -m pip install "fastmcp>=4.2,<5"
+        else
+          echo "Python $(python -c 'import sys; print("%d.%d" % sys.version_info[:2])') < 3.11: skipping fastmcp>=4.2,<5 (Requires-Python >=3.11); FastMCP-dependent tests will skip"
+        fi
 
     # A green run on a subset proves nothing about the rest, and a collection
     # error in one VLA module reads as a silent skip rather than a failure.
@@ -58,9 +72,12 @@ jobs:
     # only counts CI promises. Quote those floors, not a remembered total.
     #
     # A skip is not a failure: the conditional skips are either the compiled WASM
-    # module (cargo is not on this runner, so tools/wasm_preflight is never built)
-    # or optional extras (safe-control-gym has no PyPI distribution, and
-    # safety-gymnasium is not installed). Each skip names its reason. Reproduce:
+    # module (cargo is not on this runner, so tools/wasm_preflight is never built),
+    # optional extras (safe-control-gym has no PyPI distribution, and
+    # safety-gymnasium is not installed), or — on Python 3.10 only — fastmcp,
+    # which Requires-Python >=3.11 and so is not installed on that leg (the
+    # FastMCP-dependent MCP tests skip via importorskip there). Each skip names
+    # its reason. Reproduce:
     #   cd lokahi && python3 -m pytest tests -q -p no:cacheprovider
     # -p no:cacheprovider keeps the run from writing .pytest_cache into the tree.
     - name: Run the suite
