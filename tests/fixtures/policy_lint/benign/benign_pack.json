@@ -1,0 +1,17 @@
+{
+  "pack_id": "lint-benign-pack",
+  "version": "1",
+  "tool_class_map": {
+    "read_file": "read",
+    "write_file": "write_reversible"
+  },
+  "deny_tools": [
+    "force_push"
+  ],
+  "obligations_by_tool_class": {
+    "read": [
+      "log",
+      "receipt"
+    ]
+  }
+}

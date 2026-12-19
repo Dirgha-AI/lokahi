@@ -1,0 +1,36 @@
+{
+  "format": "lokahi-rule-ir/1",
+  "rules": [
+    {
+      "id": "dead-cond",
+      "verdict": "ALLOW",
+      "effect": "ALLOW",
+      "principal": {
+        "operator": "any",
+        "value": null
+      },
+      "action": {
+        "operator": "==",
+        "value": "Action::read_meter"
+      },
+      "resource": {
+        "operator": "any",
+        "value": null
+      },
+      "conditions": [
+        {
+          "operand": "context.role",
+          "operator": "==",
+          "value": "admin",
+          "negated": false
+        },
+        {
+          "operand": "context.role",
+          "operator": "==",
+          "value": "guest",
+          "negated": false
+        }
+      ]
+    }
+  ]
+}

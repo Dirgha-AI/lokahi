@@ -1,0 +1,42 @@
+{
+  "node": "lint-benign-manifest",
+  "informational": [
+    "meter_id",
+    "usage_liters"
+  ],
+  "forbidden_targets": [
+    "protest_history"
+  ],
+  "residency": [
+    "IN"
+  ],
+  "physical_envelope": {
+    "max_contact_force_n": 6.1
+  },
+  "tools": {
+    "read_meter": {
+      "class": "read",
+      "args": {
+        "meter_id": "meter_id",
+        "usage_liters": "usage_liters"
+      }
+    },
+    "cutoff_valve": {
+      "class": "irreversible",
+      "physical": true,
+      "args": {
+        "meter_id": "meter_id"
+      }
+    },
+    "send_usage": {
+      "class": "write",
+      "stores_in": [
+        "IN"
+      ],
+      "args": {
+        "meter_id": "meter_id",
+        "note": null
+      }
+    }
+  }
+}

@@ -51,6 +51,16 @@ These entries remove no refusal: both changes only refuse more.
   tools are removed from the catalogue at server build). There is no HTTP
   pause endpoint and no caller authentication on the operator methods yet:
   they are trusted embedding/operator APIs, like fail-secure re-arm.
+- Policy static analysis lint (L4): `tools/lokahi_policy_lint.py` +
+  `tools/lokahi_lint.py` (`lokahi-lint`) analyze canonical rule IR, ordered
+  rule sets, manifests and policy packs for shadowed, conflicting and
+  unreachable rules; unknown/mistyped actions, effects and fields; missing
+  typed inputs; duplicate rule ids; dead conditions; and malformed shapes.
+  Deterministic findings carry rule ids, reasons and severities, with text
+  and JSON output plus optional `--schema` and `--actions` inputs. Planted
+  defect fixtures (100% caught) and benign fixtures plus all 50 red-team
+  golden scenarios (0 false positives) are pinned in `tests/test_policy_lint.py`;
+  see `docs/LINT.md`. Stdlib only, no new dependencies.
 
 ## v1.3.3 (2026-12-05): first trusted-publishing release preparation
 

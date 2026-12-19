@@ -1,0 +1,14 @@
+{
+  "rules": [
+    {
+      "id": "undeclared-input",
+      "effect": "allow",
+      "conditions": {
+        "role": "admin"
+      }
+    }
+  ],
+  "typed_inputs": {
+    "action": "string"
+  }
+}
