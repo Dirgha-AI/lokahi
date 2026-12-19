@@ -51,6 +51,16 @@ These entries remove no refusal: both changes only refuse more.
   tools are removed from the catalogue at server build). There is no HTTP
   pause endpoint and no caller authentication on the operator methods yet:
   they are trusted embedding/operator APIs, like fail-secure re-arm.
+- Policy latency benchmark (L7): `benchmarks/policy_latency_bench.py` runs a
+  deterministic in-process workload (golden policy cases from
+  `conformance/v1/cases/` plus seeded randomized rule sets), warmup + N
+  iterations, reports p50/p95/p99/max in ms as JSON and a human table, and
+  gates p99 < 5 ms on process CPU time (wall-clock reported alongside for
+  transparency). `docs/LATENCY.md` records the methodology, measured numbers
+  and a neutral comparison table; external engine adapters are optional and
+  never bundled, and the external row is recorded as `not_run` here. Results
+  land in `benchmarks/results/policy_latency.{json,md}`. No runtime dependency
+  is added.
 
 ## v1.3.3 (2026-12-05): first trusted-publishing release preparation
 
