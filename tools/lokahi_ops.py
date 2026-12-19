@@ -62,10 +62,14 @@ class DecideRequest:
     consumer: Optional[str] = None
     message: Optional[dict[str, Any]] = None
     attributes: dict[str, Any] = field(default_factory=dict)
+    explain: str = "none"
+    # Transport-only enrichment for the decision log (never persisted to the
+    # ledger and never used as policy input).
+    log_context: dict[str, Any] = field(default_factory=dict)
 
     @classmethod
     def from_rpc(cls, message: dict[str, Any], *, now: float | None = None,
-                 consumer: str | None = None) -> "DecideRequest":
+                 consumer: str | None = None, explain: str = "none") -> "DecideRequest":
         params = message.get("params") if isinstance(message, dict) else None
         params = params if isinstance(params, dict) else {}
         raw_tool = params.get("name")
@@ -76,6 +80,7 @@ class DecideRequest:
             now=now,
             consumer=consumer,
             message=message,
+            explain=explain,
         )
 
 
@@ -100,6 +105,11 @@ class DecideResult:
     # T-252: bounded clamp obligations (limit/consumed/remaining dicts) a
     # rule emitted on a Permit. Empty on every legacy path.
     obligations: tuple[dict[str, Any], ...] = ()
+    # L2 explain trace fields (additive; empty when not requested/passthrough).
+    rule_id: str = ""
+    inputs: dict[str, Any] = field(default_factory=dict)
+    trace: Optional[dict[str, Any]] = None
+    trace_digest: str = ""
 
     def __post_init__(self) -> None:
         if not self.outcome:
@@ -130,6 +140,10 @@ class DecideResult:
             "ledger_hash": self.ledger_hash,
             "approval_status": self.approval_status,
             "obligations": [dict(o) for o in self.obligations],
+            "rule_id": self.rule_id,
+            "inputs": dict(self.inputs),
+            "trace": dict(self.trace) if isinstance(self.trace, dict) else None,
+            "trace_digest": self.trace_digest,
         }
 
     def to_xacml_response(
@@ -183,6 +197,12 @@ def tool_result(result: DecideResult) -> dict[str, Any]:
     # the gateway's receipt dict.
     if result.obligations and isinstance(data, dict):
         data = {**data, "obligations": [dict(o) for o in result.obligations]}
+    if isinstance(data, dict) and result.rule_id and "rule_id" not in data:
+        data = {**data, "rule_id": result.rule_id}
+    if isinstance(data, dict) and isinstance(result.trace, dict) and "trace" not in data:
+        data = {**data, "trace": dict(result.trace)}
+    if isinstance(data, dict) and result.trace_digest and "trace_digest" not in data:
+        data = {**data, "trace_digest": result.trace_digest}
     # T-179: a policy-compliant call whose execution was refused (no sandbox
     # on this host, unregistered tool, ...) is a tool-execution error. The
     # policy verdict in the receipt is unchanged; what failed is the run,
@@ -253,7 +273,35 @@ def decide(gateway: "LokahiMCPGateway", request: DecideRequest) -> DecideResult:
     else:
         raise OperationError("decide needs a tool name or a complete JSON-RPC message")
 
-    response = gateway.intercept(message, now=request.now, consumer=request.consumer)
+    log_ctx = request.log_context if isinstance(request.log_context, dict) else None
+    tls = getattr(gateway, "_log_context_tls", None)
+    previous_ctx = getattr(tls, "value", None) if tls is not None else None
+    if tls is not None and log_ctx is not None:
+        tls.value = log_ctx
+    try:
+        intercept = gateway.intercept
+        supports_explain = False
+        try:
+            import inspect
+            sig = inspect.signature(intercept)
+            supports_explain = (
+                "explain" in sig.parameters
+                or any(p.kind == inspect.Parameter.VAR_KEYWORD for p in sig.parameters.values())
+            )
+        except (TypeError, ValueError):
+            supports_explain = False
+        if supports_explain:
+            response = intercept(
+                message, now=request.now, consumer=request.consumer,
+                explain=request.explain,
+            )
+        else:
+            response = intercept(
+                message, now=request.now, consumer=request.consumer,
+            )
+    finally:
+        if tls is not None and log_ctx is not None:
+            tls.value = previous_ctx
 
     if response.get("passthrough"):
         # No policy decision was made for this call. Legacy ``allowed=True``
@@ -293,6 +341,10 @@ def decide(gateway: "LokahiMCPGateway", request: DecideRequest) -> DecideResult:
         outcome=str(data.get("outcome") or ""),
         # T-252: carry a clamp obligation the gateway/ledger recorded.
         obligations=data.get("obligations") or meta.get("obligations") or (),
+        rule_id=str(data.get("rule_id") or meta.get("rule_id") or ""),
+        inputs=dict(data.get("inputs") or {}) if isinstance(data.get("inputs"), dict) else {},
+        trace=dict(data["trace"]) if isinstance(data.get("trace"), dict) else None,
+        trace_digest=str(data.get("trace_digest") or meta.get("trace_digest") or ""),
     )
 
 

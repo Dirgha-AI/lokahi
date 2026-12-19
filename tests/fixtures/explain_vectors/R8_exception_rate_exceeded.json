@@ -1,0 +1,78 @@
+{
+  "name": "R8.exception_rate_exceeded",
+  "trace": {
+    "decision": {
+      "actuator_interlock": "pass",
+      "obligations": [],
+      "on_fail": "filter",
+      "outcome": "FORBIDDEN",
+      "quorum_met": 0,
+      "quorum_required": 0,
+      "reasons": [
+        "exception_rate_exceeded"
+      ],
+      "verdict": "forbidden"
+    },
+    "inputs": {
+      "action": {
+        "declared_by": "op-decl",
+        "exceptions_used": 10,
+        "features": [
+          "meter_id"
+        ],
+        "jurisdiction": "IN-DL",
+        "physical_params": null,
+        "population_affecting": false,
+        "purpose": "",
+        "requester": "svc-req",
+        "requester_operator": "org-req",
+        "reversible": true,
+        "stores_in": [],
+        "tool": "read_meter"
+      },
+      "consents": [],
+      "ledger_exceptions_used": null,
+      "manifest": {
+        "consent_threshold": null,
+        "exceptions": {
+          "safety_critical": 10,
+          "window_hours": 24
+        },
+        "expires": "2030-01-01T00:00:00Z",
+        "forbidden_targets": [
+          "protest_history"
+        ],
+        "informational": [
+          "meter_id"
+        ],
+        "jurisdiction": "IN-DL",
+        "node": "explain-node",
+        "physical_envelope": null,
+        "residency": [
+          "IN-DL"
+        ],
+        "sequence": null,
+        "tools_digest": ""
+      },
+      "now": 1800000000.0,
+      "round_nonce": "",
+      "timed_out": false
+    },
+    "inputs_digest": "551d7a8e0143f139077ce73302d4bfc90660989becd2b7a42be45cfe4237a66c",
+    "inputs_masked": false,
+    "level": "fails",
+    "rule_id": "R8.exception_rate_exceeded",
+    "steps": [
+      {
+        "index": 8,
+        "note": "emergency exception rate cap reached",
+        "reason": "exception_rate_exceeded",
+        "rule_id": "R8.exception_rate_exceeded",
+        "status": "fail"
+      }
+    ],
+    "trace_hash": "5c43072246aa9b7f70f7a82d565fdeb550a13142a9de62030b1856ffe601d8e9",
+    "trace_id": "sha256:324e4de1eed8612450fb6806f25c026b2af23e390a1b23a27ca2b34c8f2d10b5",
+    "v": 1
+  }
+}

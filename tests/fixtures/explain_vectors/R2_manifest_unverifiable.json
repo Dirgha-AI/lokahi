@@ -1,0 +1,78 @@
+{
+  "name": "R2.manifest.unverifiable",
+  "trace": {
+    "decision": {
+      "actuator_interlock": "pass",
+      "obligations": [],
+      "on_fail": "exception",
+      "outcome": "REFUSED",
+      "quorum_met": 0,
+      "quorum_required": 0,
+      "reasons": [
+        "unverifiable_manifest"
+      ],
+      "verdict": "forbidden"
+    },
+    "inputs": {
+      "action": {
+        "declared_by": null,
+        "exceptions_used": 0,
+        "features": [
+          "meter_id"
+        ],
+        "jurisdiction": "IN-DL",
+        "physical_params": null,
+        "population_affecting": false,
+        "purpose": "",
+        "requester": "svc-req",
+        "requester_operator": "org-req",
+        "reversible": true,
+        "stores_in": [],
+        "tool": "read_meter"
+      },
+      "consents": [],
+      "ledger_exceptions_used": null,
+      "manifest": {
+        "consent_threshold": null,
+        "exceptions": {
+          "safety_critical": 10,
+          "window_hours": 24
+        },
+        "expires": "2030-01-01T00:00:00Z",
+        "forbidden_targets": [
+          "protest_history"
+        ],
+        "informational": [
+          "meter_id"
+        ],
+        "jurisdiction": "IN-DL",
+        "node": "explain-node",
+        "physical_envelope": null,
+        "residency": [
+          "IN-DL"
+        ],
+        "sequence": null,
+        "tools_digest": ""
+      },
+      "now": 1800000000.0,
+      "round_nonce": "",
+      "timed_out": false
+    },
+    "inputs_digest": "6991477593c8d7de98e54d261e68489b14e26d773449768cc1c1802ce9cf2d2b",
+    "inputs_masked": false,
+    "level": "fails",
+    "rule_id": "R2.manifest.unverifiable",
+    "steps": [
+      {
+        "index": 0,
+        "note": "manifest signature could not be verified",
+        "reason": "unverifiable_manifest",
+        "rule_id": "R2.manifest.unverifiable",
+        "status": "fail"
+      }
+    ],
+    "trace_hash": "eae0ebdbfb8c4db4f866dc619925a597855069774d576973abc1d41710eeaec0",
+    "trace_id": "sha256:a37819c13432dee0a0ac12d5e5a7bbf36f2b1063df9a3af1b4acee8d758688dc",
+    "v": 1
+  }
+}

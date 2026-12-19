@@ -596,6 +596,11 @@ def main(argv: Optional[list[str]] = None) -> int:
         "(exit 1, consent-replay-reuse) when the same approval fingerprint "
         "(operator:nonce) appears on two distinct compliant entries.",
     )
+    parser.add_argument(
+        "--decision-log",
+        help="Optional decision-log NDJSON file to verify against this ledger "
+        "(schema, hash chain, ledger linkage and 100%% coverage).",
+    )
     parser.add_argument("--json", action="store_true", help="Print one JSON report object to stdout")
     try:
         args = parser.parse_args(argv)
@@ -649,6 +654,17 @@ def main(argv: Optional[list[str]] = None) -> int:
         consent_verifiers=consent_verifiers, consent_threshold=consent_threshold,
         consent=consent,
     )
+    decision_log_report = None
+    if getattr(args, "decision_log", None):
+        from verify_decision_log import verify_decision_log_file
+
+        decision_log_report = verify_decision_log_file(args.decision_log, args.ledger)
+        report["decision_log"] = decision_log_report
+        if report.get("valid") and not decision_log_report.get("valid"):
+            report["valid"] = False
+            report["reason"] = decision_log_report.get("reason")
+            report["detail"] = decision_log_report.get("detail")
+            report["first_bad_line"] = decision_log_report.get("first_bad_line")
     if args.json:
         print(json.dumps(report, indent=2, sort_keys=True))
     else:
@@ -663,6 +679,11 @@ def main(argv: Optional[list[str]] = None) -> int:
     if report.get("reason") in (REASON_UNREADABLE, REASON_CONSENT_EVIDENCE_MISSING):
         # No evidence for a verdict (ledger absent, or quorum claimed
         # without ledgered signature evidence to recount).
+        return 2
+    if report.get("reason") == "unreadable" or (
+        decision_log_report is not None
+        and decision_log_report.get("reason") == "unreadable"
+    ):
         return 2
     return 1
 
