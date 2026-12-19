@@ -159,7 +159,7 @@ _REFUSED_REASON_BASES = frozenset({
     INPUT_UNMEASURABLE,
     "money_approval_not_verified", "write_irreversible_approval_not_verified",
     "provenance_none_for_non_read_tool",
-    "policy_bundle_expired", "approval_expired_at_execution",
+    "policy_bundle_expired", "approval_expired", "approval_expired_at_execution",
     "secure_state_active",
     "missing_attribute",
 })
@@ -1062,6 +1062,20 @@ class Decision:
         ``verdict``, ``allowed`` or any serialised legacy field."""
         return on_fail_for_verdict(self.verdict, self.reasons, self.obligations)
 
+    @property
+    def error_code(self) -> str | None:
+        """The finite fail-closed taxonomy code for a non-permitting decision.
+
+        ``None`` for a compliant allow (or a not-applicable passthrough); every
+        denial/refusal/indeterminate decision maps to one code from
+        ``lokahi_errors.CODES``. Additive: no legacy verdict or reason changes.
+        """
+        if self.verdict in (COMPLIANT, NOT_APPLICABLE):
+            return None
+        from lokahi_errors import code_for_reasons
+
+        return code_for_reasons(self.reasons)
+
 
 # --------------------------------------------------------------------------
 # evaluation (15 normative rules + Kinetic Ahimsa envelope checks)
@@ -1465,7 +1479,12 @@ def _rule_matches(rule: Any, rule_id: str, attributes: Mapping[str, Any]) -> tup
     return True, None
 
 
-def evaluate_rules(rules: Iterable[Any], attributes: Mapping[str, Any] | None = None) -> Decision:
+def evaluate_rules(
+    rules: Iterable[Any],
+    attributes: Mapping[str, Any] | None = None,
+    *,
+    known_rule_ids: Iterable[str] | Mapping[str, Any] | None = None,
+) -> Decision:
     """Evaluate ordered allow/deny/require_approval rules against attributes.
 
     Each rule is a mapping (or object) with ``effect`` plus optional ``id``,
@@ -1479,13 +1498,31 @@ def evaluate_rules(rules: Iterable[Any], attributes: Mapping[str, Any] | None = 
     ``not_applicable`` when it matches. No matching rule -> ``not_applicable``;
     an unknown effect, a malformed rule, a missing attribute or a raising
     condition -> ``indeterminate`` (fail closed, ``allowed`` is False).
+
+    ``known_rule_ids`` (optional): when supplied, a rule whose id is not in
+    that finite registry fails closed as ``indeterminate`` with
+    ``unknown_rule:<id>`` before any rule is evaluated. Passing an invalid
+    registry is itself an indeterminate refusal.
     """
     if attributes is None:
         attributes = {}
     if not isinstance(attributes, Mapping):
         return Decision(INDETERMINATE, ["indeterminate:invalid_attributes"])
+    known: set[str] | None = None
+    if known_rule_ids is not None:
+        if isinstance(known_rule_ids, Mapping):
+            known = {str(key) for key in known_rule_ids}
+        elif isinstance(known_rule_ids, (str, bytes)):
+            return Decision(INDETERMINATE, ["indeterminate:invalid_known_rule_ids"])
+        else:
+            try:
+                known = {str(key) for key in known_rule_ids}
+            except TypeError:
+                return Decision(INDETERMINATE, ["indeterminate:invalid_known_rule_ids"])
     for index, rule in enumerate(rules):
         rule_id = str(_rule_field(rule, "id") or f"rule:{index}")
+        if known is not None and rule_id not in known:
+            return Decision(INDETERMINATE, [f"unknown_rule:{rule_id}"])
         raw_effect = _rule_field(rule, "effect", _rule_field(rule, "verdict"))
         effect_word = (
             raw_effect.strip().lower().replace("-", "_").replace(" ", "_")

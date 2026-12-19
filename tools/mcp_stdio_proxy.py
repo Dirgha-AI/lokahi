@@ -73,6 +73,7 @@ from lokahi import (  # noqa: E402
 )
 import content_classifier  # noqa: E402 - Phase 1a regex secret scan of tool arguments (T-359)
 import ledger_signing  # noqa: E402 - opt-in Ed25519 ledger signing (LOKAHI_LEDGER_SIGN_KEY)
+import lokahi_errors  # noqa: E402 - finite fail-closed error taxonomy (L6)
 import lokahi_ops  # noqa: E402 - the transport-agnostic operation layer
 from lokahi_temporal import (  # noqa: E402 - stateful sequence dimension
     CLAMPED as TEMPORAL_CLAMPED,
@@ -353,7 +354,18 @@ PHYSICAL_PARAM_KEYS = {
 
 
 class GatewayConfigError(ValueError):
-    """The gateway was configured in a way that cannot be made safe."""
+    """The gateway was configured in a way that cannot be made safe.
+
+    Carries a finite taxonomy ``code`` (``lokahi_errors.CODES``) so CLI
+    refusals can name both the code and the human reason.
+    """
+
+    def __init__(self, message: str, code: str | None = None) -> None:
+        super().__init__(message)
+        resolved = code if code in lokahi_errors.ERRORS else lokahi_errors.code_for_reason(message)
+        if resolved == lokahi_errors.POLICY_DENIED:
+            resolved = lokahi_errors.INVALID_MANIFEST
+        self.code = resolved
 
 
 class ApprovalStore:
@@ -453,7 +465,10 @@ class LokahiMCPGateway:
         rearm_verifier: Any = None,
     ) -> None:
         if signer is None:
-            raise GatewayConfigError("a manifest verification key is required; refusing to start without one")
+            raise GatewayConfigError(
+                "a manifest verification key is required; refusing to start without one",
+                code=lokahi_errors.SIGNATURE_INVALID,
+            )
         # Tool execution (T-179): optional, and strictly downstream of the
         # policy decision. With no executor the gateway keeps its legacy
         # decide-and-forward shape; with one, an allowed call runs through
@@ -868,6 +883,10 @@ class LokahiMCPGateway:
             "ledger_seq": entry["seq"],
             "ledger_hash": entry["hash"],
         }
+        if decision.verdict != COMPLIANT:
+            # L6: every denial/refusal/indeterminate carries a finite code
+            # plus a human reason beside the legacy reasons list.
+            data.update(lokahi_errors.deny_metadata(decision.reasons))
         if extra:
             data.update(extra)
         # Protocol extension for clients that can pause and resume a tool call.
@@ -951,12 +970,84 @@ class LokahiMCPGateway:
             "error": {
                 "code": err_code,
                 "message": f"LOKAHI_{decision.verdict.upper()}: {','.join(decision.reasons)}",
+                "error_code": data.get("error_code"),
+                "reason": data.get("reason"),
                 "data": data,
             },
         }
 
     def _deny(self, rpc_msg: dict[str, Any], action: Action, now: float, reasons: list[str]) -> dict[str, Any]:
         return self._record(rpc_msg, Decision(FORBIDDEN, reasons, actuator_interlock=self._hold), action, now)
+
+    def _malformed_call(
+        self, rpc_msg: Any, now: float, detail: str
+    ) -> dict[str, Any]:
+        """Record an explicit fail-closed denial for a malformed request."""
+        action = Action(
+            requester=self.default_requester,
+            tool="unknown",
+            features=[],
+            jurisdiction=self.manifest.jurisdiction,
+            requester_operator=self.default_operator,
+            purpose="mcp:malformed_call",
+        )
+        reason = f"malformed_call:{detail}"
+        return self._record(
+            rpc_msg if isinstance(rpc_msg, dict) else {},
+            Decision(FORBIDDEN, [reason], actuator_interlock=self._hold),
+            action,
+            now,
+        )
+
+    def _internal_error_response(
+        self, rpc_msg: Any, now: float, exc: Exception
+    ) -> dict[str, Any]:
+        """Last-resort fail-closed envelope when the cascade or ledger raised.
+
+        Tries to ledger the refusal through the normal path; if even that
+        fails, returns a self-contained DENY envelope with a taxonomy code and
+        reason. It never allows and never re-raises to the transport.
+        """
+        reason = f"internal_error:cascade_exception:{type(exc).__name__}"
+        action = Action(
+            requester=self.default_requester,
+            tool="unknown",
+            features=[],
+            jurisdiction=getattr(getattr(self, "manifest", None), "jurisdiction", "unknown"),
+            requester_operator=self.default_operator,
+            purpose="mcp:internal_error",
+        )
+        hold = getattr(self, "_hold", "pass")
+        try:
+            return self._record(
+                rpc_msg if isinstance(rpc_msg, dict) else {},
+                Decision(FORBIDDEN, [reason], actuator_interlock=hold),
+                action,
+                now,
+            )
+        except Exception:  # noqa: BLE001 - last resort must still return DENY
+            metadata = lokahi_errors.deny_metadata([reason])
+            data = {
+                "verdict": FORBIDDEN,
+                "outcome": "REFUSED",
+                "reasons": [reason],
+                "quorum_required": 0,
+                "quorum_met": 0,
+                "actuator_interlock": hold,
+                **metadata,
+            }
+            return {
+                "jsonrpc": "2.0",
+                "id": rpc_msg.get("id") if isinstance(rpc_msg, dict) else None,
+                "allowed": False,
+                "error": {
+                    "code": JSONRPC_ERR_FORBIDDEN,
+                    "message": f"LOKAHI_FORBIDDEN: {reason}",
+                    "error_code": metadata["error_code"],
+                    "reason": metadata["reason"],
+                    "data": data,
+                },
+            }
 
     # ------------------------------------------------------------------
     def intercept(
@@ -972,35 +1063,53 @@ class LokahiMCPGateway:
         15-rule engine routes to secure state and may trigger WebXR
         teleoperation for human manual oversight.
         """
-        method = rpc_msg.get("method", "") if isinstance(rpc_msg, dict) else ""
+        now = now if now is not None else time.time()
+        # L6: malformed JSON-RPC/call input fails closed with a named reason
+        # before any passthrough or policy layer sees it. Only a well-formed
+        # non-tools/call request may pass through untouched.
+        if not isinstance(rpc_msg, dict):
+            return self._malformed_call(rpc_msg, now, "not_object")
+        if rpc_msg.get("jsonrpc") != "2.0":
+            return self._malformed_call(rpc_msg, now, "invalid_jsonrpc")
+        method = rpc_msg.get("method")
+        if not isinstance(method, str) or not method:
+            return self._malformed_call(rpc_msg, now, "missing_method")
         if method != "tools/call":
             return {"allowed": True, "passthrough": True, "request": rpc_msg}
-
-        now = now if now is not None else time.time()
+        params = rpc_msg.get("params")
+        if not isinstance(params, dict):
+            return self._malformed_call(rpc_msg, now, "invalid_params")
+        raw_name = params.get("name")
+        if not isinstance(raw_name, str) or not raw_name:
+            return self._malformed_call(rpc_msg, now, "missing_tool_name")
 
         try:
             return self._intercept_inner(rpc_msg, now, consumer)
         except Exception as exc:  # noqa: BLE001 - fail closed on any cascade exception
             if self.failsecure is not None:
-                decision = self.failsecure.handle_exception(exc, "cascade")
-                # Trigger WebXR teleoperation for human manual oversight.
-                if self.webxr is not None and not self.webxr.session:
-                    try:
-                        self.webxr.initiate_session(
-                            operator=self.default_operator, now=now
-                        )
-                    except Exception:  # noqa: BLE001 - teleop trigger must not mask the original error
-                        pass
-                return self._record(rpc_msg, decision, Action(
-                    requester=self.default_requester,
-                    tool="unknown",
-                    features=[],
-                    jurisdiction=self.manifest.jurisdiction,
-                    requester_operator=self.default_operator,
-                    purpose="failsecure_transition",
-                ), now)
-            # No fail-secure manager: re-raise (caller handles).
-            raise
+                try:
+                    decision = self.failsecure.handle_exception(exc, "cascade")
+                    # Trigger WebXR teleoperation for human manual oversight.
+                    if self.webxr is not None and not self.webxr.session:
+                        try:
+                            self.webxr.initiate_session(
+                                operator=self.default_operator, now=now
+                            )
+                        except Exception:  # noqa: BLE001 - teleop trigger must not mask the original error
+                            pass
+                    return self._record(rpc_msg, decision, Action(
+                        requester=self.default_requester,
+                        tool="unknown",
+                        features=[],
+                        jurisdiction=self.manifest.jurisdiction,
+                        requester_operator=self.default_operator,
+                        purpose="failsecure_transition",
+                    ), now)
+                except Exception:  # noqa: BLE001 - fall through to self-contained DENY
+                    pass
+            # No fail-secure manager (or it failed): still return an explicit
+            # internal_error DENY, never an allow and never a raw exception.
+            return self._internal_error_response(rpc_msg, now, exc)
 
     # ------------------------------------------------------------------
     def _intercept_inner(
@@ -1422,6 +1531,13 @@ class LokahiMCPGateway:
         )
         decision = merge_threshold_consent(decision, consent_result, self._hold)
 
+        # L6: an expired approval for this exact call is refused with a named
+        # reason instead of disappearing into the generic escalation. It still
+        # never counts toward quorum; the verdict is unchanged.
+        if decision.verdict != COMPLIANT and self._has_expired_approval(digest, now):
+            if "approval_expired" not in decision.reasons:
+                decision.reasons = [*decision.reasons, "approval_expired"]
+
         # Post-gate advisory composition (design doc section 2): content
         # findings tighten the merged verdict stricter-only, before the
         # learned decisions tier below reviews what is still compliant.
@@ -1519,6 +1635,22 @@ class LokahiMCPGateway:
             **payload,
             "approvals_sha256": hashlib.sha256(canonical(payload)).hexdigest(),
         }
+
+    def _has_expired_approval(self, digest: str, now: float) -> bool:
+        """True when the out-of-band store holds an expired approval for this call."""
+        try:
+            approvals = self.approval_store.load()
+        except Exception:  # noqa: BLE001 - an unreadable store cannot prove freshness
+            return False
+        for approval in approvals:
+            if not isinstance(approval, Approval) or approval.action_digest != digest:
+                continue
+            try:
+                if approval.expired(now):
+                    return True
+            except Exception:  # noqa: BLE001 - an unreadable expiry counts as expired
+                return True
+        return False
 
     def _approval_fingerprints(
         self, digest: str, consents: list[Consent], consent_result: Any
@@ -1947,21 +2079,42 @@ def main(argv: list[str] | None = None) -> int:
     if args.self_test or not args.manifest:
         return run_self_test()
 
-    def refuse(reason: str) -> int:
-        print(f"lokahi: refusing to start: {reason}", file=sys.stderr)
+    def refuse(reason: str, code: str | None = None) -> int:
+        resolved = code if code in lokahi_errors.ERRORS else lokahi_errors.code_for_reason(reason)
+        if resolved == lokahi_errors.POLICY_DENIED:
+            resolved = lokahi_errors.INVALID_MANIFEST
+        print(
+            f"lokahi: refusing to start: {reason} [error_code={resolved}]",
+            file=sys.stderr,
+        )
         return 2
 
     key = None
     try:
         if args.key_file:
-            signer = load_manifest_verifier(args.key_file)
+            try:
+                signer = load_manifest_verifier(args.key_file)
+            except (OSError, ValueError) as exc:
+                return refuse(str(exc), lokahi_errors.SIGNATURE_INVALID)
         elif os.environ.get("LOKAHI_MANIFEST_KEY"):
-            signer = _verifier_from_text(os.environ["LOKAHI_MANIFEST_KEY"])
+            try:
+                signer = _verifier_from_text(os.environ["LOKAHI_MANIFEST_KEY"])
+            except (OSError, ValueError) as exc:
+                return refuse(str(exc), lokahi_errors.SIGNATURE_INVALID)
         else:
-            return refuse("no manifest verification key (use --key-file or LOKAHI_MANIFEST_KEY)")
-        with open(args.manifest, encoding="utf-8") as f:
-            manifest = Manifest.from_dict(json.load(f))
-        approvers = load_approvers(args.approvers) if args.approvers else {}
+            return refuse(
+                "no manifest verification key (use --key-file or LOKAHI_MANIFEST_KEY)",
+                lokahi_errors.SIGNATURE_INVALID,
+            )
+        try:
+            with open(args.manifest, encoding="utf-8") as f:
+                manifest = Manifest.from_dict(json.load(f))
+        except (OSError, ValueError) as exc:
+            return refuse(str(exc), lokahi_errors.INVALID_MANIFEST)
+        try:
+            approvers = load_approvers(args.approvers) if args.approvers else {}
+        except (OSError, ValueError) as exc:
+            return refuse(str(exc), lokahi_errors.SIGNATURE_INVALID)
     except (OSError, ValueError) as exc:
         return refuse(str(exc))
 
@@ -1969,11 +2122,14 @@ def main(argv: list[str] | None = None) -> int:
     if problem is not None:
         return refuse(problem.reasons[0])
     if manifest.tools is None:
-        return refuse("manifest has no tools policy; every tool is denied without one")
+        return refuse(
+            "manifest has no tools policy; every tool is denied without one",
+            lokahi_errors.POLICY_UNAVAILABLE,
+        )
     try:
         validate_tool_policy(manifest.tools)
     except ValueError as exc:
-        return refuse(f"invalid tools policy: {exc}")
+        return refuse(f"invalid tools policy: {exc}", lokahi_errors.POLICY_UNAVAILABLE)
 
     try:
         decision_tier = _make_decision_tier(args.decisions)
@@ -2179,7 +2335,7 @@ def main(argv: list[str] | None = None) -> int:
     except GatewayConfigError as exc:
         # Includes a ledger file that cannot be rebuilt/verifies broken:
         # starting over it would reset budget state, so refuse (T-313).
-        return refuse(str(exc))
+        return refuse(str(exc), getattr(exc, "code", None))
     # FastMCP surface: the same operation set over stdio or Streamable HTTP.
     if args.mcp_surface == "fastmcp":
         try:

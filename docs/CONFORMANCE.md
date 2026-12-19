@@ -22,10 +22,11 @@ code, XACML field, SCITT field, receipt/ledger field, or fail-closed
 behaviour is a v2.
 
 This is separate from the older in-process probe in
-`tools/conformance.py` (the `lokahi-conformance` console script, 43
-checks): that probe is broader and tracks implementation detail. The
-versioned suite in `conformance/v1/` is the smaller, stable contract a
-compatible implementation must pass.
+`tools/conformance.py` (the `lokahi-conformance` console script, 51
+checks, including the L6 fail-closed fault-injection matrix documented in
+`docs/ERROR-TAXONOMY.md`): that probe is broader and tracks implementation
+detail. The versioned suite in `conformance/v1/` is the smaller, stable
+contract a compatible implementation must pass.
 
 ## Running the conformance suite
 
