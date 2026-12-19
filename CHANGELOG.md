@@ -6,6 +6,15 @@ Pilot-gap work (T-313/T-315); the tree carries no new version declaration.
 These entries remove no refusal: both changes only refuse more.
 
 ### Added
+- Verdict chain (L8): `tools/lokahi_verdict_chain.py` binds a tool call's
+  policy-engine decision hash into a signed hash-chained receipt envelope
+  and a verdict record anchored in a Merkle epoch checkpoint, with offline
+  `verify_chain` replay and named failure reasons for tampering at every
+  link (tool call/decision inputs, receipt, verdict, anchor, manifest) and
+  for missing links or keys. `replay_decision` re-evaluates the existing
+  engine from the tool call and manifest; `verify-chain` CLI and pinned
+  fixture under `tests/fixtures/verdict_chain/`; docs in
+  `docs/VERDICT_CHAIN.md`. Standard library only, no new dependency.
 - Generic SCITT verifier (T-174): `tools/lokahi_scitt_generic.py` verifies
   any issuer's Signed Statement -- our JSON COSE_Sign1 mirror, a DSSE
   envelope, or CBOR COSE_Sign1 -- against a caller-trusted key set,
