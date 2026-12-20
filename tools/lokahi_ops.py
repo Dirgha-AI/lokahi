@@ -105,6 +105,11 @@ class DecideResult:
     # T-252: bounded clamp obligations (limit/consumed/remaining dicts) a
     # rule emitted on a Permit. Empty on every legacy path.
     obligations: tuple[dict[str, Any], ...] = ()
+# L6: finite fail-closed taxonomy code for a non-permitting result. Empty
+    # on an allow/passthrough and derived from reasons when the surface did
+    # not already supply one.
+    error_code: str = ""
+    error_reason: str = ""
     # L2 explain trace fields (additive; empty when not requested/passthrough).
     rule_id: str = ""
     inputs: dict[str, Any] = field(default_factory=dict)
@@ -127,6 +132,13 @@ class DecideResult:
             "obligations",
             tuple(o.to_dict() for o in normalize_obligations(self.obligations)),
         )
+        if not self.allowed and self.verdict != PASSTHROUGH and not self.error_code:
+            from lokahi_errors import classify_reasons
+
+            code, human = classify_reasons(self.reasons)
+            object.__setattr__(self, "error_code", code)
+            if not self.error_reason:
+                object.__setattr__(self, "error_reason", human)
 
     def to_dict(self) -> dict[str, Any]:
         """The semantic result, safe to serialise for a non-JSON-RPC surface."""
@@ -140,6 +152,8 @@ class DecideResult:
             "ledger_hash": self.ledger_hash,
             "approval_status": self.approval_status,
             "obligations": [dict(o) for o in self.obligations],
+"error_code": self.error_code,
+            "error_reason": self.error_reason,
             "rule_id": self.rule_id,
             "inputs": dict(self.inputs),
             "trace": dict(self.trace) if isinstance(self.trace, dict) else None,
@@ -210,11 +224,20 @@ def tool_result(result: DecideResult) -> dict[str, Any]:
     # executed. Only present when a ToolExecutor is configured.
     execution = data.get("execution") if isinstance(data, dict) else None
     if isinstance(execution, dict) and execution.get("ok") is False:
+        from lokahi_errors import classify_reasons
+
         reason = str(execution.get("reason") or "execution_refused")
+        code, human = classify_reasons([reason])
+        meta = {
+            **data,
+            "error_code": code,
+            "error_reason": human,
+            "reason": reason,
+        } if isinstance(data, dict) else data
         return {
             "content": [{"type": "text", "text": f"LOKAHI_EXECUTION_REFUSED: {reason}"}],
             "isError": True,
-            "_meta": {"lokahi": data},
+            "_meta": {"lokahi": meta},
         }
     if result.allowed:
         digest = result.action_digest or ""
@@ -341,6 +364,9 @@ def decide(gateway: "LokahiMCPGateway", request: DecideRequest) -> DecideResult:
         outcome=str(data.get("outcome") or ""),
         # T-252: carry a clamp obligation the gateway/ledger recorded.
         obligations=data.get("obligations") or meta.get("obligations") or (),
+        # L6: carry the finite taxonomy code/reason when the gateway supplied one.
+        error_code=str(data.get("error_code") or ""),
+        error_reason=str(data.get("error_reason") or ""),
         rule_id=str(data.get("rule_id") or meta.get("rule_id") or ""),
         inputs=dict(data.get("inputs") or {}) if isinstance(data.get("inputs"), dict) else {},
         trace=dict(data["trace"]) if isinstance(data.get("trace"), dict) else None,

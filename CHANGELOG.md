@@ -6,6 +6,24 @@ Pilot-gap work (T-313/T-315); the tree carries no new version declaration.
 These entries remove no refusal: both changes only refuse more.
 
 ### Added
+- Fail-closed error taxonomy and MCP gateway conformance (L6):
+  `tools/lokahi_errors.py` defines a finite code set (`timeout`,
+  `malformed_call`, `unknown_rule`, `invalid_manifest`, `signature_invalid`,
+  `policy_unavailable`, `approval_expired`, `approval_required`,
+  `execution_failed`, `policy_denied`, `internal_error`) with a human reason
+  per code. Gateway refusals now carry `error_code`, `error_reason`, and
+  `reason` beside the unchanged legacy `reasons` (in error `data`, the error
+  envelope, and MCP `_meta.lokahi`); `lokahi_errors.py --json` emits the closed
+  taxonomy. Malformed JSON-RPC/call messages deny with `malformed_call:*`
+  instead of passing through; `evaluate_rules(..., known_rule_ids=...)` denies
+  unknown rule ids with `unknown_rule:<id>`; expired approvals add the named
+  `approval_expired` reason without counting; gateway cascade exceptions
+  always return an explicit `internal_error` DENY (fail-secure lock when
+  available, never a raw raise). `tools/conformance.py` gained the 8-check
+  fault-injection matrix (timeout, malformed calls, unknown rule, missing/wrong
+  signature, unavailable policy, expired manifest, engine exception, expired
+  approval) and `tests/test_fail_closed_taxonomy.py` covers the matrix plus
+  gateway/CLI JSON output. Documented in `docs/ERROR-TAXONOMY.md`.
 - Signed policy bundle lifecycle (L5): `tools/lokahi_policy_bundles.py` adds
   the `lokahi-policy-bundle/v1` format (bundle id/version, rules or manifest
   payload, JCS canonical SHA-256 digest, Ed25519 signature), a verifier that
