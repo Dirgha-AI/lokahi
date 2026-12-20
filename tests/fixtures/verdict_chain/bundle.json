@@ -1,0 +1,193 @@
+{
+  "anchor": {
+    "checkpoint_hash": "28c37b5c1042cde1b7687943b5e51490a2fe084e16a3888e53c6800f5f18610a",
+    "epoch": 0,
+    "format": "lokahi-epoch-checkpoint/1",
+    "head_verdict_hash": "7b41edbb3d1e98e2933a7b7ab6495c4447ed541a4d837e1a4aac7087d53c8b9d",
+    "issued_at": 1800000000,
+    "merkle_root": "377ea12d259b574900e07ad94e238a54c27b02d72002730f8c5d560985ed3e49",
+    "prev_checkpoint": "GENESIS",
+    "receipt_chain_head": "5896ef12b136d05e39717e9d9b678344658f03aeb28c79c583dd2865621b1412",
+    "signature": {
+      "alg": "hmac-sha256",
+      "value": "2ec3f5505e5aa0c25159f03a886638c24616428571a8d0cbd4e9d04fa2e61d37"
+    },
+    "tree_size": 1,
+    "verdicts_digest": "5b132b640be224585c28c8349aaeb95eabb1e783d42217d713db0f052e3b5156"
+  },
+  "decision": {
+    "action": {
+      "declared_by": null,
+      "exceptions_used": 0,
+      "features": [
+        "meter_id"
+      ],
+      "jurisdiction": "IN-DL",
+      "physical_params": null,
+      "population_affecting": false,
+      "purpose": "mcp:read_meter",
+      "requester": "agent:mcp-client",
+      "requester_operator": "org:local-operator",
+      "reversible": true,
+      "stores_in": [],
+      "tool": "read_meter"
+    },
+    "action_digest": "022b750473b65a41dbb47960f55f978a410e40a349d4b3e38b6ee44d09d0effb",
+    "consents": [],
+    "decision": {
+      "actuator_interlock": "pass",
+      "obligations": [],
+      "on_fail": "noop",
+      "outcome": "ALLOW",
+      "quorum_met": 0,
+      "quorum_required": 0,
+      "reasons": [
+        "within_manifest"
+      ],
+      "rule_ids": [
+        "within_manifest"
+      ],
+      "verdict": "compliant"
+    },
+    "decision_hash": "30e8c7471ff5f96a770923915d67a11f27c8428892bb32a9167df8ffe966a74d",
+    "format": "lokahi-decision-record/1",
+    "policy_digest": "4addd5d1e24cea025dc6b1d6def39709e2cec04517451d78cd431edddbe71fe8",
+    "require_bound_consent": true,
+    "round_nonce": "",
+    "timed_out": false,
+    "timestamp": 1800000000,
+    "tool_call_hash": "f94273ecac25e852214babc12062a2c48acd752e7872a4f3aa3257907b93cdd9"
+  },
+  "format": "lokahi-verdict-chain/1",
+  "manifest": {
+    "exceptions": {
+      "safety_critical": 2,
+      "window_hours": 24
+    },
+    "expires": "2030-01-01T00:00:00Z",
+    "forbidden_targets": [
+      "protest_history"
+    ],
+    "informational": [
+      "amount",
+      "meter_id"
+    ],
+    "jurisdiction": "IN-DL",
+    "node": "verdict-chain-node",
+    "residency": [
+      "IN"
+    ],
+    "signature": "37eee28c9b52183ec11ecc985f61b33aaf14105555de7f85dd20c020ff18cf16",
+    "steward": "did:web:verdict-chain.example/steward",
+    "tools": {
+      "charge_card": {
+        "args": {
+          "amount": "amount"
+        },
+        "class": "irreversible"
+      },
+      "read_meter": {
+        "args": {
+          "meter_id": "meter_id"
+        },
+        "class": "read"
+      }
+    }
+  },
+  "proof": {
+    "audit_path": [],
+    "leaf_hash": "377ea12d259b574900e07ad94e238a54c27b02d72002730f8c5d560985ed3e49",
+    "leaf_index": 0,
+    "tree_size": 1
+  },
+  "receipt": {
+    "hash": "5896ef12b136d05e39717e9d9b678344658f03aeb28c79c583dd2865621b1412",
+    "kind": "lokahi.decision",
+    "payload": {
+      "action": {
+        "declared_by": null,
+        "exceptions_used": 0,
+        "features": [
+          "meter_id"
+        ],
+        "jurisdiction": "IN-DL",
+        "physical_params": null,
+        "population_affecting": false,
+        "purpose": "mcp:read_meter",
+        "requester": "agent:mcp-client",
+        "requester_operator": "org:local-operator",
+        "reversible": true,
+        "stores_in": [],
+        "tool": "read_meter"
+      },
+      "action_digest": "022b750473b65a41dbb47960f55f978a410e40a349d4b3e38b6ee44d09d0effb",
+      "decision": {
+        "actuator_interlock": "pass",
+        "obligations": [],
+        "on_fail": "noop",
+        "outcome": "ALLOW",
+        "quorum_met": 0,
+        "quorum_required": 0,
+        "reasons": [
+          "within_manifest"
+        ],
+        "rule_ids": [
+          "within_manifest"
+        ],
+        "verdict": "compliant"
+      },
+      "decision_hash": "30e8c7471ff5f96a770923915d67a11f27c8428892bb32a9167df8ffe966a74d",
+      "policy_digest": "4addd5d1e24cea025dc6b1d6def39709e2cec04517451d78cd431edddbe71fe8",
+      "rule_ids": [
+        "within_manifest"
+      ],
+      "timestamp": 1800000000,
+      "tool_call_hash": "f94273ecac25e852214babc12062a2c48acd752e7872a4f3aa3257907b93cdd9"
+    },
+    "prev": "GENESIS",
+    "seq": 0,
+    "sig": {
+      "alg": "hmac-sha256",
+      "value": "f3a827e72658fe3db1417172b7cc14f97956b626dc89b5f97643c0a942029bbd"
+    },
+    "v": 1
+  },
+  "tool_call": {
+    "arguments": {
+      "meter_id": "M-105"
+    },
+    "declared_by": null,
+    "exceptions_used": 0,
+    "features": [
+      "meter_id"
+    ],
+    "format": "lokahi-tool-call/1",
+    "jurisdiction": "IN-DL",
+    "physical_params": null,
+    "population_affecting": false,
+    "purpose": "mcp:read_meter",
+    "requester": "agent:mcp-client",
+    "requester_operator": "org:local-operator",
+    "reversible": true,
+    "stores_in": [],
+    "tool": "read_meter"
+  },
+  "verdict": {
+    "action_digest": "022b750473b65a41dbb47960f55f978a410e40a349d4b3e38b6ee44d09d0effb",
+    "decision_hash": "30e8c7471ff5f96a770923915d67a11f27c8428892bb32a9167df8ffe966a74d",
+    "epoch": 0,
+    "format": "lokahi-verdict-record/1",
+    "on_fail": "noop",
+    "outcome": "ALLOW",
+    "policy_digest": "4addd5d1e24cea025dc6b1d6def39709e2cec04517451d78cd431edddbe71fe8",
+    "receipt_hash": "5896ef12b136d05e39717e9d9b678344658f03aeb28c79c583dd2865621b1412",
+    "rule_ids": [
+      "within_manifest"
+    ],
+    "seq": 0,
+    "timestamp": 1800000000,
+    "tool_call_hash": "f94273ecac25e852214babc12062a2c48acd752e7872a4f3aa3257907b93cdd9",
+    "verdict": "compliant",
+    "verdict_hash": "7b41edbb3d1e98e2933a7b7ab6495c4447ed541a4d837e1a4aac7087d53c8b9d"
+  }
+}
