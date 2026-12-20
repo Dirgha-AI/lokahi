@@ -202,6 +202,22 @@ python3 tools/conformance.py --http http://127.0.0.1:8787 --http-token local-dev
 
 All checks should pass. This suite is the compatibility contract.
 
+## 10. Decision log and explain traces
+
+Every ledger entry can be exported as one masked, hash-chained NDJSON line
+and verified offline:
+
+```bash
+python3 tools/mcp_stdio_proxy.py --manifest manifest.json --key-file manifest.key \
+  --ledger ledger.jsonl --decision-log-path decisions.ndjson
+python3 tools/verify_decision_log.py --log decisions.ndjson --ledger ledger.jsonl --json
+```
+
+Deny/escalate/indeterminate decisions return `rule_id`, `inputs` and a
+deterministic `trace` (levels `notes`, `fails`, `full`); request a level with
+`?explain=full` on HTTP or `explain=` in `lokahi_ops.DecideRequest`. See
+`docs/DECISION_LOG.md` and `docs/EXPLAIN.md` for the contracts and schemas.
+
 ## Where to go next
 
 - `docs/CONCEPTS.md` — the mental model in ten minutes.

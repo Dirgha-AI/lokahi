@@ -1,0 +1,85 @@
+{
+  "name": "R12.declaring_party_in_ring",
+  "trace": {
+    "decision": {
+      "actuator_interlock": "pass",
+      "obligations": [],
+      "on_fail": "filter",
+      "outcome": "FORBIDDEN",
+      "quorum_met": 0,
+      "quorum_required": 3,
+      "reasons": [
+        "declaring_party_in_ring"
+      ],
+      "verdict": "forbidden"
+    },
+    "inputs": {
+      "action": {
+        "declared_by": "op-decl",
+        "exceptions_used": 0,
+        "features": [
+          "meter_id"
+        ],
+        "jurisdiction": "IN-DL",
+        "physical_params": null,
+        "population_affecting": false,
+        "purpose": "",
+        "requester": "svc-req",
+        "requester_operator": "org-req",
+        "reversible": false,
+        "stores_in": [],
+        "tool": "read_meter"
+      },
+      "consents": [
+        {
+          "bound_action_digest": "c0f754d1d754d9dcb8ba4725cf159d37773f3436577e3a57b380e1e391479fb8",
+          "decision": "yes",
+          "node": "other-node",
+          "operator": "op-decl"
+        }
+      ],
+      "ledger_exceptions_used": null,
+      "manifest": {
+        "consent_threshold": null,
+        "exceptions": {
+          "safety_critical": 10,
+          "window_hours": 24
+        },
+        "expires": "2030-01-01T00:00:00Z",
+        "forbidden_targets": [
+          "protest_history"
+        ],
+        "informational": [
+          "meter_id"
+        ],
+        "jurisdiction": "IN-DL",
+        "node": "explain-node",
+        "physical_envelope": null,
+        "residency": [
+          "IN-DL"
+        ],
+        "sequence": null,
+        "tools_digest": ""
+      },
+      "now": 1800000000.0,
+      "round_nonce": "",
+      "timed_out": false
+    },
+    "inputs_digest": "dce2867c387395425c4e0865aa5316177b4db4196fa334766a356eea5aba073c",
+    "inputs_masked": false,
+    "level": "fails",
+    "rule_id": "R12.declaring_party_in_ring",
+    "steps": [
+      {
+        "index": 13,
+        "note": "declaring party submitted a vote",
+        "reason": "declaring_party_in_ring",
+        "rule_id": "R12.declaring_party_in_ring",
+        "status": "fail"
+      }
+    ],
+    "trace_hash": "465dc7429e6585aecf6a4a7e9e9d19a0f9a906dd1959d7dddaeb32978e1188f0",
+    "trace_id": "sha256:70c08c616dc7fbdc2bafd01b834134f2561c4b79c63f2ee57b11ebc680535d8c",
+    "v": 1
+  }
+}

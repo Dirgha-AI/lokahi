@@ -1,0 +1,80 @@
+{
+  "name": "R7.residency_violation",
+  "trace": {
+    "decision": {
+      "actuator_interlock": "pass",
+      "obligations": [],
+      "on_fail": "filter",
+      "outcome": "FORBIDDEN",
+      "quorum_met": 0,
+      "quorum_required": 0,
+      "reasons": [
+        "residency_violation:US"
+      ],
+      "verdict": "forbidden"
+    },
+    "inputs": {
+      "action": {
+        "declared_by": null,
+        "exceptions_used": 0,
+        "features": [
+          "meter_id"
+        ],
+        "jurisdiction": "IN-DL",
+        "physical_params": null,
+        "population_affecting": false,
+        "purpose": "",
+        "requester": "svc-req",
+        "requester_operator": "org-req",
+        "reversible": true,
+        "stores_in": [
+          "US"
+        ],
+        "tool": "read_meter"
+      },
+      "consents": [],
+      "ledger_exceptions_used": null,
+      "manifest": {
+        "consent_threshold": null,
+        "exceptions": {
+          "safety_critical": 10,
+          "window_hours": 24
+        },
+        "expires": "2030-01-01T00:00:00Z",
+        "forbidden_targets": [
+          "protest_history"
+        ],
+        "informational": [
+          "meter_id"
+        ],
+        "jurisdiction": "IN-DL",
+        "node": "explain-node",
+        "physical_envelope": null,
+        "residency": [
+          "IN-DL"
+        ],
+        "sequence": null,
+        "tools_digest": ""
+      },
+      "now": 1800000000.0,
+      "round_nonce": "",
+      "timed_out": false
+    },
+    "inputs_digest": "37d5baaac1ae13f73f849447169b9682aae02ded8cd28acd7c9603b5de3b9507",
+    "inputs_masked": false,
+    "level": "fails",
+    "rule_id": "R7.residency_violation",
+    "steps": [
+      {
+        "index": 7,
+        "note": "storage outside residency",
+        "reason": "residency_violation:US",
+        "rule_id": "R7.residency_violation",
+        "status": "fail"
+      }
+    ],
+    "trace_hash": "a3c00301b9f633e90a3868b2a218969756be3ca6602291eb673382dab29196e3",
+    "trace_id": "sha256:51dabe4538ad324cf7caf9516c7ca32ae784760ac76a73d9f9103e08dd5df05a",
+    "v": 1
+  }
+}

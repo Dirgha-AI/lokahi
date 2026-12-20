@@ -1,0 +1,85 @@
+{
+  "name": "R15.quorum",
+  "trace": {
+    "decision": {
+      "actuator_interlock": "pass",
+      "obligations": [],
+      "on_fail": "exception",
+      "outcome": "REFUSED",
+      "quorum_met": 1,
+      "quorum_required": 3,
+      "reasons": [
+        "insufficient_disjoint_consent"
+      ],
+      "verdict": "escalate"
+    },
+    "inputs": {
+      "action": {
+        "declared_by": null,
+        "exceptions_used": 0,
+        "features": [
+          "meter_id"
+        ],
+        "jurisdiction": "IN-DL",
+        "physical_params": null,
+        "population_affecting": false,
+        "purpose": "",
+        "requester": "svc-req",
+        "requester_operator": "org-req",
+        "reversible": false,
+        "stores_in": [],
+        "tool": "read_meter"
+      },
+      "consents": [
+        {
+          "bound_action_digest": "45d1cb463c68d9bbfc9cd085b9431b58a29f8777c81dbad94b78eca451a93ba6",
+          "decision": "yes",
+          "node": "node-1",
+          "operator": "op-1"
+        }
+      ],
+      "ledger_exceptions_used": null,
+      "manifest": {
+        "consent_threshold": null,
+        "exceptions": {
+          "safety_critical": 10,
+          "window_hours": 24
+        },
+        "expires": "2030-01-01T00:00:00Z",
+        "forbidden_targets": [
+          "protest_history"
+        ],
+        "informational": [
+          "meter_id"
+        ],
+        "jurisdiction": "IN-DL",
+        "node": "explain-node",
+        "physical_envelope": null,
+        "residency": [
+          "IN-DL"
+        ],
+        "sequence": null,
+        "tools_digest": ""
+      },
+      "now": 1800000000.0,
+      "round_nonce": "",
+      "timed_out": false
+    },
+    "inputs_digest": "14f6538c19009f069dd0615ec9a1c07d1b7a3594347f74e1c48104fc1bc43216",
+    "inputs_masked": false,
+    "level": "fails",
+    "rule_id": "R15.quorum",
+    "steps": [
+      {
+        "index": 15,
+        "note": "fewer distinct yes operators than quorum",
+        "reason": "insufficient_disjoint_consent",
+        "rule_id": "R15.quorum",
+        "status": "fail"
+      }
+    ],
+    "trace_hash": "f47ff78c8288e974bfc6e6c95292d348bae6287ff1b9f14d3c7ec854c76fa134",
+    "trace_id": "sha256:f26d623f6afe66499396e8570eb876821b8b04ef92cac0944358feadf5b88380",
+    "v": 1
+  }
+}
