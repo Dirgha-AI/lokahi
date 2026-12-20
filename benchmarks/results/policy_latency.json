@@ -1,0 +1,54 @@
+{
+  "bench_version": "1.0.0",
+  "commit": "3f4711d1f61d52612c2353c288856979a3830a2c",
+  "date": "2026-12-19",
+  "external_adapter": {
+    "label": "external engine adapter (not bundled, not run here)",
+    "reason": "no external engine adapter configured; nothing bundled",
+    "stats": null,
+    "status": "not_run"
+  },
+  "format": "lokahi-policy-latency/1",
+  "gate": {
+    "clock": "process_cpu_time",
+    "measured_ms": 0.17148,
+    "metric": "p99_ms",
+    "passed": true,
+    "threshold_ms": 5.0,
+    "wall_p99_ms": 8.72635
+  },
+  "generated_at": "2026-12-19T20:34:29Z",
+  "latency_ms": {
+    "count": 20000,
+    "max_ms": 0.443868,
+    "mean_ms": 0.024831,
+    "min_ms": 0.00222,
+    "p50_ms": 0.0117,
+    "p95_ms": 0.090764,
+    "p999_ms": 0.27299,
+    "p99_ms": 0.17148
+  },
+  "method": "In-process timing of direct decision-engine calls over a deterministic workload: golden policy cases from conformance/v1/cases plus seeded randomized rule sets. Manifests, actions, consent bindings and rule sets are built before timing; no gateway, network or disk I/O is inside the timed loop. The p99 gate uses process CPU time per call (stable on a shared host); wall-clock samples are reported alongside and include scheduler preemption.",
+  "platform": "Linux x86_64",
+  "python_version": "3.12.3",
+  "reproduce": "python benchmarks/policy_latency_bench.py --json",
+  "wall_clock_ms": {
+    "count": 20000,
+    "max_ms": 43.772407,
+    "mean_ms": 0.221793,
+    "min_ms": 0.00233,
+    "p50_ms": 0.01199,
+    "p95_ms": 0.113238,
+    "p999_ms": 18.19345,
+    "p99_ms": 8.72635
+  },
+  "workload": {
+    "corpus_sha256": "44b2e07b428d99b99568b8eb93465a7bfa6d105df77f3099be8a1f8cd695ce2e",
+    "golden_cases": 23,
+    "iterations": 20000,
+    "random_seed": 20261219,
+    "randomized_rule_sets": 32,
+    "total_items": 55,
+    "warmup": 1000
+  }
+}

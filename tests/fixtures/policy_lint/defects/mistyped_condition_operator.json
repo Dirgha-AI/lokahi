@@ -1,0 +1,15 @@
+{
+  "rules": [
+    {
+      "id": "bad-operator",
+      "effect": "allow",
+      "conditions": [
+        {
+          "operand": "role",
+          "operator": "~=",
+          "value": "x"
+        }
+      ]
+    }
+  ]
+}

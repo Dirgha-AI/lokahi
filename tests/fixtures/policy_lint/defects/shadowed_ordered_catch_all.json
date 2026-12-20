@@ -1,0 +1,16 @@
+{
+  "rules": [
+    {
+      "id": "catch-all-allow",
+      "effect": "allow",
+      "conditions": {}
+    },
+    {
+      "id": "later-deny",
+      "effect": "deny",
+      "conditions": {
+        "action": "delete_all"
+      }
+    }
+  ]
+}

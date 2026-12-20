@@ -1,0 +1,26 @@
+{
+  "format": "lokahi-rule-ir/1",
+  "actions": [
+    "read_meter"
+  ],
+  "rules": [
+    {
+      "id": "delete-all",
+      "verdict": "ALLOW",
+      "effect": "ALLOW",
+      "principal": {
+        "operator": "any",
+        "value": null
+      },
+      "action": {
+        "operator": "==",
+        "value": "Action::delete_all"
+      },
+      "resource": {
+        "operator": "any",
+        "value": null
+      },
+      "conditions": []
+    }
+  ]
+}

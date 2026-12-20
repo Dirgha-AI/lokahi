@@ -1,0 +1,19 @@
+{
+  "node": "lint-manifest",
+  "informational": [
+    "meter_id"
+  ],
+  "forbidden_targets": [],
+  "residency": [
+    "IN"
+  ],
+  "tools": {
+    "actuate_valve": {
+      "class": "write",
+      "physical": true,
+      "args": {
+        "meter_id": "meter_id"
+      }
+    }
+  }
+}

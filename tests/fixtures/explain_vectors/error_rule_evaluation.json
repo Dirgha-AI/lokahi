@@ -1,0 +1,36 @@
+{
+  "name": "error_rule_evaluation",
+  "trace": {
+    "decision": {
+      "actuator_interlock": "pass",
+      "obligations": [],
+      "on_fail": "exception",
+      "outcome": "REFUSED",
+      "quorum_met": 0,
+      "quorum_required": 0,
+      "reasons": [
+        "indeterminate:rule_error:boom:ZeroDivisionError"
+      ],
+      "verdict": "indeterminate"
+    },
+    "inputs": {
+      "attributes": {}
+    },
+    "inputs_digest": "45beb2c084b5532fbfd873bedf7a1a3a6e14b205c310a19af29817d1788ccf24",
+    "inputs_masked": false,
+    "level": "fails",
+    "rule_id": "rule:boom",
+    "steps": [
+      {
+        "index": 0,
+        "note": "rule condition or attribute error",
+        "reason": "indeterminate:rule_error:boom:ZeroDivisionError",
+        "rule_id": "rule:boom",
+        "status": "error"
+      }
+    ],
+    "trace_hash": "037134fa616c7cd7c5d1629770b6d32dde238e25ed23f229de028fc647f32fc8",
+    "trace_id": "sha256:3c91254c5e318f7d253cbacdc0bf92e6c3a47fb2e0e25c565e3aed1c5856b277",
+    "v": 1
+  }
+}
