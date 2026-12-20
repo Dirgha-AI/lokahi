@@ -1,0 +1,78 @@
+{
+  "name": "R5.feature_out_of_manifest",
+  "trace": {
+    "decision": {
+      "actuator_interlock": "pass",
+      "obligations": [],
+      "on_fail": "filter",
+      "outcome": "FORBIDDEN",
+      "quorum_met": 0,
+      "quorum_required": 0,
+      "reasons": [
+        "feature_out_of_manifest:unknown_feature"
+      ],
+      "verdict": "forbidden"
+    },
+    "inputs": {
+      "action": {
+        "declared_by": null,
+        "exceptions_used": 0,
+        "features": [
+          "unknown_feature"
+        ],
+        "jurisdiction": "IN-DL",
+        "physical_params": null,
+        "population_affecting": false,
+        "purpose": "",
+        "requester": "svc-req",
+        "requester_operator": "org-req",
+        "reversible": true,
+        "stores_in": [],
+        "tool": "read_meter"
+      },
+      "consents": [],
+      "ledger_exceptions_used": null,
+      "manifest": {
+        "consent_threshold": null,
+        "exceptions": {
+          "safety_critical": 10,
+          "window_hours": 24
+        },
+        "expires": "2030-01-01T00:00:00Z",
+        "forbidden_targets": [
+          "protest_history"
+        ],
+        "informational": [
+          "meter_id"
+        ],
+        "jurisdiction": "IN-DL",
+        "node": "explain-node",
+        "physical_envelope": null,
+        "residency": [
+          "IN-DL"
+        ],
+        "sequence": null,
+        "tools_digest": ""
+      },
+      "now": 1800000000.0,
+      "round_nonce": "",
+      "timed_out": false
+    },
+    "inputs_digest": "03eb9b8d3e1ae351b4cda536dff2d6ea76019bf7666bfc35cce1ccb01dd53be0",
+    "inputs_masked": false,
+    "level": "fails",
+    "rule_id": "R5.feature_out_of_manifest",
+    "steps": [
+      {
+        "index": 4,
+        "note": "requested feature not in manifest",
+        "reason": "feature_out_of_manifest:unknown_feature",
+        "rule_id": "R5.feature_out_of_manifest",
+        "status": "fail"
+      }
+    ],
+    "trace_hash": "13f546ce6663aa6b3d51b03d4604cd098d170935005e554191b57ce5d5af1a65",
+    "trace_id": "sha256:3cab3fa9c4f6f1e27571b5d62b73b54083997600e53858993c5e58d2701caf9a",
+    "v": 1
+  }
+}

@@ -1,0 +1,78 @@
+{
+  "format": "lokahi-rule-ir/1",
+  "schema": {
+    "format": "lokahi-policy-schema/1",
+    "namespaces": {
+      "context": {
+        "attributes": {
+          "meter_id": {
+            "type": "string",
+            "required": true
+          },
+          "emergency": {
+            "type": "bool",
+            "required": true
+          }
+        }
+      }
+    }
+  },
+  "rules": [
+    {
+      "id": "allow-read",
+      "verdict": "ALLOW",
+      "effect": "ALLOW",
+      "principal": {
+        "operator": "any",
+        "value": null
+      },
+      "action": {
+        "operator": "==",
+        "value": "Action::read_meter"
+      },
+      "resource": {
+        "operator": "any",
+        "value": null
+      },
+      "conditions": [
+        {
+          "operand": "context.meter_id",
+          "operator": "==",
+          "value": "M-104",
+          "negated": false
+        },
+        {
+          "operand": "context.emergency",
+          "operator": "==",
+          "value": false,
+          "negated": false
+        }
+      ]
+    },
+    {
+      "id": "deny-cutoff",
+      "verdict": "REFUSE",
+      "effect": "REFUSE",
+      "principal": {
+        "operator": "any",
+        "value": null
+      },
+      "action": {
+        "operator": "==",
+        "value": "Action::cutoff_water_valve"
+      },
+      "resource": {
+        "operator": "any",
+        "value": null
+      },
+      "conditions": [
+        {
+          "operand": "context.meter_id",
+          "operator": "==",
+          "value": "M-104",
+          "negated": false
+        }
+      ]
+    }
+  ]
+}

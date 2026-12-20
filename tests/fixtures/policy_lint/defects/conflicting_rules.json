@@ -1,0 +1,55 @@
+{
+  "format": "lokahi-rule-ir/1",
+  "rules": [
+    {
+      "id": "allow-prod",
+      "verdict": "ALLOW",
+      "effect": "ALLOW",
+      "principal": {
+        "operator": "any",
+        "value": null
+      },
+      "action": {
+        "operator": "==",
+        "value": "Action::read_meter"
+      },
+      "resource": {
+        "operator": "any",
+        "value": null
+      },
+      "conditions": [
+        {
+          "operand": "context.env",
+          "operator": "==",
+          "value": "prod",
+          "negated": false
+        }
+      ]
+    },
+    {
+      "id": "deny-guest",
+      "verdict": "REFUSE",
+      "effect": "REFUSE",
+      "principal": {
+        "operator": "any",
+        "value": null
+      },
+      "action": {
+        "operator": "==",
+        "value": "Action::read_meter"
+      },
+      "resource": {
+        "operator": "any",
+        "value": null
+      },
+      "conditions": [
+        {
+          "operand": "context.role",
+          "operator": "==",
+          "value": "guest",
+          "negated": false
+        }
+      ]
+    }
+  ]
+}

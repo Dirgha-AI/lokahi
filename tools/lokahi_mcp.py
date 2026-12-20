@@ -133,6 +133,7 @@ def build_server(gateway, name: str = "lokahi") -> FastMCP:
         arguments: Optional[dict[str, Any]] = None,
         consumer: Optional[str] = None,
         now: Optional[float] = None,
+        explain: Optional[str] = "none",
     ) -> ToolResult:
         """Evaluate one tool call against the signed policy."""
         _ensure_open(gateway, "decide")
@@ -143,6 +144,7 @@ def build_server(gateway, name: str = "lokahi") -> FastMCP:
                 arguments=arguments or {},
                 consumer=consumer,
                 now=now,
+                explain=explain or "none",
             ),
         )
         wire = ops.tool_result(result)

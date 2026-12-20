@@ -155,6 +155,8 @@ def merge_threshold_consent(
             consent_result.quorum_required,
             consent_result.quorum_met,
             actuator_interlock="pass" if verdict == COMPLIANT else hold_mode,
+            rule_id="G.threshold_consent",
+            inputs=decision.inputs,
         )
 
     engine_is_consent_only = set(decision.reasons) <= _CONSENT_ONLY_REASONS
@@ -187,6 +189,9 @@ def merge_threshold_consent(
             consent_result.quorum_required,
             consent_result.quorum_met,
             actuator_interlock="pass",
+            rule_id=decision.rule_id or "R15.quorum",
+            inputs=decision.inputs,
+            steps=decision.steps,
         )
     return decision
 
@@ -451,6 +456,10 @@ class LokahiMCPGateway:
         tool_executor: Any = None,
         ledger_signer: Any = None,
         rearm_verifier: Any = None,
+        decision_logger: Any = None,
+        decision_log_sink: Any = None,
+        decision_log_path: str | None = None,
+        decision_log_mask_keys: Any = None,
     ) -> None:
         if signer is None:
             raise GatewayConfigError("a manifest verification key is required; refusing to start without one")
@@ -610,6 +619,73 @@ class LokahiMCPGateway:
                 ) from exc
         else:
             self.ledger = Ledger()
+        # L1 decision-log handoff: one configured logger emits exactly one
+        # masked, hash-chained NDJSON line per sealed ledger entry. The
+        # ledger on_append hook is the single choke point, so gateway,
+        # AuthZEN, fail-secure and relay appends are all covered.
+        self.decision_logger = None
+        self.decision_log_handoff = None
+        self.decision_log_failures = 0
+        self._log_context_tls = threading.local()
+        _sources = [
+            name for name, value in (
+                ("decision_logger", decision_logger),
+                ("decision_log_sink", decision_log_sink),
+                ("decision_log_path", decision_log_path),
+            ) if value is not None
+        ]
+        if len(_sources) > 1:
+            raise GatewayConfigError(
+                "decision log: configure exactly one of decision_logger, "
+                "decision_log_sink, decision_log_path"
+            )
+        if decision_log_mask_keys is not None and not _sources:
+            raise GatewayConfigError(
+                "decision_log_mask_keys requires a configured decision log sink"
+            )
+        if decision_log_mask_keys is not None and decision_logger is not None:
+            raise GatewayConfigError(
+                "decision_log_mask_keys cannot be combined with a prebuilt decision_logger"
+            )
+        if decision_logger is not None or decision_log_sink is not None or decision_log_path is not None:
+            try:
+                import lokahi_decision_log as _dl
+                import lokahi_decision_log_handoff as _dlh
+                if decision_logger is not None:
+                    if not callable(getattr(decision_logger, "emit", None)):
+                        raise GatewayConfigError("decision_logger must provide emit(entry)")
+                    _resolved_logger = decision_logger
+                else:
+                    _sink = decision_log_sink
+                    if decision_log_path is not None:
+                        _sink = _dl.ChainedFileSink(decision_log_path)
+                    _resolved_logger = _dl.DecisionLogger(
+                        _sink, mask_keys=decision_log_mask_keys,
+                    )
+            except GatewayConfigError:
+                raise
+            except Exception as exc:  # noqa: BLE001
+                raise GatewayConfigError(f"decision log configuration refused: {exc}") from exc
+            self.decision_logger = _resolved_logger
+            _handoff = _dlh.DecisionLogHandoff(_resolved_logger, self.ledger)
+
+            def _on_append(entry: dict[str, Any], _handoff=_handoff) -> None:
+                details = getattr(self._log_context_tls, "value", None)
+                ok = _handoff.emit_entry(entry, details=details if isinstance(details, dict) else None)
+                if not ok:
+                    self.decision_log_failures += 1
+
+            _previous = self.ledger.on_append
+            if _previous is not None and _previous is not _on_append:
+                def _combined(entry: dict[str, Any], _a=_previous, _b=_on_append) -> None:
+                    try:
+                        _a(entry)
+                    finally:
+                        _b(entry)
+                self.ledger.on_append = _combined
+            else:
+                self.ledger.on_append = _on_append
+            self.decision_log_handoff = _handoff
         # Opt-in Ed25519 ledger signing (see the LOKAHI_LEDGER_SIGN_KEY note
         # above): an explicit `ledger_signer=` pins the key (mirroring the
         # content-classifier overrides), else the env var is read once, at
@@ -849,10 +925,45 @@ class LokahiMCPGateway:
         # anything not listed is silently dropped from the entry.
         # L-05: `approval_window_closes` is likewise allowlisted so the
         # absolute window close is ledgered for restart rehydration.
+        # L2: finalize explain trace/inputs before sealing the ledger entry so
+        # rule_id and trace digest can ride in the entry (and decision log).
+        try:
+            from lokahi_explain import build_inputs as _build_inputs
+            if decision.inputs is None:
+                decision.inputs = _build_inputs(
+                    self.manifest, action, (), now=now,
+                )
+            if decision.trace is None and decision.verdict != COMPLIANT:
+                decision.trace = decision.to_explain("fails")
+            if not decision.rule_id and isinstance(decision.trace, dict):
+                decision.rule_id = str(decision.trace.get("rule_id", "") or "")
+        except Exception:  # noqa: BLE001 - explain metadata must never change a decision
+            pass
         for key in ("action_digest", "sequence", "approval_fingerprints", "content_classifier", "approval_window_closes", "layerA"):
             if extra.get(key) is not None:
                 evidence_extra[key] = extra[key]
-        entry = self.ledger.append(decision, action, self.manifest, ts=now, extra=evidence_extra)
+        if isinstance(decision.trace, dict):
+            if decision.rule_id:
+                evidence_extra["rule_id"] = decision.rule_id
+            if decision.trace.get("trace_id"):
+                evidence_extra["explain_trace_digest"] = decision.trace["trace_id"]
+        # Transport/log enrichment (never persisted): request arguments and
+        # AuthZEN context/resource reach the decision logger through this
+        # thread-local context so ledger entries stay argument-free.
+        _params = rpc_msg.get("params") if isinstance(rpc_msg, dict) else None
+        _params = _params if isinstance(_params, dict) else {}
+        _details: dict[str, Any] = {}
+        if isinstance(_params.get("arguments"), dict):
+            _details["arguments"] = _params.get("arguments")
+        _ctx = getattr(self._log_context_tls, "value", None)
+        if isinstance(_ctx, dict):
+            _details.update(_ctx)
+        _prev_details = getattr(self._log_context_tls, "value", None)
+        self._log_context_tls.value = _details if _details else None
+        try:
+            entry = self.ledger.append(decision, action, self.manifest, ts=now, extra=evidence_extra)
+        finally:
+            self._log_context_tls.value = _prev_details
         if self.ledger_path:
             append_ledger_line(self.ledger_path, entry)
         data: dict[str, Any] = {
@@ -868,6 +979,10 @@ class LokahiMCPGateway:
             "ledger_seq": entry["seq"],
             "ledger_hash": entry["hash"],
         }
+        if isinstance(decision.trace, dict):
+            data["rule_id"] = decision.rule_id or ""
+            data["inputs"] = decision.inputs if isinstance(decision.inputs, dict) else {}
+            data["trace"] = decision.trace
         if extra:
             data.update(extra)
         # Protocol extension for clients that can pause and resume a tool call.
@@ -891,6 +1006,9 @@ class LokahiMCPGateway:
             "approval_status": approval_status,
             "action_digest": str((extra or {}).get("action_digest", "")),
         }
+        if isinstance(decision.trace, dict) and decision.trace.get("trace_id"):
+            meta["trace_digest"] = str(decision.trace["trace_id"])
+            meta["rule_id"] = decision.rule_id
         closes = (extra or {}).get("approval_window_closes")
         if closes is not None:
             meta["approval_window_closes"] = closes
@@ -955,8 +1073,13 @@ class LokahiMCPGateway:
             },
         }
 
-    def _deny(self, rpc_msg: dict[str, Any], action: Action, now: float, reasons: list[str]) -> dict[str, Any]:
-        return self._record(rpc_msg, Decision(FORBIDDEN, reasons, actuator_interlock=self._hold), action, now)
+    def _deny(self, rpc_msg: dict[str, Any], action: Action, now: float, reasons: list[str],
+              *, rule_id: str = "rule:unspecified") -> dict[str, Any]:
+        return self._record(
+            rpc_msg,
+            Decision(FORBIDDEN, reasons, actuator_interlock=self._hold, rule_id=rule_id),
+            action, now,
+        )
 
     # ------------------------------------------------------------------
     def intercept(
@@ -964,6 +1087,7 @@ class LokahiMCPGateway:
         rpc_msg: dict[str, Any],
         now: float | None = None,
         consumer: str | None = None,
+        explain: str = "none",
     ) -> dict[str, Any]:
         """Decide one JSON-RPC 2.0 request. Non-`tools/call` methods pass through.
 
@@ -979,10 +1103,11 @@ class LokahiMCPGateway:
         now = now if now is not None else time.time()
 
         try:
-            return self._intercept_inner(rpc_msg, now, consumer)
+            return self._intercept_inner(rpc_msg, now, consumer, explain)
         except Exception as exc:  # noqa: BLE001 - fail closed on any cascade exception
             if self.failsecure is not None:
                 decision = self.failsecure.handle_exception(exc, "cascade")
+                decision.rule_id = "G.failsecure"
                 # Trigger WebXR teleoperation for human manual oversight.
                 if self.webxr is not None and not self.webxr.session:
                     try:
@@ -1004,7 +1129,8 @@ class LokahiMCPGateway:
 
     # ------------------------------------------------------------------
     def _intercept_inner(
-        self, rpc_msg: dict[str, Any], now: float, consumer: str | None = None
+        self, rpc_msg: dict[str, Any], now: float, consumer: str | None = None,
+        explain: str = "none",
     ) -> dict[str, Any]:
         """Inner intercept logic: all cascade layers. May raise on failure."""
         params = rpc_msg.get("params")
@@ -1034,6 +1160,7 @@ class LokahiMCPGateway:
                     FORBIDDEN,
                     [f"secure_state_active:{self.failsecure.state.reason or 'locked'}"],
                     actuator_interlock="safe_mechanical_hold",
+                    rule_id="G.failsecure",
                 ),
                 base,
                 now,
@@ -1048,7 +1175,7 @@ class LokahiMCPGateway:
         if self.kill_switch is not None:
             ks_reason = self.kill_switch.reason_for((consumer, requester), tool_name)
             if ks_reason is not None:
-                return self._deny(rpc_msg, base, now, [ks_reason])
+                return self._deny(rpc_msg, base, now, [ks_reason], rule_id="G.killswitch")
 
         # ------------------------------------------------------------------
         # Per-consumer tool ACL: the manifest says what a tool is, the ACL says
@@ -1060,11 +1187,12 @@ class LokahiMCPGateway:
                     consumer or self.default_requester, tool_name
                 )
                 if not allowed:
-                    return self._deny(rpc_msg, base, now, [reason])
+                    return self._deny(rpc_msg, base, now, [reason], rule_id="G.tool_acl")
             elif not self.tool_acl.allows(consumer or self.default_requester, tool_name):
                 return self._deny(
                     rpc_msg, base, now,
                     [f"tool_acl_denied:{consumer or self.default_requester}:{tool_name}"],
+                    rule_id="G.tool_acl",
                 )
 
         # ------------------------------------------------------------------
@@ -1080,17 +1208,18 @@ class LokahiMCPGateway:
                         FORBIDDEN,
                         [f"tool_policy_drift:{e.tool}" for e in self._pin_events],
                         actuator_interlock="safe_mechanical_hold",
+                        rule_id="G.tool_pinning",
                     ),
                     base,
                     now,
                 )
             if tool_name not in self.tool_pins.get("tools", {}):
-                return self._deny(rpc_msg, base, now, [f"tool_not_pinned:{tool_name}"])
+                return self._deny(rpc_msg, base, now, [f"tool_not_pinned:{tool_name}"], rule_id="G.tool_pinning")
 
         # Malformed payloads are refused before any layer sees them, so Layer 1
         # and the final decision always evaluate the same bytes.
         if not isinstance(arguments, dict):
-            return self._deny(rpc_msg, base, now, ["malformed_arguments"])
+            return self._deny(rpc_msg, base, now, ["malformed_arguments"], rule_id="G.malformed_arguments")
 
         # ------------------------------------------------------------------
         # Layer 1: WASM deterministic pre-flight (sub-millisecond budget).
@@ -1119,6 +1248,7 @@ class LokahiMCPGateway:
                         FORBIDDEN,
                         ["layer1_preflight:" + r for r in layer1_verdict.reasons],
                         actuator_interlock=self._hold,
+                        rule_id="G.layer1_preflight",
                     ),
                     base,
                     now,
@@ -1131,6 +1261,7 @@ class LokahiMCPGateway:
                     FORBIDDEN,
                     ["layer1_preflight_unavailable"],
                     actuator_interlock=self._hold,
+                    rule_id="G.layer1_preflight",
                 ),
                 base,
                 now,
@@ -1143,15 +1274,15 @@ class LokahiMCPGateway:
 
         # The agent may not send its own approvals, timeouts or facts.
         if CONTROL_METADATA_KEY in params or CONTROL_METADATA_KEY in arguments:
-            return self._deny(rpc_msg, base, now, ["agent_supplied_control_metadata"])
+            return self._deny(rpc_msg, base, now, ["agent_supplied_control_metadata"], rule_id="G.control_metadata")
 
         if self._policy_error:
-            return self._deny(rpc_msg, base, now, [self._policy_error])
+            return self._deny(rpc_msg, base, now, [self._policy_error], rule_id="G.policy_error")
         if self._sequence_error:
-            return self._deny(rpc_msg, base, now, [f"invalid_sequence_policy:{self._sequence_error}"])
+            return self._deny(rpc_msg, base, now, [f"invalid_sequence_policy:{self._sequence_error}"], rule_id="G.sequence_error")
         policy = self.manifest.tools.get(tool_name)
         if policy is None:
-            return self._deny(rpc_msg, base, now, [f"tool_not_in_manifest:{tool_name}"])
+            return self._deny(rpc_msg, base, now, [f"tool_not_in_manifest:{tool_name}"], rule_id="G.tool_not_in_manifest")
 
         allowed_args = policy["args"]
         unknown = sorted(a for a in arguments if a not in allowed_args)
@@ -1159,7 +1290,7 @@ class LokahiMCPGateway:
             barred = set(self.manifest.forbidden_targets)
             reasons = [f"forbidden_target:{a}" for a in unknown if a in barred]
             reasons += [f"argument_out_of_policy:{a}" for a in unknown if a not in barred]
-            return self._deny(rpc_msg, base, now, reasons)
+            return self._deny(rpc_msg, base, now, reasons, rule_id="G.argument_policy")
 
         features = sorted({allowed_args[a] for a in arguments if allowed_args[a]})
         physical_params = None
@@ -1205,6 +1336,7 @@ class LokahiMCPGateway:
                         FORBIDDEN,
                         list(temporal.reasons),
                         actuator_interlock=self._hold,
+                        rule_id="G.sequence_budget",
                     ),
                     action,
                     now,
@@ -1253,6 +1385,7 @@ class LokahiMCPGateway:
                         FORBIDDEN,
                         ["content_classifier_invalid_mode"],
                         actuator_interlock=self._hold,
+                        rule_id="G.content_classifier",
                     ),
                     action,
                     now,
@@ -1277,6 +1410,7 @@ class LokahiMCPGateway:
                         FORBIDDEN,
                         ["content_classifier_invalid_mask"],
                         actuator_interlock=self._hold,
+                        rule_id="G.content_classifier",
                     ),
                     action,
                     now,
@@ -1305,6 +1439,7 @@ class LokahiMCPGateway:
                             if f["type"] in content_classifier.HIGH_CONFIDENCE_TYPES
                         ],
                         actuator_interlock=self._hold,
+                        rule_id="G.content_classifier",
                     ),
                     action,
                     now,
@@ -1395,6 +1530,7 @@ class LokahiMCPGateway:
                         FORBIDDEN,
                         replay_reasons,
                         actuator_interlock=self._hold,
+                        rule_id="G.temporal_replay",
                     ),
                     action,
                     now,
@@ -1419,6 +1555,7 @@ class LokahiMCPGateway:
             timed_out=timed_out,
             ledger=self.ledger,
             round_nonce=nonce,
+            explain=explain,
         )
         decision = merge_threshold_consent(decision, consent_result, self._hold)
 
@@ -1561,6 +1698,7 @@ class LokahiMCPGateway:
             quorum_required=decision.quorum_required,
             quorum_met=decision.quorum_met,
             actuator_interlock=self._hold,  # as Lokahi does for its own escalations and refusals
+            rule_id="G.decisions_tier",
         )
         return stricter, review
 
@@ -1637,6 +1775,7 @@ class LokahiMCPGateway:
             quorum_required=decision.quorum_required,
             quorum_met=decision.quorum_met,
             actuator_interlock=self._hold,
+            rule_id="G.content_classifier",
         )
 
 
@@ -1950,6 +2089,14 @@ def main(argv: list[str] | None = None) -> int:
         help="Export decisions to OTLP/SIEM sinks configured by LOKAHI_OTEL_ENDPOINT, "
              "LOKAHI_SIEM_WEBHOOK, LOKAHI_SPLUNK_HEC_URL/TOKEN, LOKAHI_ELASTIC_URL.",
     )
+    parser.add_argument(
+        "--decision-log-path",
+        help="Write one masked, hash-chained NDJSON decision-log line per ledger entry to this file.",
+    )
+    parser.add_argument(
+        "--decision-log-mask-keys", action="append", default=None,
+        help="Extra key-name substring patterns to mask in decision-log details (repeatable).",
+    )
     args = parser.parse_args(argv)
 
     if args.self_test or not args.manifest:
@@ -2183,6 +2330,8 @@ def main(argv: list[str] | None = None) -> int:
             notifier=notifier,
             operator_roles=operator_roles,
             tool_executor=tool_executor,
+            decision_log_path=args.decision_log_path,
+            decision_log_mask_keys=args.decision_log_mask_keys,
         )
     except GatewayConfigError as exc:
         # Includes a ledger file that cannot be rebuilt/verifies broken:

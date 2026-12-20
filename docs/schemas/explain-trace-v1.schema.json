@@ -1,0 +1,51 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://lokahi.example/schemas/explain-trace-v1.schema.json",
+  "title": "Lokahi explain trace v1",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "v", "level", "trace_id", "trace_hash", "decision", "rule_id",
+    "inputs", "inputs_masked", "inputs_digest", "steps"
+  ],
+  "properties": {
+    "v": {"const": 1},
+    "level": {"type": "string", "enum": ["none", "notes", "fails", "full"]},
+    "trace_id": {"type": "string", "pattern": "^sha256:[0-9a-f]{64}$"},
+    "trace_hash": {"type": "string", "pattern": "^[0-9a-f]{64}$"},
+    "decision": {
+      "type": "object",
+      "required": ["verdict", "reasons", "outcome", "on_fail", "quorum_required", "quorum_met", "actuator_interlock", "obligations"],
+      "properties": {
+        "verdict": {"type": "string"},
+        "reasons": {"type": "array", "items": {"type": "string"}},
+        "outcome": {"type": "string"},
+        "on_fail": {"type": "string"},
+        "quorum_required": {"type": "integer"},
+        "quorum_met": {"type": "integer"},
+        "actuator_interlock": {"type": "string"},
+        "obligations": {"type": "array"}
+      }
+    },
+    "rule_id": {"type": "string", "minLength": 1},
+    "inputs": {"type": "object"},
+    "inputs_masked": {"type": "boolean"},
+    "inputs_digest": {"type": "string", "pattern": "^[0-9a-f]{64}$"},
+    "steps": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": ["rule_id", "index", "status", "reason", "note"],
+        "properties": {
+          "rule_id": {"type": "string", "minLength": 1},
+          "index": {"type": "integer", "minimum": 0},
+          "status": {"type": "string", "enum": ["pass", "fail", "error", "skipped"]},
+          "reason": {"type": "string"},
+          "note": {"type": "string"},
+          "inputs": {"type": "object"},
+          "observed": {"type": "object"}
+        }
+      }
+    }
+  }
+}
