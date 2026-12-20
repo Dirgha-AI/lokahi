@@ -1,0 +1,91 @@
+{
+  "name": "R13.suspended_by_ring",
+  "trace": {
+    "decision": {
+      "actuator_interlock": "pass",
+      "obligations": [],
+      "on_fail": "filter",
+      "outcome": "FORBIDDEN",
+      "quorum_met": 0,
+      "quorum_required": 3,
+      "reasons": [
+        "suspended_by_ring"
+      ],
+      "verdict": "forbidden"
+    },
+    "inputs": {
+      "action": {
+        "declared_by": null,
+        "exceptions_used": 0,
+        "features": [
+          "meter_id"
+        ],
+        "jurisdiction": "IN-DL",
+        "physical_params": null,
+        "population_affecting": false,
+        "purpose": "",
+        "requester": "svc-req",
+        "requester_operator": "org-req",
+        "reversible": false,
+        "stores_in": [],
+        "tool": "read_meter"
+      },
+      "consents": [
+        {
+          "bound_action_digest": "45d1cb463c68d9bbfc9cd085b9431b58a29f8777c81dbad94b78eca451a93ba6",
+          "decision": "no",
+          "node": "node-1",
+          "operator": "op-1"
+        },
+        {
+          "bound_action_digest": "45d1cb463c68d9bbfc9cd085b9431b58a29f8777c81dbad94b78eca451a93ba6",
+          "decision": "no",
+          "node": "node-2",
+          "operator": "op-2"
+        }
+      ],
+      "ledger_exceptions_used": null,
+      "manifest": {
+        "consent_threshold": null,
+        "exceptions": {
+          "safety_critical": 10,
+          "window_hours": 24
+        },
+        "expires": "2030-01-01T00:00:00Z",
+        "forbidden_targets": [
+          "protest_history"
+        ],
+        "informational": [
+          "meter_id"
+        ],
+        "jurisdiction": "IN-DL",
+        "node": "explain-node",
+        "physical_envelope": null,
+        "residency": [
+          "IN-DL"
+        ],
+        "sequence": null,
+        "tools_digest": ""
+      },
+      "now": 1800000000.0,
+      "round_nonce": "",
+      "timed_out": false
+    },
+    "inputs_digest": "70233752a855fa1c37b6e7ff7b0edba33c920b0b9776094eaacd31215fe15017",
+    "inputs_masked": false,
+    "level": "fails",
+    "rule_id": "R13.suspended_by_ring",
+    "steps": [
+      {
+        "index": 10,
+        "note": "suspension quorum reached",
+        "reason": "suspended_by_ring",
+        "rule_id": "R13.suspended_by_ring",
+        "status": "fail"
+      }
+    ],
+    "trace_hash": "08cd5b5a833578e412bbc2d61008460c995b3676ba7c585e3875d20f1bd01692",
+    "trace_id": "sha256:854514191dadb194b008d9be27a4d4d216b4229dcfc18a90b5be781048f4cc62",
+    "v": 1
+  }
+}

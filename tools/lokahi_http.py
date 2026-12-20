@@ -808,6 +808,49 @@ def make_handler(
                 f"decision log streaming configuration refused: {exc}"
             ) from exc
 
+    # L1: attach the configured logger to the gateway's ledger on_append hook
+    # so every decision (tools/call, AuthZEN, fail-secure, relay) is emitted
+    # once at the ledger choke point instead of per-transport.
+    if decision_stream_logger is not None:
+        _ledger = getattr(gateway, "ledger", None)
+        _existing_logger = getattr(gateway, "decision_logger", None)
+        if _existing_logger is None and _ledger is not None:
+            try:
+                import lokahi_decision_log_handoff as _dlh
+            except ImportError:
+                import lokahi_decision_log_handoff as _dlh
+            _handoff = _dlh.DecisionLogHandoff(decision_stream_logger, _ledger)
+
+            def _on_append(entry, _handoff=_handoff):
+                details = getattr(getattr(gateway, "_log_context_tls", None), "value", None)
+                _handoff.emit_entry(entry, details=details if isinstance(details, dict) else None)
+
+            _previous = getattr(_ledger, "on_append", None)
+            if _previous is not None and _previous is not _on_append:
+                def _combined(entry, _a=_previous, _b=_on_append):
+                    try:
+                        _a(entry)
+                    finally:
+                        _b(entry)
+                _ledger.on_append = _combined
+            else:
+                _ledger.on_append = _on_append
+            gateway.decision_logger = decision_stream_logger
+        elif _existing_logger is not None and _existing_logger is not decision_stream_logger:
+            raise HttpTransportError(
+                "gateway already has a different decision_logger configured"
+            )
+
+    def _explain_query(path_value: str):
+        from urllib.parse import parse_qs, urlparse
+        values = parse_qs(urlparse(path_value).query).get("explain")
+        if not values:
+            return None
+        value = values[0].strip().lower()
+        if value not in ("none", "notes", "fails", "full"):
+            raise ValueError("explain must be one of none, notes, fails, full")
+        return value
+
     def _dak_evaluate(message, consumer, decision):
         """Evaluate DAK for a tools/call; None when inactive or not a tool call."""
         if dak_active is None or dak_pack_obj is None:
@@ -1821,8 +1864,17 @@ def make_handler(
                 return
 
             try:
+                explain_q = _explain_query(self.path)
+            except ValueError as exc:
+                self._json(400, {"error": "invalid_explain", "detail": str(exc)},
+                           extra_headers=rid_headers)
+                return
+            try:
                 with decision_lock:
-                    result = lokahi_authzen.evaluate(gateway, request, relations=relations_config)
+                    result = lokahi_authzen.evaluate(
+                        gateway, request, relations=relations_config,
+                        explain=explain_q,
+                    )
                 response = lokahi_authzen.decision_response(
                     result, request, request_id=request_id,
                     policy_version=_policy_version() or None,
@@ -1841,22 +1893,6 @@ def make_handler(
                 bump("decisions")
             else:
                 bump("refusals")
-            # Decision-log streaming (off unless configured): an AuthZEN
-            # evaluation is a PDP decision. Fail-open inside the helper.
-            if decision_stream_logger is not None:
-                _stream_decision_log(lambda: _pdp_entry_from_decision(
-                    result,
-                    tool=request.action_name,
-                    arguments=dict(request.action_properties),
-                    consumer=request.subject_id,
-                    resource=request.resource_id,
-                    context=dict(request.context),
-                    extra={
-                        "resource_type": request.resource_type,
-                        "subject_type": request.subject_type,
-                        "request_id": request_id,
-                    },
-                ))
             headers = {"X-Request-ID": request_id} if request_id is not None else None
             self._json(200, response, extra_headers=headers)
 
@@ -1950,8 +1986,17 @@ def make_handler(
                                extra_headers=rid_headers)
                     return
                 try:
+                    explain_q = _explain_query(self.path)
+                except ValueError as exc:
+                    self._json(400, {"error": "invalid_explain", "detail": str(exc)},
+                               extra_headers=rid_headers)
+                    return
+                try:
                     with decision_lock:
-                        result = lokahi_authzen.evaluate(gateway, request, relations=relations_config)
+                        result = lokahi_authzen.evaluate(
+                            gateway, request, relations=relations_config,
+                            explain=explain_q,
+                        )
                     response = lokahi_authzen.decision_response(
                         result, request, request_id=request_id,
                         policy_version=_policy_version() or None,
@@ -1968,23 +2013,15 @@ def make_handler(
                     bump("decisions")
                 else:
                     bump("refusals")
-                if decision_stream_logger is not None:
-                    _stream_decision_log(lambda: _pdp_entry_from_decision(
-                        result,
-                        tool=request.action_name,
-                        arguments=dict(request.action_properties),
-                        consumer=request.subject_id,
-                        resource=request.resource_id,
-                        context=dict(request.context),
-                        extra={
-                            "resource_type": request.resource_type,
-                            "subject_type": request.subject_type,
-                            "request_id": request_id,
-                        },
-                    ))
                 self._json(200, response, extra_headers=rid_headers)
                 return
 
+            try:
+                explain_q = _explain_query(self.path)
+            except ValueError as exc:
+                self._json(400, {"error": "invalid_explain", "detail": str(exc)},
+                           extra_headers=rid_headers)
+                return
             results: list[dict] = []
             pending_logs: list = []
             with decision_lock:
@@ -1998,7 +2035,8 @@ def make_handler(
                     entry_request = entry.request
                     try:
                         entry_result = lokahi_authzen.evaluate(
-                            gateway, entry_request, relations=relations_config
+                            gateway, entry_request, relations=relations_config,
+                            explain=explain_q,
                         )
                         entry_response = lokahi_authzen.decision_response(
                             entry_result, entry_request, request_id=request_id,
@@ -2016,24 +2054,6 @@ def make_handler(
                         bump("decisions")
                     else:
                         bump("refusals")
-                    if decision_stream_logger is not None:
-                        pending_logs.append(
-                            lambda _r=entry_result, _q=entry_request: _pdp_entry_from_decision(
-                                _r,
-                                tool=_q.action_name,
-                                arguments=dict(_q.action_properties),
-                                consumer=_q.subject_id,
-                                resource=_q.resource_id,
-                                context=dict(_q.context),
-                                extra={
-                                    "resource_type": _q.resource_type,
-                                    "subject_type": _q.subject_type,
-                                    "request_id": request_id,
-                                },
-                            )
-                        )
-            for _log in pending_logs:
-                _stream_decision_log(_log)
             # No top-level `decision`: the evaluations array carries the
             # answers, in request order (spec recommendation).
             self._json(200, {"evaluations": results}, extra_headers=rid_headers)
@@ -2182,6 +2202,11 @@ def make_handler(
             if auth_status is not None:
                 self._json(auth_status, auth_error or {"error": "unauthorized"}, extra_headers=auth_headers)
                 return
+            try:
+                explain_q = _explain_query(self.path)
+            except ValueError as exc:
+                self._json(400, {"error": "invalid_explain", "detail": str(exc)})
+                return
 
             length_header = self.headers.get("Content-Length")
             if length_header is None:
@@ -2216,7 +2241,10 @@ def make_handler(
                 with decision_lock:
                     decision = lokahi_ops.decide(
                         gateway,
-                        lokahi_ops.DecideRequest.from_rpc(message, consumer=consumer),
+                        lokahi_ops.DecideRequest.from_rpc(
+                            message, consumer=consumer,
+                            explain=explain_q if explain_q is not None else "none",
+                        ),
                     )
                     # DAK hook: pre-response, tighten-only. Shadow logs a
                     # would-block and changes nothing; enforce replaces a
@@ -2243,37 +2271,6 @@ def make_handler(
                 bump("refusals")
             else:
                 bump("decisions")
-
-            # Decision-log streaming (off unless configured): record this
-            # PDP decision. Passthrough is not a decision -- no policy was
-            # evaluated for protocol methods -- so it is not recorded.
-            # Fail-open inside the helper: this cannot change the response.
-            if decision_stream_logger is not None and decision.verdict != lokahi_ops.PASSTHROUGH:
-                def _stream_entry() -> dict:
-                    _params = message.get("params") if isinstance(message, dict) else None
-                    _params = _params if isinstance(_params, dict) else {}
-                    _extra: dict = {}
-                    if dak_evaluation is not None:
-                        _extra["dak_evaluation"] = dak_evaluation.to_dict()
-                        if dak_blocked:
-                            _extra["gateway_decision"] = {
-                                "verdict": decision.verdict,
-                                "outcome": decision.outcome,
-                                "reasons": list(decision.reasons),
-                                "allowed": bool(decision.allowed),
-                            }
-                            _extra["verdict"] = dak_evaluation.decision.decision
-                            _extra["outcome"] = dak_evaluation.decision.outcome
-                            _extra["reasons"] = list(dak_evaluation.decision.reasons)
-                    return _pdp_entry_from_decision(
-                        decision,
-                        tool=_params.get("name") if isinstance(_params.get("name"), str) else None,
-                        arguments=_params.get("arguments") if isinstance(_params.get("arguments"), dict) else {},
-                        consumer=consumer,
-                        extra=_extra,
-                    )
-
-                _stream_decision_log(_stream_entry)
 
             accept = self.headers.get("Accept", "")
             if "text/event-stream" in accept:

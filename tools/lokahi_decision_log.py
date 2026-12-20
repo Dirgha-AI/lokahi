@@ -71,6 +71,7 @@ Standard library only; no new dependencies.
 """
 from __future__ import annotations
 
+import hashlib
 import json
 import math
 import os
@@ -87,7 +88,8 @@ if __package__ != "lokahi" and HERE not in sys.path:  # source checkout only
     sys.path.insert(0, HERE)
 
 import lokahi_decision_log_ui  # noqa: E402
-from lokahi import on_fail_for_outcome  # noqa: E402
+import lokahi_log_masking  # noqa: E402
+from lokahi import CANON_JCS, GENESIS, canonical_jcs, digest, on_fail_for_outcome  # noqa: E402
 
 __all__ = [
     "MASKED_PLACEHOLDER",
@@ -95,6 +97,8 @@ __all__ = [
     "DEFAULT_MASK_KEYS",
     "DEFAULT_MASK_PATTERNS",
     "RECORD_FIELDS",
+    "RECORD_FIELDS_V1",
+    "LOG_CHAIN_GENESIS",
     "DecisionLogError",
     "DecisionLogConfigError",
     "DecisionLogSink",
@@ -104,6 +108,7 @@ __all__ = [
     "MemorySink",
     "InMemoryRingSink",
     "RotatingFileSink",
+    "ChainedFileSink",
     "FileSink",
     "DecisionLogger",
     "mask_value",
@@ -125,12 +130,17 @@ DEFAULT_MASK_KEYS = (
 )
 DEFAULT_MASK_PATTERNS = DEFAULT_MASK_KEYS
 
-#: The stable NDJSON schema: these keys are present on every emitted line.
-RECORD_FIELDS = (
+#: Version 1 stable decision-log schema (always the same keys on every line).
+RECORD_FIELDS_V1 = (
+    "v", "log_seq", "log_prev", "log_hash",
     "timestamp", "decision_id", "receipt_id", "principal", "action",
     "resource", "verdict", "outcome", "on_fail", "policy_version",
-    "receipt_state", "ledger_seq", "reasons", "details",
+    "receipt_state", "ledger_seq", "ledger_hash", "reasons", "rule_id",
+    "trace_digest", "details", "masking",
 )
+# Backwards-compatible name: existing callers/tests import RECORD_FIELDS.
+RECORD_FIELDS = RECORD_FIELDS_V1
+LOG_CHAIN_GENESIS = "GENESIS"
 
 _MASK_DEPTH_LIMIT = 100
 
@@ -149,7 +159,9 @@ _CONSUMED_KEYS = frozenset({
     "ledger_hash", "receipt_hash", "hash", "id",
     "receipt_verified", "verified", "receipt_state", "receipt_status", "state",
     "reasons", "reason", "outcome", "on_fail",
-    "seq", "ledger_seq",
+    "seq", "ledger_seq", "ledger_hash", "rule_id", "trace_digest",
+    "v", "log_seq", "log_prev", "log_hash", "masking",
+    "explain_trace_digest",
 })
 
 
@@ -200,12 +212,16 @@ def is_masked_key(key: Any, mask_keys: Optional[Iterable[str]] = None) -> bool:
 
 
 def _mask_copy(value: Any, patterns: tuple[str, ...], placeholder: str,
-               seen: set[int], depth: int) -> Any:
+               seen: set[int], depth: int, counter: Optional[list[int]] = None) -> Any:
     if depth > _MASK_DEPTH_LIMIT:
+        if counter is not None:
+            counter[0] += 1
         return placeholder
     if isinstance(value, Mapping):
         marker = id(value)
         if marker in seen:
+            if counter is not None:
+                counter[0] += 1
             return placeholder
         seen.add(marker)
         try:
@@ -214,18 +230,22 @@ def _mask_copy(value: Any, patterns: tuple[str, ...], placeholder: str,
                 name = key if isinstance(key, str) else str(key)
                 if _key_matches(name, patterns):
                     out[name] = placeholder
+                    if counter is not None:
+                        counter[0] += 1
                 else:
-                    out[name] = _mask_copy(item, patterns, placeholder, seen, depth + 1)
+                    out[name] = _mask_copy(item, patterns, placeholder, seen, depth + 1, counter)
             return out
         finally:
             seen.discard(marker)
     if isinstance(value, (list, tuple)):
         marker = id(value)
         if marker in seen:
+            if counter is not None:
+                counter[0] += 1
             return placeholder
         seen.add(marker)
         try:
-            return [_mask_copy(v, patterns, placeholder, seen, depth + 1) for v in value]
+            return [_mask_copy(v, patterns, placeholder, seen, depth + 1, counter) for v in value]
         finally:
             seen.discard(marker)
     if isinstance(value, (set, frozenset)):
@@ -233,7 +253,7 @@ def _mask_copy(value: Any, patterns: tuple[str, ...], placeholder: str,
             items = sorted(value, key=repr)
         except Exception:  # noqa: BLE001 - an unordered set still has to serialise
             items = list(value)
-        return [_mask_copy(v, patterns, placeholder, seen, depth + 1) for v in items]
+        return [_mask_copy(v, patterns, placeholder, seen, depth + 1, counter) for v in items]
     if value is None or isinstance(value, (bool, int, str)):
         return value
     if isinstance(value, float):
@@ -247,9 +267,13 @@ def _mask_copy(value: Any, patterns: tuple[str, ...], placeholder: str,
 
 
 def mask_value(value: Any, mask_keys: Optional[Iterable[str]] = None, *,
-               placeholder: str = MASKED_PLACEHOLDER) -> Any:
-    """Deep-copy ``value`` redacting credential-shaped keys (module helper)."""
-    return _mask_copy(value, _patterns(mask_keys), placeholder, set(), 0)
+               placeholder: str = MASKED_PLACEHOLDER,
+               pii_masking: bool = True) -> Any:
+    """Deep-copy ``value`` redacting credential keys then PII/secret values."""
+    masked = _mask_copy(value, _patterns(mask_keys), placeholder, set(), 0)
+    if pii_masking:
+        masked, _ = lokahi_log_masking.mask_pii(masked, placeholder=placeholder)
+    return masked
 
 
 redact_value = mask_value
@@ -483,6 +507,51 @@ class RotatingFileSink(DecisionLogSink):
                 handle.write(data)
 
 
+class ChainedFileSink(DecisionLogSink):
+    """Append-only NDJSON file with no rotation (chain-safe).
+
+    A hash-chained decision log cannot silently drop old lines on rotation:
+    the next writer would lose the chain head.  This sink keeps one growing
+    file.  If bounded retention is required, rotate the whole file together
+    with a chain-continuity sidecar and document the segment boundary; the
+    default chained logger refuses malformed tails at startup instead.
+    """
+
+    name = "chained_file"
+
+    def __init__(self, path: Union[str, os.PathLike], *, encoding: str = "utf-8") -> None:
+        if isinstance(path, (str, os.PathLike)) and not str(path).strip():
+            raise DecisionLogConfigError("file sink path must not be empty")
+        try:
+            self.path = Path(path)
+        except (TypeError, ValueError) as exc:
+            raise DecisionLogConfigError(f"file sink path is invalid: {path!r}") from exc
+        if self.path.is_dir():
+            raise DecisionLogConfigError(f"file sink path is a directory: {path!r}")
+        self.encoding = encoding
+        self._lock = threading.Lock()
+
+    def write(self, line: str) -> None:
+        if isinstance(line, (bytes, bytearray)):
+            data = bytes(line)
+            if not data.endswith(b"\n"):
+                data += b"\n"
+        else:
+            text = line if isinstance(line, str) else format_record(line)  # type: ignore[arg-type]
+            data = (text.rstrip("\r\n") + "\n").encode(self.encoding)
+        with self._lock:
+            parent = self.path.parent
+            if str(parent):
+                parent.mkdir(parents=True, exist_ok=True)
+            with open(self.path, "ab") as handle:
+                handle.write(data)
+                handle.flush()
+                try:
+                    os.fsync(handle.fileno())
+                except OSError:
+                    pass
+
+
 FileSink = RotatingFileSink
 
 
@@ -502,7 +571,10 @@ class DecisionLogger:
                  placeholder: str = MASKED_PLACEHOLDER,
                  default_policy_version: str = "",
                  clock: Optional[Callable[[], Any]] = None,
-                 enabled: bool = True) -> None:
+                 enabled: bool = True,
+                 pii_masking: bool = True,
+                 chain_id: str = "lokahi-decision-log/1",
+                 resume: bool = True) -> None:
         if sink is None:
             sink = NullSink()
         elif not (callable(getattr(sink, "write", None)) or callable(sink)):
@@ -532,11 +604,77 @@ class DecisionLogger:
         self.default_policy_version = str(default_policy_version or "")
         self.clock: Callable[[], Any] = clock if clock is not None else time.time
         self.enabled = bool(enabled)
-        self._lock = threading.Lock()
+        self.pii_masking = bool(pii_masking)
+        self.chain_id = str(chain_id or "lokahi-decision-log/1")
+        self._lock = threading.RLock()
         self._emitted = 0
         self._failed = 0
         self._disabled = 0
         self._last_error: Optional[str] = None
+        self._log_seq = 0
+        self._log_prev = LOG_CHAIN_GENESIS
+        if resume:
+            self._resume_chain()
+
+    def _resume_chain(self) -> None:
+        path = getattr(self.sink, "path", None)
+        if path is None:
+            return
+        try:
+            path_obj = Path(path)
+        except TypeError:
+            return
+        if not path_obj.exists():
+            return
+        try:
+            raw_lines = path_obj.read_text(encoding=getattr(self.sink, "encoding", "utf-8")).splitlines()
+        except (OSError, UnicodeDecodeError) as exc:
+            raise DecisionLogConfigError(f"cannot read decision log for chain resume: {exc}") from exc
+        nonblank = [line for line in raw_lines if line.strip()]
+        if not nonblank:
+            return
+        try:
+            last = json.loads(nonblank[-1])
+        except ValueError as exc:
+            raise DecisionLogConfigError(
+                "decision log tail is malformed; refusing to continue an unverified hash chain"
+            ) from exc
+        if not isinstance(last, dict):
+            raise DecisionLogConfigError("decision log tail is not a JSON object")
+        seq = last.get("log_seq")
+        prev_hash = last.get("log_hash")
+        if (
+            isinstance(seq, bool) or not isinstance(seq, int) or seq < 0
+            or not isinstance(prev_hash, str) or len(prev_hash) != 64
+        ):
+            raise DecisionLogConfigError("decision log tail has no valid chain state")
+        body = {k: v for k, v in last.items() if k != "log_hash"}
+        try:
+            recomputed = digest(CANON_JCS, body)
+        except (TypeError, ValueError) as exc:
+            raise DecisionLogConfigError(
+                f"decision log tail cannot be re-hashed: {exc}"
+            ) from exc
+        if recomputed != prev_hash:
+            raise DecisionLogConfigError(
+                "decision log tail hash does not verify; refusing to extend a tampered chain"
+            )
+        self._log_seq = seq + 1
+        self._log_prev = prev_hash
+
+    @property
+    def log_seq(self) -> int:
+        with self._lock:
+            return self._log_seq
+
+    @property
+    def log_prev(self) -> str:
+        with self._lock:
+            return self._log_prev
+
+    @property
+    def log_head(self) -> str:
+        return self.log_prev
 
     # -- introspection ----------------------------------------------------
 
@@ -553,7 +691,10 @@ class DecisionLogger:
         return _key_matches(key, self._patterns)
 
     def mask_value(self, value: Any) -> Any:
-        return _mask_copy(value, self._patterns, self.placeholder, set(), 0)
+        masked = _mask_copy(value, self._patterns, self.placeholder, set(), 0)
+        if self.pii_masking:
+            masked, _ = lokahi_log_masking.mask_pii(masked, placeholder=self.placeholder)
+        return masked
 
     def stats(self) -> dict[str, Any]:
         with self._lock:
@@ -564,6 +705,10 @@ class DecisionLogger:
                 "disabled": self._disabled,
                 "sink": getattr(self.sink, "name", type(self.sink).__name__),
                 "mask_keys": list(self._patterns),
+                "pii_masking": self.pii_masking,
+                "chain_id": self.chain_id,
+                "log_seq": self._log_seq,
+                "log_prev": self._log_prev,
                 "last_error": self._last_error,
             }
 
@@ -631,31 +776,77 @@ class DecisionLogger:
             if not isinstance(details, Mapping):
                 raise TypeError("details must be a mapping")
             details_src.update(details)
+        redactions = [0]
         masked_details = _mask_copy(
-            details_src, self._patterns, self.placeholder, set(), 0
+            details_src, self._patterns, self.placeholder, set(), 0, redactions
         )
+        if self.pii_masking:
+            masked_details, pii_count = lokahi_log_masking.mask_pii(
+                masked_details, placeholder=self.placeholder
+            )
+            redactions[0] += pii_count
 
+        def _mask_core(value: Any) -> Any:
+            if not isinstance(value, str):
+                return value
+            out = value
+            if self.pii_masking:
+                out, count = lokahi_log_masking.mask_text(out)
+                redactions[0] += count
+            return out
+
+        principal = _mask_core(row["principal"])
+        action_name = _mask_core(row["action"])
+        resource = _mask_core(row["resource"])
+
+        ledger_hash = _first_text(source, [
+            (None, "ledger_hash"), (None, "hash"), ("receipt", "hash"),
+            ("extra", "ledger_hash"), (None, "receipt_hash"),
+        ]) or receipt_id
+        rule_id = _first_text(source, [
+            (None, "rule_id"), ("extra", "rule_id"),
+            ("trace", "rule_id"), ("_meta", "rule_id"),
+        ])
+        trace_digest = _first_text(source, [
+            (None, "trace_digest"), ("extra", "trace_digest"),
+            (None, "explain_trace_digest"), ("_meta", "trace_digest"),
+            ("trace", "trace_id"), ("trace", "trace_hash"),
+        ])
+        with self._lock:
+            log_seq = self._log_seq
+            log_prev = self._log_prev
         record: dict[str, Any] = {
+            "v": 1,
+            "log_seq": log_seq,
+            "log_prev": log_prev,
+            "log_hash": "",
             "timestamp": ts_text,
             "decision_id": decision_id,
             "receipt_id": receipt_id,
-            "principal": row["principal"],
-            "action": row["action"],
-            "resource": row["resource"],
+            "principal": principal,
+            "action": action_name,
+            "resource": resource,
             "verdict": row["verdict"],
             "outcome": row["outcome"],
             "on_fail": on_fail,
             "policy_version": row["policy_version"],
             "receipt_state": row["receipt_state"],
             "ledger_seq": _ledger_seq_of(source),
+            "ledger_hash": ledger_hash,
             "reasons": list(row["reasons"]),
+            "rule_id": rule_id,
+            "trace_digest": trace_digest,
             "details": masked_details,
+            "masking": {"applied": bool(redactions[0] > 0), "redactions": int(redactions[0])},
         }
         # Operator patterns may name a core field too; the defaults match
         # none of them, so this is a no-op unless configured otherwise.
         for field in list(record):
             if self.is_masked_key(field):
                 record[field] = self.placeholder
+        record["log_hash"] = digest(
+            CANON_JCS, {k: v for k, v in record.items() if k != "log_hash"}
+        )
         return record
 
     # -- emission -------------------------------------------------------------
@@ -695,12 +886,15 @@ class DecisionLogger:
             self._count(disabled=1)
             return False
         try:
-            record = self.build_record(
-                entry, policy_version=policy_version,
-                chain_verified=chain_verified, timestamp=timestamp,
-                details=details,
-            )
-            self._send(format_record(record))
+            with self._lock:
+                record = self.build_record(
+                    entry, policy_version=policy_version,
+                    chain_verified=chain_verified, timestamp=timestamp,
+                    details=details,
+                )
+                self._send(format_record(record))
+                self._log_seq = int(record["log_seq"]) + 1
+                self._log_prev = str(record["log_hash"])
         except Exception as exc:  # noqa: BLE001 - logging must never raise
             self._record_failure(exc)
             return False

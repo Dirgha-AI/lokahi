@@ -16,6 +16,28 @@ These entries remove no refusal: both changes only refuse more.
   `tests/policy_cases/redteam_rule_map.json` and re-evaluated by the gate.
   CI runs `python tools/lokahi_policy_tests.py --gate`; tests are in
   `tests/test_policy_tests.py`; docs in `docs/policy-tests.md`. Stdlib only.
+- Decision log v1 (L1): `DecisionLogger` now emits a versioned, masked,
+  hash-chained NDJSON record per sealed ledger entry (v1 fields `v`,
+  `log_seq`, `log_prev`, `log_hash`, `ledger_hash`, `rule_id`,
+  `trace_digest`, `masking`). Value masking covers email, phone, Luhn card,
+  Aadhaar/PAN, OTP and inline secret assignments via
+  `tools/lokahi_log_masking.py`; `ChainedFileSink` resumes from a valid tail
+  and refuses malformed/tampered tails. `Ledger(on_append=...)` and
+  `DecisionLogHandoff` wire gateway, stdio, HTTP/AuthZEN, relay and
+  fail-secure events through one choke point. Offline verifier
+  `tools/verify_decision_log.py` checks schema, log chain, ledger chain,
+  ledger linkage and 100% coverage; `verify_ledger.py --decision-log` runs
+  the same check. Schema: `docs/schemas/decision-log-v1.schema.json`; doc:
+  `docs/DECISION_LOG.md`.
+- Explain traces (L2): deterministic JSON traces with `notes` / `fails` /
+  `full` levels (`tools/lokahi_explain.py`), rule IDs for all 15 manifest
+  rules and gateway layers, masked canonical inputs, `trace_id`/`trace_hash`
+  via JCS, and validation (`docs/EXPLAIN.md`,
+  `docs/schemas/explain-trace-v1.schema.json`). Every deny/escalate/
+  indeterminate carries `rule_id`, `inputs` and a valid trace; gateway
+  receipts, `lokahi_ops.DecideResult`, AuthZEN context and the decision log
+  expose the trace fields. `evaluate`/`evaluate_rules`/`intercept`/
+  `DecideRequest`/HTTP `?explain=`/FastMCP `decide` accept the level.
 - Generic SCITT verifier (T-174): `tools/lokahi_scitt_generic.py` verifies
   any issuer's Signed Statement -- our JSON COSE_Sign1 mirror, a DSSE
   envelope, or CBOR COSE_Sign1 -- against a caller-trusted key set,

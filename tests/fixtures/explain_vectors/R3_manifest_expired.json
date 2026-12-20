@@ -1,0 +1,78 @@
+{
+  "name": "R3.manifest.expired",
+  "trace": {
+    "decision": {
+      "actuator_interlock": "pass",
+      "obligations": [],
+      "on_fail": "exception",
+      "outcome": "REFUSED",
+      "quorum_met": 0,
+      "quorum_required": 0,
+      "reasons": [
+        "expired_manifest"
+      ],
+      "verdict": "forbidden"
+    },
+    "inputs": {
+      "action": {
+        "declared_by": null,
+        "exceptions_used": 0,
+        "features": [
+          "meter_id"
+        ],
+        "jurisdiction": "IN-DL",
+        "physical_params": null,
+        "population_affecting": false,
+        "purpose": "",
+        "requester": "svc-req",
+        "requester_operator": "org-req",
+        "reversible": true,
+        "stores_in": [],
+        "tool": "read_meter"
+      },
+      "consents": [],
+      "ledger_exceptions_used": null,
+      "manifest": {
+        "consent_threshold": null,
+        "exceptions": {
+          "safety_critical": 10,
+          "window_hours": 24
+        },
+        "expires": "2000-01-01T00:00:00Z",
+        "forbidden_targets": [
+          "protest_history"
+        ],
+        "informational": [
+          "meter_id"
+        ],
+        "jurisdiction": "IN-DL",
+        "node": "explain-node",
+        "physical_envelope": null,
+        "residency": [
+          "IN-DL"
+        ],
+        "sequence": null,
+        "tools_digest": ""
+      },
+      "now": 1800000000.0,
+      "round_nonce": "",
+      "timed_out": false
+    },
+    "inputs_digest": "4e604a23d3a8351867d907315e12071573e78269438be783fc5379f5a14dd169",
+    "inputs_masked": false,
+    "level": "fails",
+    "rule_id": "R3.manifest.expired",
+    "steps": [
+      {
+        "index": 0,
+        "note": "manifest is expired",
+        "reason": "expired_manifest",
+        "rule_id": "R3.manifest.expired",
+        "status": "fail"
+      }
+    ],
+    "trace_hash": "f9945b95e1fe620eac6da85f89ddb17ff3814d02e3a922720842ba620262aab9",
+    "trace_id": "sha256:05c728c78dd6b9dd3ae73e00c8b7479fafd18ea301d57e17fbfe974af8795f84",
+    "v": 1
+  }
+}
