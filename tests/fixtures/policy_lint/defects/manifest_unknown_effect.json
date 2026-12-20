@@ -1,0 +1,18 @@
+{
+  "node": "lint-manifest",
+  "informational": [
+    "meter_id"
+  ],
+  "forbidden_targets": [],
+  "residency": [
+    "IN"
+  ],
+  "tools": {
+    "read_meter": {
+      "class": "delete",
+      "args": {
+        "meter_id": "meter_id"
+      }
+    }
+  }
+}

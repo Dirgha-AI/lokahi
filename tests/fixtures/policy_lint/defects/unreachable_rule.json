@@ -1,0 +1,23 @@
+{
+  "format": "lokahi-rule-ir/1",
+  "rules": [
+    {
+      "id": "empty-action",
+      "verdict": "ALLOW",
+      "effect": "ALLOW",
+      "principal": {
+        "operator": "any",
+        "value": null
+      },
+      "action": {
+        "operator": "in",
+        "value": []
+      },
+      "resource": {
+        "operator": "any",
+        "value": null
+      },
+      "conditions": []
+    }
+  ]
+}

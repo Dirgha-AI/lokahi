@@ -1,0 +1,134 @@
+{
+  "format": "lokahi-lint-planted-defects/1",
+  "fixtures": [
+    {
+      "file": "defects/shadowed_rule.json",
+      "class": "shadowed",
+      "code": "shadowed_rule",
+      "rule_id": "allow-read"
+    },
+    {
+      "file": "defects/shadowed_ordered_catch_all.json",
+      "class": "shadowed",
+      "code": "shadowed_rule",
+      "rule_id": "later-deny"
+    },
+    {
+      "file": "defects/conflicting_rules.json",
+      "class": "conflicting",
+      "code": "conflicting_rules",
+      "rule_ids": [
+        "allow-prod",
+        "deny-guest"
+      ]
+    },
+    {
+      "file": "defects/unreachable_rule.json",
+      "class": "unreachable",
+      "code": "unreachable_rule",
+      "rule_id": "empty-action"
+    },
+    {
+      "file": "defects/unknown_action.json",
+      "class": "unknown_action",
+      "code": "unknown_action",
+      "rule_id": "delete-all"
+    },
+    {
+      "file": "defects/mistyped_action.json",
+      "class": "mistyped_action",
+      "code": "mistyped_action",
+      "rule_id": "bad-action"
+    },
+    {
+      "file": "defects/unknown_effect.json",
+      "class": "unknown_effect",
+      "code": "unknown_effect",
+      "rule_id": "weird-effect"
+    },
+    {
+      "file": "defects/mistyped_effect.json",
+      "class": "mistyped_effect",
+      "code": "mistyped_effect",
+      "rule_id": "bad-effect"
+    },
+    {
+      "file": "defects/unknown_field.json",
+      "class": "unknown_field",
+      "code": "unknown_field",
+      "rule_id": "unknown-field"
+    },
+    {
+      "file": "defects/mistyped_field.json",
+      "class": "mistyped_field",
+      "code": "mistyped_field",
+      "rule_id": "mistyped-value"
+    },
+    {
+      "file": "defects/mistyped_condition_operator.json",
+      "class": "mistyped_field",
+      "code": "mistyped_field",
+      "rule_id": "bad-operator"
+    },
+    {
+      "file": "defects/missing_typed_input.json",
+      "class": "missing_typed_input",
+      "code": "missing_typed_input",
+      "rule_id": "needs-required"
+    },
+    {
+      "file": "defects/missing_typed_input_declared.json",
+      "class": "missing_typed_input",
+      "code": "missing_typed_input",
+      "rule_id": "undeclared-input"
+    },
+    {
+      "file": "defects/duplicate_rule_id.json",
+      "class": "duplicate_id",
+      "code": "duplicate_rule_id",
+      "rule_id": "dup-rule"
+    },
+    {
+      "file": "defects/dead_condition.json",
+      "class": "dead_condition",
+      "code": "dead_condition",
+      "rule_id": "dead-cond"
+    },
+    {
+      "file": "defects/malformed_rule.json",
+      "class": "malformed",
+      "code": "malformed_rule",
+      "rule_id": "bad-conditions"
+    },
+    {
+      "file": "defects/manifest_unknown_field.json",
+      "class": "unknown_field",
+      "code": "unknown_field",
+      "rule_id": "read_meter"
+    },
+    {
+      "file": "defects/manifest_missing_typed_input.json",
+      "class": "missing_typed_input",
+      "code": "missing_typed_input",
+      "rule_id": "actuate_valve"
+    },
+    {
+      "file": "defects/manifest_unknown_effect.json",
+      "class": "unknown_effect",
+      "code": "unknown_effect",
+      "rule_id": "read_meter"
+    },
+    {
+      "file": "defects/manifest_mistyped_field.json",
+      "class": "mistyped_field",
+      "code": "mistyped_field",
+      "rule_id": "read_meter"
+    },
+    {
+      "file": "defects/pack_unknown_effect.json",
+      "class": "unknown_effect",
+      "code": "unknown_effect",
+      "rule_id": "read_file"
+    }
+  ]
+}

@@ -1,0 +1,43 @@
+{
+  "format": "lokahi-rule-ir/1",
+  "schema": {
+    "format": "lokahi-policy-schema/1",
+    "namespaces": {
+      "context": {
+        "attributes": {
+          "meter_id": {
+            "type": "string",
+            "required": true
+          }
+        }
+      }
+    }
+  },
+  "rules": [
+    {
+      "id": "unknown-field",
+      "verdict": "ALLOW",
+      "effect": "ALLOW",
+      "principal": {
+        "operator": "any",
+        "value": null
+      },
+      "action": {
+        "operator": "==",
+        "value": "Action::read_meter"
+      },
+      "resource": {
+        "operator": "any",
+        "value": null
+      },
+      "conditions": [
+        {
+          "operand": "context.bogus",
+          "operator": "==",
+          "value": "x",
+          "negated": false
+        }
+      ]
+    }
+  ]
+}
