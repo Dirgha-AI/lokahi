@@ -1969,6 +1969,14 @@ def main(argv: list[str] | None = None) -> int:
     # dispatched before gateway argument parsing so a dry-run can never start
     # a listening gateway or open a ledger by accident.
     supplied = list(sys.argv[1:] if argv is None else argv)
+    # Signed policy bundle lifecycle (`lokahi bundle ...`) is dispatched the
+    # same way: it must never fall through to gateway argument parsing and
+    # accidentally start a listening gateway or open a ledger.
+    if supplied and supplied[0] == "bundle":
+        from lokahi_policy_bundles import main as bundle_main
+
+        return bundle_main(supplied)
+
     if supplied and supplied[0] in ("policy", "simulate"):
         from lokahi_policy_dryrun import main as dryrun_main
 

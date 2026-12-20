@@ -6,6 +6,15 @@ Pilot-gap work (T-313/T-315); the tree carries no new version declaration.
 These entries remove no refusal: both changes only refuse more.
 
 ### Added
+- Signed policy bundle lifecycle (L5): `tools/lokahi_policy_bundles.py` adds
+  the `lokahi-policy-bundle/v1` format (bundle id/version, rules or manifest
+  payload, JCS canonical SHA-256 digest, Ed25519 signature), a verifier that
+  refuses tampered, unsigned, wrong-key, unknown-alg, and malformed bundles,
+  a `PolicyBundleStore` with activate/version-conflict/rollback semantics,
+  and `lokahi-snapshot-token/v1` tokens whose decisions replay byte-identically
+  (tampered or non-reproducing tokens refused). CLI: `lokahi bundle
+  sign|verify|activate|rollback|decide|replay`; docs in
+  `docs/POLICY_BUNDLES.md`; tests in `tests/test_policy_bundles.py`.
 - Policy test framework (L3): `tools/lokahi_policy_tests.py` evaluates
   declarative JSON golden cases (manifest + call + expected decision, verdict,
   reason prefix and rule id) against the 15 ordered rules, emits deterministic
