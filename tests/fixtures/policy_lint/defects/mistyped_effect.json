@@ -1,0 +1,9 @@
+{
+  "rules": [
+    {
+      "id": "bad-effect",
+      "effect": 42,
+      "conditions": {}
+    }
+  ]
+}

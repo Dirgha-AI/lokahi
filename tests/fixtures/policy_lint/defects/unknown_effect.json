@@ -1,0 +1,23 @@
+{
+  "format": "lokahi-rule-ir/1",
+  "rules": [
+    {
+      "id": "weird-effect",
+      "verdict": "MAYBE",
+      "effect": "MAYBE",
+      "principal": {
+        "operator": "any",
+        "value": null
+      },
+      "action": {
+        "operator": "any",
+        "value": null
+      },
+      "resource": {
+        "operator": "any",
+        "value": null
+      },
+      "conditions": []
+    }
+  ]
+}

@@ -1,0 +1,45 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://lokahi.example/schemas/decision-log-v1.schema.json",
+  "title": "Lokahi decision log record v1",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "v", "log_seq", "log_prev", "log_hash", "timestamp", "decision_id",
+    "receipt_id", "principal", "action", "resource", "verdict", "outcome",
+    "on_fail", "policy_version", "receipt_state", "ledger_seq", "ledger_hash",
+    "reasons", "rule_id", "trace_digest", "details", "masking"
+  ],
+  "properties": {
+    "v": {"const": 1},
+    "log_seq": {"type": "integer", "minimum": 0},
+    "log_prev": {"type": "string", "minLength": 1},
+    "log_hash": {"type": "string", "pattern": "^[0-9a-f]{64}$"},
+    "timestamp": {"type": "string"},
+    "decision_id": {"type": "string"},
+    "receipt_id": {"type": "string"},
+    "principal": {"type": "string"},
+    "action": {"type": "string"},
+    "resource": {"type": "string"},
+    "verdict": {"type": "string"},
+    "outcome": {"type": "string", "enum": ["ALLOW", "FORBIDDEN", "REFUSED", "NOT_APPLICABLE"]},
+    "on_fail": {"type": "string"},
+    "policy_version": {"type": "string"},
+    "receipt_state": {"type": "string", "enum": ["missing", "recorded", "verified"]},
+    "ledger_seq": {"type": ["integer", "null"], "minimum": 0},
+    "ledger_hash": {"type": "string"},
+    "reasons": {"type": "array", "items": {"type": "string"}},
+    "rule_id": {"type": "string"},
+    "trace_digest": {"type": "string"},
+    "details": {"type": "object"},
+    "masking": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["applied", "redactions"],
+      "properties": {
+        "applied": {"type": "boolean"},
+        "redactions": {"type": "integer", "minimum": 0}
+      }
+    }
+  }
+}

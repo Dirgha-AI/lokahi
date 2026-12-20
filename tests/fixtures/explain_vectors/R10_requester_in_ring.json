@@ -1,0 +1,85 @@
+{
+  "name": "R10.requester_in_ring",
+  "trace": {
+    "decision": {
+      "actuator_interlock": "pass",
+      "obligations": [],
+      "on_fail": "filter",
+      "outcome": "FORBIDDEN",
+      "quorum_met": 0,
+      "quorum_required": 3,
+      "reasons": [
+        "requester_in_ring"
+      ],
+      "verdict": "forbidden"
+    },
+    "inputs": {
+      "action": {
+        "declared_by": null,
+        "exceptions_used": 0,
+        "features": [
+          "meter_id"
+        ],
+        "jurisdiction": "IN-DL",
+        "physical_params": null,
+        "population_affecting": false,
+        "purpose": "",
+        "requester": "svc-req",
+        "requester_operator": "org-req",
+        "reversible": false,
+        "stores_in": [],
+        "tool": "read_meter"
+      },
+      "consents": [
+        {
+          "bound_action_digest": "45d1cb463c68d9bbfc9cd085b9431b58a29f8777c81dbad94b78eca451a93ba6",
+          "decision": "yes",
+          "node": "svc-req",
+          "operator": "op-x"
+        }
+      ],
+      "ledger_exceptions_used": null,
+      "manifest": {
+        "consent_threshold": null,
+        "exceptions": {
+          "safety_critical": 10,
+          "window_hours": 24
+        },
+        "expires": "2030-01-01T00:00:00Z",
+        "forbidden_targets": [
+          "protest_history"
+        ],
+        "informational": [
+          "meter_id"
+        ],
+        "jurisdiction": "IN-DL",
+        "node": "explain-node",
+        "physical_envelope": null,
+        "residency": [
+          "IN-DL"
+        ],
+        "sequence": null,
+        "tools_digest": ""
+      },
+      "now": 1800000000.0,
+      "round_nonce": "",
+      "timed_out": false
+    },
+    "inputs_digest": "424a2bfafb6006eed6db1c0cde62f92ea6f465b56e5c9815b0d258df0bbb4305",
+    "inputs_masked": false,
+    "level": "fails",
+    "rule_id": "R10.requester_in_ring",
+    "steps": [
+      {
+        "index": 11,
+        "note": "requester node submitted a vote",
+        "reason": "requester_in_ring",
+        "rule_id": "R10.requester_in_ring",
+        "status": "fail"
+      }
+    ],
+    "trace_hash": "31bf2964b04b4378c25294ee7e03db492dc8613ed7a9ab13e72beaa0f003c57d",
+    "trace_id": "sha256:bb74d5c434a4bcc11d11e04237bef335666be6cae3bb8fa06cc699cb211703f8",
+    "v": 1
+  }
+}

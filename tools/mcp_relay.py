@@ -734,10 +734,25 @@ def main(argv: Any = None) -> int:
     parser.add_argument("--approvals", help="JSONL file of signed approvals (written by tools/lokahi_approve.py)")
     parser.add_argument("--requester", default=DEFAULT_REQUESTER, help="Identity of the agent being gated")
     parser.add_argument("--operator", default=DEFAULT_OPERATOR, help="Who runs the agent (cannot approve its own calls)")
+    parser.add_argument(
+        "--decision-log-path",
+        help="Write one masked, hash-chained NDJSON decision-log line per ledger entry to this file.",
+    )
+    parser.add_argument(
+        "--decision-log-mask-keys", action="append", default=None,
+        help="Extra key-name substring patterns to mask in decision-log details (repeatable).",
+    )
     parsed = parser.parse_args(relay_args)
 
-    def refuse(reason: str) -> int:
-        print(f"lokahi relay: refusing to start: {reason}", file=sys.stderr)
+    def refuse(reason: str, code: str | None = None) -> int:
+        errors = mcp_stdio_proxy.lokahi_errors
+        resolved = code if code in errors.ERRORS else errors.code_for_reason(reason)
+        if resolved == errors.POLICY_DENIED:
+            resolved = errors.INVALID_MANIFEST
+        print(
+            f"lokahi relay: refusing to start: {reason} [error_code={resolved}]",
+            file=sys.stderr,
+        )
         return 2
 
     if not host_argv:
@@ -745,13 +760,22 @@ def main(argv: Any = None) -> int:
 
     try:
         if parsed.key_file:
-            signer = mcp_stdio_proxy.load_manifest_verifier(parsed.key_file)
+            try:
+                signer = mcp_stdio_proxy.load_manifest_verifier(parsed.key_file)
+            except (OSError, ValueError) as exc:
+                return refuse(str(exc), mcp_stdio_proxy.lokahi_errors.SIGNATURE_INVALID)
         elif os.environ.get("LOKAHI_MANIFEST_KEY"):
             signer = mcp_stdio_proxy._verifier_from_text(os.environ["LOKAHI_MANIFEST_KEY"])
         else:
-            return refuse("no manifest verification key (use --key-file or LOKAHI_MANIFEST_KEY)")
-        with open(parsed.manifest, encoding="utf-8") as f:
-            manifest = mcp_stdio_proxy.Manifest.from_dict(json.load(f))
+            return refuse(
+                "no manifest verification key (use --key-file or LOKAHI_MANIFEST_KEY)",
+                mcp_stdio_proxy.lokahi_errors.SIGNATURE_INVALID,
+            )
+        try:
+            with open(parsed.manifest, encoding="utf-8") as f:
+                manifest = mcp_stdio_proxy.Manifest.from_dict(json.load(f))
+        except (OSError, ValueError) as exc:
+            return refuse(str(exc), mcp_stdio_proxy.lokahi_errors.INVALID_MANIFEST)
         approvers = mcp_stdio_proxy.load_approvers(parsed.approvers) if parsed.approvers else {}
     except (OSError, ValueError) as exc:
         return refuse(str(exc))
@@ -760,11 +784,14 @@ def main(argv: Any = None) -> int:
     if problem is not None:
         return refuse(problem.reasons[0])
     if manifest.tools is None:
-        return refuse("manifest has no tools policy; every tool is denied without one")
+        return refuse(
+            "manifest has no tools policy; every tool is denied without one",
+            mcp_stdio_proxy.lokahi_errors.POLICY_UNAVAILABLE,
+        )
     try:
         mcp_stdio_proxy.validate_tool_policy(manifest.tools)
     except ValueError as exc:
-        return refuse(f"invalid tools policy: {exc}")
+        return refuse(f"invalid tools policy: {exc}", mcp_stdio_proxy.lokahi_errors.POLICY_UNAVAILABLE)
 
     try:
         gateway = mcp_stdio_proxy.LokahiMCPGateway(
@@ -775,9 +802,11 @@ def main(argv: Any = None) -> int:
             default_requester=parsed.requester,
             default_operator=parsed.operator,
             ledger_path=parsed.ledger_path,
+            decision_log_path=parsed.decision_log_path,
+            decision_log_mask_keys=parsed.decision_log_mask_keys,
         )
     except mcp_stdio_proxy.GatewayConfigError as exc:
-        return refuse(str(exc))
+        return refuse(str(exc), getattr(exc, "code", None))
 
     # Operator-visible ledger choice: stdout is the protocol channel, so
     # this (and every diagnostic) goes to stderr.

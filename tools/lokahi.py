@@ -159,7 +159,7 @@ _REFUSED_REASON_BASES = frozenset({
     INPUT_UNMEASURABLE,
     "money_approval_not_verified", "write_irreversible_approval_not_verified",
     "provenance_none_for_non_read_tool",
-    "policy_bundle_expired", "approval_expired_at_execution",
+    "policy_bundle_expired", "approval_expired", "approval_expired_at_execution",
     "secure_state_active",
     "missing_attribute",
 })
@@ -1039,9 +1039,19 @@ class Decision:
     # T-252: bounded obligations (clamps) a rule emitted on this decision.
     # Empty everywhere the legacy engine ran; only a Permit carries one.
     obligations: tuple[BoundedObligation, ...] = ()
+    # L2 explain traces: additive, absent/empty on legacy decisions.
+    rule_id: str = ""
+    inputs: dict | None = None
+    trace: dict | None = None
+    steps: tuple = ()
 
     def __post_init__(self) -> None:
         self.obligations = normalize_obligations(self.obligations)
+
+    def to_explain(self, level: str = "fails") -> dict | None:
+        """Build and return a deterministic explain trace at ``level``."""
+        from lokahi_explain import trace_for_decision
+        return trace_for_decision(self, level)
 
     @property
     def allowed(self) -> bool:
@@ -1061,6 +1071,20 @@ class Decision:
         two can never disagree. Additive: deriving it changes nothing about
         ``verdict``, ``allowed`` or any serialised legacy field."""
         return on_fail_for_verdict(self.verdict, self.reasons, self.obligations)
+
+    @property
+    def error_code(self) -> str | None:
+        """The finite fail-closed taxonomy code for a non-permitting decision.
+
+        ``None`` for a compliant allow (or a not-applicable passthrough); every
+        denial/refusal/indeterminate decision maps to one code from
+        ``lokahi_errors.CODES``. Additive: no legacy verdict or reason changes.
+        """
+        if self.verdict in (COMPLIANT, NOT_APPLICABLE):
+            return None
+        from lokahi_errors import code_for_reasons
+
+        return code_for_reasons(self.reasons)
 
 
 # --------------------------------------------------------------------------
@@ -1166,12 +1190,25 @@ def manifest_status(
     A missing verification key is treated as an unverifiable manifest (v0.1.3):
     a gateway that cannot check signatures must not act as if they were valid.
     """
+    from lokahi_explain import RuleStep
     if not manifest.signature:
-        return Decision(FORBIDDEN, ["unsigned_manifest"], actuator_interlock=hold_mode)
+        return Decision(
+            FORBIDDEN, ["unsigned_manifest"], actuator_interlock=hold_mode,
+            rule_id="R1.manifest.unsigned",
+            steps=(RuleStep("R1.manifest.unsigned", 0, "fail", "unsigned_manifest", "manifest has no signature"),),
+        )
     if signer is None or not manifest.verify(signer):
-        return Decision(FORBIDDEN, ["unverifiable_manifest"], actuator_interlock=hold_mode)
+        return Decision(
+            FORBIDDEN, ["unverifiable_manifest"], actuator_interlock=hold_mode,
+            rule_id="R2.manifest.unverifiable",
+            steps=(RuleStep("R2.manifest.unverifiable", 0, "fail", "unverifiable_manifest", "manifest signature could not be verified"),),
+        )
     if manifest.expired(now):
-        return Decision(FORBIDDEN, ["expired_manifest"], actuator_interlock=hold_mode)
+        return Decision(
+            FORBIDDEN, ["expired_manifest"], actuator_interlock=hold_mode,
+            rule_id="R3.manifest.expired",
+            steps=(RuleStep("R3.manifest.expired", 0, "fail", "expired_manifest", "manifest is expired"),),
+        )
     return None
 
 
@@ -1195,85 +1232,172 @@ def _evaluate_manifest(
     the digest of this exact (manifest, action, round_nonce). Use `bind_consents`
     when the caller itself is the trusted channel that collected the votes.
     """
+    from lokahi_explain import RuleStep, build_inputs
+
     consents_list = list(consents)
+    effective_now = now if now is not None else time.time()
+    ledger_exceptions_used = None
+    if action.declared_by is not None and ledger is not None:
+        try:
+            window_hours = float(manifest.exceptions.get("window_hours", 24))
+            ledger_exceptions_used = ledger.count_exceptions_in_window(
+                manifest.node, effective_now, window_hours
+            )
+        except Exception:  # noqa: BLE001 - recorded as unavailable input
+            ledger_exceptions_used = None
+    inputs = build_inputs(
+        manifest, action, consents_list, now=effective_now, timed_out=timed_out,
+        round_nonce=round_nonce, ledger_exceptions_used=ledger_exceptions_used,
+    )
     is_physical = manifest.physical_envelope is not None or action.physical_params is not None
     hold_mode = "safe_mechanical_hold" if is_physical else "pass"
+    steps: list[RuleStep] = []
+    order = [
+        "R1.manifest.unsigned", "R2.manifest.unverifiable", "R3.manifest.expired",
+        "R4.forbidden_target", "R5.feature_out_of_manifest", "R5.physical_envelope",
+        "R6.jurisdiction_mismatch", "R7.residency_violation", "R8.exception_rate_exceeded",
+        "R9.within_manifest", "R13.suspended_by_ring", "R10.requester_in_ring",
+        "R11.requester_operator_in_ring", "R12.declaring_party_in_ring",
+        "R14.non_response", "R15.quorum",
+    ]
+
+    def add(rule_id: str, status: str, reason: str = "", note: str = "",
+            observed: dict | None = None) -> None:
+        steps.append(RuleStep(
+            rule_id=rule_id, index=len(steps), status=status,
+            reason=reason, note=note, observed=observed,
+        ))
+
+    def finish(decision: Decision, rule_id: str) -> Decision:
+        seen = {step.rule_id for step in steps}
+        if rule_id in order:
+            for later in order[order.index(rule_id) + 1:]:
+                if later not in seen:
+                    add(later, "skipped", note="not evaluated")
+        decision.rule_id = rule_id
+        decision.inputs = inputs
+        decision.steps = tuple(steps)
+        return decision
 
     # Rules 1-3: unsigned, unverifiable (or no key), expired -> forbidden
-    status = manifest_status(manifest, signer, now, hold_mode)
+    status = manifest_status(manifest, signer, effective_now, hold_mode)
     if status is not None:
+        status.inputs = inputs
+        status.steps = tuple(
+            RuleStep(s.rule_id, i, s.status, s.reason, s.note, inputs=None, observed=s.observed)
+            for i, s in enumerate(status.steps)
+        )
         return status
+    add("R1.manifest.unsigned", "pass", note="signature present")
+    add("R2.manifest.unverifiable", "pass", note="signature verified")
+    add("R3.manifest.expired", "pass", note="manifest not expired")
 
     # Rule 4: any requested feature in forbidden_targets -> forbidden (forbidden_target:<name>)
     permitted = set(manifest.informational)
     forbidden = set(manifest.forbidden_targets)
     requested = set(action.features)
     if requested & forbidden:
-        return Decision(
+        hit = sorted(requested & forbidden)
+        add("R4.forbidden_target", "fail", ",".join(f"forbidden_target:{t}" for t in hit),
+            "requested forbidden target", observed={"forbidden_targets": hit})
+        return finish(Decision(
             FORBIDDEN,
-            [f"forbidden_target:{t}" for t in sorted(requested & forbidden)],
+            [f"forbidden_target:{t}" for t in hit],
             actuator_interlock=hold_mode,
-        )
+        ), "R4.forbidden_target")
+    add("R4.forbidden_target", "pass", note="no forbidden target requested")
 
     # Rule 5: any requested feature absent from informational -> forbidden (feature_out_of_manifest:<name>)
     unknown = requested - permitted
     if unknown:
-        return Decision(
+        missing = sorted(unknown)
+        add("R5.feature_out_of_manifest", "fail",
+            ",".join(f"feature_out_of_manifest:{t}" for t in missing),
+            "requested feature not in manifest", observed={"unknown_features": missing})
+        return finish(Decision(
             FORBIDDEN,
-            [f"feature_out_of_manifest:{t}" for t in sorted(unknown)],
+            [f"feature_out_of_manifest:{t}" for t in missing],
             actuator_interlock=hold_mode,
-        )
+        ), "R5.feature_out_of_manifest")
+    add("R5.feature_out_of_manifest", "pass", note="all features declared")
 
     # Kinetic Ahimsa physical envelope verification.
-    # An action that declares physical parameters is a physical action, whether or
-    # not the manifest bounds it — the same test that picks `hold_mode` above. A
-    # manifest declaring no envelope cannot bound that action, and "no bound
-    # declared" must never read as "within bounds". This guard is unconditional;
-    # before it, `physical_without_envelope` existed only on the tool-policy path,
-    # so a physical action against an unbounded manifest returned COMPLIANT
-    # (audit A1, reproduced 2026-12-02).
     if action.physical_params is not None and manifest.physical_envelope is None:
-        return Decision(
+        add("R5.physical_envelope", "fail", "physical_without_envelope",
+            "physical action has no signed envelope")
+        return finish(Decision(
             FORBIDDEN,
             ["physical_without_envelope"],
             actuator_interlock="safe_mechanical_hold",
-        )
+        ), "R5.physical_envelope")
 
     if manifest.physical_envelope and action.physical_params:
         phys_violations = _check_physical_envelope(manifest.physical_envelope, action.physical_params)
         if phys_violations:
-            return Decision(FORBIDDEN, phys_violations, actuator_interlock="safe_mechanical_hold")
+            for violation in phys_violations:
+                add("R5.physical_envelope", "fail", violation,
+                    "physical envelope check failed")
+            return finish(Decision(
+                FORBIDDEN, phys_violations, actuator_interlock="safe_mechanical_hold"
+            ), "R5.physical_envelope")
+        add("R5.physical_envelope", "pass", note="physical parameters within envelope")
+    else:
+        add("R5.physical_envelope", "pass", note="no physical parameters")
 
     # Rule 6: action jurisdiction differs from manifest jurisdiction -> forbidden (jurisdiction_mismatch)
     if action.jurisdiction != manifest.jurisdiction:
-        return Decision(FORBIDDEN, ["jurisdiction_mismatch"], actuator_interlock=hold_mode)
+        add("R6.jurisdiction_mismatch", "fail", "jurisdiction_mismatch",
+            "action jurisdiction differs from manifest", observed={
+                "action_jurisdiction": action.jurisdiction,
+                "manifest_jurisdiction": manifest.jurisdiction,
+            })
+        return finish(Decision(
+            FORBIDDEN, ["jurisdiction_mismatch"], actuator_interlock=hold_mode
+        ), "R6.jurisdiction_mismatch")
+    add("R6.jurisdiction_mismatch", "pass", note="jurisdiction matches")
 
     # Rule 7: action stores outside residency -> forbidden (residency_violation:<name>)
     outside = set(action.stores_in) - set(manifest.residency)
     if outside:
-        return Decision(
+        outside_sorted = sorted(outside)
+        add("R7.residency_violation", "fail",
+            ",".join(f"residency_violation:{x}" for x in outside_sorted),
+            "storage outside residency", observed={"outside": outside_sorted})
+        return finish(Decision(
             FORBIDDEN,
-            [f"residency_violation:{x}" for x in sorted(outside)],
+            [f"residency_violation:{x}" for x in outside_sorted],
             actuator_interlock=hold_mode,
-        )
+        ), "R7.residency_violation")
+    add("R7.residency_violation", "pass", note="storage within residency")
 
     # Rule 8: emergency declaration exceeds manifest rate-cap -> forbidden (exception_rate_exceeded)
     if action.declared_by is not None:
         cap = int(manifest.exceptions.get("safety_critical", 0))
         window_hours = float(manifest.exceptions.get("window_hours", 24))
         ledger_used = (
-            ledger.count_exceptions_in_window(manifest.node, now if now is not None else time.time(), window_hours)
+            ledger.count_exceptions_in_window(manifest.node, effective_now, window_hours)
             if ledger is not None
             else 0
         )
         effective_used = max(action.exceptions_used, ledger_used)
         if effective_used >= cap:
-            return Decision(FORBIDDEN, ["exception_rate_exceeded"], actuator_interlock=hold_mode)
+            add("R8.exception_rate_exceeded", "fail", "exception_rate_exceeded",
+                "emergency exception rate cap reached", observed={
+                    "effective_used": effective_used, "cap": cap,
+                })
+            return finish(Decision(
+                FORBIDDEN, ["exception_rate_exceeded"], actuator_interlock=hold_mode
+            ), "R8.exception_rate_exceeded")
+        add("R8.exception_rate_exceeded", "pass", note="within exception cap")
+    else:
+        add("R8.exception_rate_exceeded", "pass", note="no emergency declaration")
 
     # Rule 9: fast path (reversible, not population-affecting, not an emergency override) -> compliant (within_manifest)
     needs_quorum = (not action.reversible) or action.population_affecting or (action.declared_by is not None)
     if not needs_quorum:
-        return Decision(COMPLIANT, ["within_manifest"], actuator_interlock="pass")
+        add("R9.within_manifest", "pass", "within_manifest", "fast path permitted")
+        return finish(Decision(COMPLIANT, ["within_manifest"], actuator_interlock="pass"), "R9.within_manifest")
+    add("R9.within_manifest", "skipped", note="quorum required")
 
     expected_digest = compute_action_digest(manifest, action, round_nonce)
 
@@ -1297,25 +1421,41 @@ def _evaluate_manifest(
     yes_ring = distinct_operators(non_conflicted_participants, decision_filter="yes")
 
     # Rule 13 (Checked prior to conflict rejection so a requester cannot mask a 2-of-3 steward freeze!):
-    # Two or more distinct, non-conflicted operators voting "no" -> forbidden (suspended_by_ring)
     no_votes = distinct_operators(non_conflicted_participants, decision_filter="no")
     if len(no_votes) >= SUSPENSION_QUORUM:
-        return Decision(FORBIDDEN, ["suspended_by_ring"], QUORUM, 0, actuator_interlock=hold_mode)
+        add("R13.suspended_by_ring", "fail", "suspended_by_ring",
+            "suspension quorum reached", observed={"no_votes": len(no_votes)})
+        return finish(Decision(
+            FORBIDDEN, ["suspended_by_ring"], QUORUM, 0, actuator_interlock=hold_mode
+        ), "R13.suspended_by_ring")
+    add("R13.suspended_by_ring", "pass", note="no suspension quorum")
 
     # Rules 10-12: Conflict-of-interest exclusion across submitted ring participants
-    # Rule 10: requesting node in ring -> forbidden (requester_in_ring)
     if any(c.node == action.requester for c in active_participants):
-        return Decision(FORBIDDEN, ["requester_in_ring"], QUORUM, len(yes_ring), actuator_interlock=hold_mode)
+        add("R10.requester_in_ring", "fail", "requester_in_ring",
+            "requester node submitted a vote")
+        return finish(Decision(
+            FORBIDDEN, ["requester_in_ring"], QUORUM, len(yes_ring), actuator_interlock=hold_mode
+        ), "R10.requester_in_ring")
+    add("R10.requester_in_ring", "pass", note="requester not in ring")
 
-    # Rule 11: requesting operator in ring -> forbidden (requester_operator_in_ring)
     if action.requester_operator and any(c.operator == action.requester_operator for c in active_participants):
-        return Decision(FORBIDDEN, ["requester_operator_in_ring"], QUORUM, len(yes_ring), actuator_interlock=hold_mode)
+        add("R11.requester_operator_in_ring", "fail", "requester_operator_in_ring",
+            "requester operator submitted a vote")
+        return finish(Decision(
+            FORBIDDEN, ["requester_operator_in_ring"], QUORUM, len(yes_ring), actuator_interlock=hold_mode
+        ), "R11.requester_operator_in_ring")
+    add("R11.requester_operator_in_ring", "pass", note="requester operator not in ring")
 
-    # Rule 12: emergency-declaring party in ring -> forbidden (declaring_party_in_ring)
     if action.declared_by and any(c.operator == action.declared_by for c in active_participants):
-        return Decision(FORBIDDEN, ["declaring_party_in_ring"], QUORUM, len(yes_ring), actuator_interlock=hold_mode)
+        add("R12.declaring_party_in_ring", "fail", "declaring_party_in_ring",
+            "declaring party submitted a vote")
+        return finish(Decision(
+            FORBIDDEN, ["declaring_party_in_ring"], QUORUM, len(yes_ring), actuator_interlock=hold_mode
+        ), "R12.declaring_party_in_ring")
+    add("R12.declaring_party_in_ring", "pass", note="declaring party not in ring")
 
-    # Rule 14 (The Ahimsa Timeout Rule): timeout with fewer than three distinct operators -> forbidden (non_response)
+    # Rule 14 (The Ahimsa Timeout Rule)
     if timed_out and len(yes_ring) < QUORUM:
         default_retract = (
             str(manifest.physical_envelope.get("timeout_interlock_mode", "normal_retract"))
@@ -1323,13 +1463,26 @@ def _evaluate_manifest(
             else "normal_retract"
         )
         retract_mode = default_retract if is_physical else "pass"
-        return Decision(FORBIDDEN, ["non_response"], QUORUM, len(yes_ring), actuator_interlock=retract_mode)
+        add("R14.non_response", "fail", "non_response", "approval window timed out",
+            observed={"yes_operators": len(yes_ring), "quorum": QUORUM})
+        return finish(Decision(
+            FORBIDDEN, ["non_response"], QUORUM, len(yes_ring), actuator_interlock=retract_mode
+        ), "R14.non_response")
+    add("R14.non_response", "pass", note="not timed out" if not timed_out else "quorum present")
 
     # Rule 15: fewer than three distinct operators -> escalate (insufficient_disjoint_consent); else compliant (quorum_met)
     if len(yes_ring) < QUORUM:
-        return Decision(ESCALATE, ["insufficient_disjoint_consent"], QUORUM, len(yes_ring), actuator_interlock=hold_mode)
-
-    return Decision(COMPLIANT, ["quorum_met"], QUORUM, len(yes_ring), actuator_interlock="pass")
+        add("R15.quorum", "fail", "insufficient_disjoint_consent",
+            "fewer distinct yes operators than quorum",
+            observed={"yes_operators": len(yes_ring), "quorum": QUORUM})
+        return finish(Decision(
+            ESCALATE, ["insufficient_disjoint_consent"], QUORUM, len(yes_ring), actuator_interlock=hold_mode
+        ), "R15.quorum")
+    add("R15.quorum", "pass", "quorum_met", "distinct operator quorum met",
+        observed={"yes_operators": len(yes_ring), "quorum": QUORUM})
+    return finish(Decision(
+        COMPLIANT, ["quorum_met"], QUORUM, len(yes_ring), actuator_interlock="pass"
+    ), "R15.quorum")
 
 
 def _is_physical(manifest: Any, action: Any) -> bool:
@@ -1356,52 +1509,87 @@ def evaluate(
     round_nonce: str = "",
     require_bound_consent: bool = True,
     obligation: Any = None,
+    explain: str = "none",
 ) -> Decision:
     """Decide one action against one manifest, fail closed (T-252).
 
     Wraps ``_evaluate_manifest`` (the 15 normative rules, unchanged) with the
-    two paths the legacy engine lacked:
+    two paths the legacy engine lacked, plus L2 explain traces:
 
-    * any rule/attribute error while evaluating -- a non-numeric physical
-      parameter, a missing action field, a malformed exceptions cap -- is an
-      ``indeterminate`` decision (outcome REFUSED), never an exception
-      escaping to the caller and never a guessed verdict;
+    * any rule/attribute error while evaluating is an ``indeterminate``
+      decision (outcome REFUSED), never an exception escaping to the caller;
     * `obligation` (a ``BoundedObligation`` or its dict form) is validated
       and attached to a compliant decision, with a ``clamped_to_bound``
-      reason. An invalid obligation fails closed as ``indeterminate``
-      instead of riding on a Permit. On a deny/escalate the obligation is
-      not attached: a clamp bounds a permission, it does not create one.
+      reason. An invalid obligation fails closed as ``indeterminate``;
+    * `explain` selects the trace level (``none``/``notes``/``fails``/``full``).
+      Every deny/escalate/indeterminate always carries a ``fails`` trace unless
+      a richer level was requested; allows carry a trace only when requested.
 
     Legacy behaviour is otherwise byte-identical: compliant / forbidden /
     escalate verdicts, reasons and quorum fields are exactly as before.
     """
+    from lokahi_explain import RuleStep, build_inputs, normalize_level
+
+    level = normalize_level(explain) if explain is not None else "none"
+    effective_now = now if now is not None else time.time()
+    consents_list = list(consents)
     try:
         decision = _evaluate_manifest(
-            manifest, action, consents, signer=signer, now=now,
+            manifest, action, consents_list, signer=signer, now=effective_now,
             timed_out=timed_out, ledger=ledger, round_nonce=round_nonce,
             require_bound_consent=require_bound_consent,
         )
     except Exception as exc:  # noqa: BLE001 - fail closed, do not propagate
         hold = "safe_mechanical_hold" if _is_physical(manifest, action) else "pass"
-        return Decision(
+        try:
+            inputs = build_inputs(
+                manifest, action, consents_list, now=effective_now,
+                timed_out=timed_out, round_nonce=round_nonce,
+            )
+        except Exception:  # noqa: BLE001
+            inputs = {}
+        decision = Decision(
             INDETERMINATE,
             [f"indeterminate:evaluation_error:{type(exc).__name__}"],
             actuator_interlock=hold,
+            rule_id="rule:evaluation_error",
+            inputs=inputs,
+            steps=(RuleStep(
+                "rule:evaluation_error", 0, "error",
+                f"indeterminate:evaluation_error:{type(exc).__name__}",
+                "evaluation raised an exception",
+            ),),
         )
     if obligation is not None and decision.allowed:
         try:
             bound = normalize_obligations(obligation)
         except (TypeError, ValueError) as exc:
-            return Decision(
+            decision = Decision(
                 INDETERMINATE,
                 [f"indeterminate:invalid_obligation:{type(exc).__name__}"],
                 decision.quorum_required,
                 decision.quorum_met,
                 actuator_interlock=decision.actuator_interlock,
+                rule_id="rule:invalid_obligation",
+                inputs=decision.inputs,
+                steps=(RuleStep(
+                    "rule:invalid_obligation", 0, "error",
+                    f"indeterminate:invalid_obligation:{type(exc).__name__}",
+                    "obligation failed validation",
+                ),),
             )
-        decision.obligations = decision.obligations + bound
-        if "clamped_to_bound" not in decision.reasons:
-            decision.reasons = [*decision.reasons, "clamped_to_bound"]
+        else:
+            decision.obligations = decision.obligations + bound
+            if "clamped_to_bound" not in decision.reasons:
+                decision.reasons = [*decision.reasons, "clamped_to_bound"]
+    is_deny = decision.verdict not in (COMPLIANT, NOT_APPLICABLE)
+    trace_level = level
+    if is_deny and trace_level == "none":
+        trace_level = "fails"
+    if trace_level == "none":
+        decision.trace = None
+    else:
+        decision.trace = decision.to_explain(trace_level)
     return decision
 
 
@@ -1465,7 +1653,13 @@ def _rule_matches(rule: Any, rule_id: str, attributes: Mapping[str, Any]) -> tup
     return True, None
 
 
-def evaluate_rules(rules: Iterable[Any], attributes: Mapping[str, Any] | None = None) -> Decision:
+def evaluate_rules(
+    rules: Iterable[Any],
+    attributes: Mapping[str, Any] | None = None,
+    *,
+    known_rule_ids: Iterable[str] | Mapping[str, Any] | None = None,
+    explain: str = "none",
+) -> Decision:
     """Evaluate ordered allow/deny/require_approval rules against attributes.
 
     Each rule is a mapping (or object) with ``effect`` plus optional ``id``,
@@ -1479,13 +1673,63 @@ def evaluate_rules(rules: Iterable[Any], attributes: Mapping[str, Any] | None = 
     ``not_applicable`` when it matches. No matching rule -> ``not_applicable``;
     an unknown effect, a malformed rule, a missing attribute or a raising
     condition -> ``indeterminate`` (fail closed, ``allowed`` is False).
+``known_rule_ids`` (optional): when supplied, a rule whose id is not in
+    that finite registry fails closed as ``indeterminate`` with
+    ``unknown_rule:<id>`` before any rule is evaluated. Passing an invalid
+    registry is itself an indeterminate refusal.
+
+    ``explain`` selects the deterministic trace level.
     """
+    from lokahi_explain import RuleStep, build_generic_inputs, normalize_level
+
+    level = normalize_level(explain) if explain is not None else "none"
+    steps: list[RuleStep] = []
+    inputs = build_generic_inputs(attributes if attributes is not None else {})
     if attributes is None:
         attributes = {}
     if not isinstance(attributes, Mapping):
-        return Decision(INDETERMINATE, ["indeterminate:invalid_attributes"])
+        decision = Decision(
+            INDETERMINATE, ["indeterminate:invalid_attributes"],
+            rule_id="rule:invalid_attributes", inputs=inputs,
+            steps=(RuleStep("rule:invalid_attributes", 0, "error",
+                            "indeterminate:invalid_attributes", "attributes must be a mapping"),),
+        )
+        decision.trace = decision.to_explain(level if level != "none" else "fails")
+        return decision
+
+    known: set[str] | None = None
+    if known_rule_ids is not None:
+        if isinstance(known_rule_ids, Mapping):
+            known = {str(key) for key in known_rule_ids}
+        elif isinstance(known_rule_ids, (str, bytes)):
+            return Decision(INDETERMINATE, ["indeterminate:invalid_known_rule_ids"])
+        else:
+            try:
+                known = {str(key) for key in known_rule_ids}
+            except TypeError:
+                return Decision(INDETERMINATE, ["indeterminate:invalid_known_rule_ids"])
+
+    def finish(decision: Decision, rule_id: str, status: str, reason: str,
+               note: str = "", observed: dict | None = None) -> Decision:
+        steps.append(RuleStep(rule_id, len(steps), status, reason, note, observed=observed))
+        decision.rule_id = rule_id
+        decision.inputs = inputs
+        decision.steps = tuple(steps)
+        trace_level = level
+        if decision.verdict not in (COMPLIANT, NOT_APPLICABLE) and trace_level == "none":
+            trace_level = "fails"
+        decision.trace = None if trace_level == "none" else decision.to_explain(trace_level)
+        return decision
+
     for index, rule in enumerate(rules):
-        rule_id = str(_rule_field(rule, "id") or f"rule:{index}")
+        raw_rule_id = str(_rule_field(rule, "id") or f"rule:{index}")
+        rule_id = raw_rule_id if raw_rule_id.startswith("rule:") else f"rule:{raw_rule_id}"
+        if known is not None and raw_rule_id not in known:
+            return finish(
+                Decision(INDETERMINATE, [f"unknown_rule:{raw_rule_id}"]),
+                rule_id, "error", f"unknown_rule:{raw_rule_id}",
+                "rule id is not in the known-rule registry",
+            )
         raw_effect = _rule_field(rule, "effect", _rule_field(rule, "verdict"))
         effect_word = (
             raw_effect.strip().lower().replace("-", "_").replace(" ", "_")
@@ -1493,33 +1737,69 @@ def evaluate_rules(rules: Iterable[Any], attributes: Mapping[str, Any] | None = 
         )
         effect = _RULE_EFFECTS.get(effect_word)
         if effect is None:
-            return Decision(INDETERMINATE, [f"indeterminate:unknown_rule_effect:{rule_id}"])
-        matched, error = _rule_matches(rule, rule_id, attributes)
+            return finish(
+                Decision(INDETERMINATE, [f"indeterminate:unknown_rule_effect:{raw_rule_id}"]),
+                rule_id, "error", f"indeterminate:unknown_rule_effect:{raw_rule_id}",
+                "unknown rule effect",
+            )
+        matched, error = _rule_matches(rule, raw_rule_id, attributes)
         if error is not None:
-            return Decision(INDETERMINATE, [error])
+            return finish(
+                Decision(INDETERMINATE, [error]), rule_id, "error", error,
+                "rule condition or attribute error",
+            )
         if not matched:
+            steps.append(RuleStep(
+                rule_id, len(steps), "skipped", "", "condition not met",
+            ))
             continue
         if effect == "not_applicable":
-            return Decision(NOT_APPLICABLE, ["no_rule_matched"])
+            return finish(
+                Decision(NOT_APPLICABLE, ["no_rule_matched"]),
+                rule_id, "pass", "no_rule_matched", "rule matched with not_applicable effect",
+            )
         if effect == "deny":
-            return Decision(FORBIDDEN, [f"rule_deny:{rule_id}"])
+            return finish(
+                Decision(FORBIDDEN, [f"rule_deny:{raw_rule_id}"]),
+                rule_id, "fail", f"rule_deny:{raw_rule_id}", "deny rule matched",
+            )
         if effect == "require_approval":
-            return Decision(ESCALATE, [f"rule_require_approval:{rule_id}"])
+            return finish(
+                Decision(ESCALATE, [f"rule_require_approval:{raw_rule_id}"]),
+                rule_id, "fail", f"rule_require_approval:{raw_rule_id}",
+                "approval required",
+            )
         obligations: tuple[BoundedObligation, ...] = ()
         raw_obligation = _rule_field(rule, "obligation")
         if raw_obligation is not None:
             try:
                 obligations = normalize_obligations(raw_obligation)
             except (TypeError, ValueError) as exc:
-                return Decision(
-                    INDETERMINATE,
-                    [f"indeterminate:invalid_obligation:{rule_id}:{type(exc).__name__}"],
+                return finish(
+                    Decision(
+                        INDETERMINATE,
+                        [f"indeterminate:invalid_obligation:{raw_rule_id}:{type(exc).__name__}"],
+                    ),
+                    rule_id, "error",
+                    f"indeterminate:invalid_obligation:{raw_rule_id}:{type(exc).__name__}",
+                    "rule obligation failed validation",
                 )
-        reasons = [f"rule_allow:{rule_id}"]
+        reasons = [f"rule_allow:{raw_rule_id}"]
         if obligations:
             reasons.append("clamped_to_bound")
-        return Decision(COMPLIANT, reasons, obligations=obligations)
-    return Decision(NOT_APPLICABLE, ["no_rule_matched"])
+        return finish(
+            Decision(COMPLIANT, reasons, obligations=obligations),
+            rule_id, "pass", f"rule_allow:{raw_rule_id}", "allow rule matched",
+        )
+    decision = Decision(NOT_APPLICABLE, ["no_rule_matched"])
+    decision.rule_id = "rule:no_match"
+    decision.inputs = inputs
+    decision.steps = tuple(steps) + (
+        RuleStep("rule:no_match", len(steps), "skipped", "no_rule_matched",
+                 "no rule matched"),
+    )
+    decision.trace = None if level == "none" else decision.to_explain(level)
+    return decision
 
 
 # --------------------------------------------------------------------------
@@ -1548,11 +1828,15 @@ class Ledger:
     signer is attached again.
     """
 
-    def __init__(self, canon: int = CANON_PY, signer=None) -> None:
+    def __init__(self, canon: int = CANON_PY, signer=None, on_append=None) -> None:
         if canon not in CANON_VERSIONS:
             raise ValueError(f"unknown canonical version: {canon}")
+        if on_append is not None and not callable(on_append):
+            raise ValueError("on_append must be callable")
         self.canon = canon
         self.signer = signer
+        self.on_append = on_append
+        self.on_append_errors = 0
         self.entries: list[dict] = []
 
     def _head(self) -> str:
@@ -1574,6 +1858,11 @@ class Ledger:
             )
         body["hash"] = digest(self.canon, body)
         self.entries.append(body)
+        if self.on_append is not None:
+            try:
+                self.on_append(body)
+            except Exception:  # noqa: BLE001 - logging/handoff must never change a decision
+                self.on_append_errors += 1
         return body
 
     def append(

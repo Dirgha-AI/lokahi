@@ -1,0 +1,9 @@
+{
+  "rules": [
+    {
+      "id": "bad-conditions",
+      "effect": "allow",
+      "conditions": "not-a-list"
+    }
+  ]
+}

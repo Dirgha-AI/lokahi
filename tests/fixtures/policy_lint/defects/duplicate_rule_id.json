@@ -1,0 +1,41 @@
+{
+  "format": "lokahi-rule-ir/1",
+  "rules": [
+    {
+      "id": "dup-rule",
+      "verdict": "ALLOW",
+      "effect": "ALLOW",
+      "principal": {
+        "operator": "any",
+        "value": null
+      },
+      "action": {
+        "operator": "==",
+        "value": "Action::read_meter"
+      },
+      "resource": {
+        "operator": "any",
+        "value": null
+      },
+      "conditions": []
+    },
+    {
+      "id": "dup-rule",
+      "verdict": "ALLOW",
+      "effect": "ALLOW",
+      "principal": {
+        "operator": "any",
+        "value": null
+      },
+      "action": {
+        "operator": "==",
+        "value": "Action::write_meter"
+      },
+      "resource": {
+        "operator": "any",
+        "value": null
+      },
+      "conditions": []
+    }
+  ]
+}

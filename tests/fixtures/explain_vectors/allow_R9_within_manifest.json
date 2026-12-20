@@ -1,0 +1,183 @@
+{
+  "name": "R9.within_manifest.allow",
+  "trace": {
+    "decision": {
+      "actuator_interlock": "pass",
+      "obligations": [],
+      "on_fail": "noop",
+      "outcome": "ALLOW",
+      "quorum_met": 0,
+      "quorum_required": 0,
+      "reasons": [
+        "within_manifest"
+      ],
+      "verdict": "compliant"
+    },
+    "inputs": {
+      "action": {
+        "declared_by": null,
+        "exceptions_used": 0,
+        "features": [
+          "meter_id"
+        ],
+        "jurisdiction": "IN-DL",
+        "physical_params": null,
+        "population_affecting": false,
+        "purpose": "",
+        "requester": "svc-req",
+        "requester_operator": "org-req",
+        "reversible": true,
+        "stores_in": [],
+        "tool": "read_meter"
+      },
+      "consents": [],
+      "ledger_exceptions_used": null,
+      "manifest": {
+        "consent_threshold": null,
+        "exceptions": {
+          "safety_critical": 10,
+          "window_hours": 24
+        },
+        "expires": "2030-01-01T00:00:00Z",
+        "forbidden_targets": [
+          "protest_history"
+        ],
+        "informational": [
+          "meter_id"
+        ],
+        "jurisdiction": "IN-DL",
+        "node": "explain-node",
+        "physical_envelope": null,
+        "residency": [
+          "IN-DL"
+        ],
+        "sequence": null,
+        "tools_digest": ""
+      },
+      "now": 1800000000.0,
+      "round_nonce": "",
+      "timed_out": false
+    },
+    "inputs_digest": "6991477593c8d7de98e54d261e68489b14e26d773449768cc1c1802ce9cf2d2b",
+    "inputs_masked": false,
+    "level": "full",
+    "rule_id": "R9.within_manifest",
+    "steps": [
+      {
+        "index": 0,
+        "note": "signature present",
+        "reason": "",
+        "rule_id": "R1.manifest.unsigned",
+        "status": "pass"
+      },
+      {
+        "index": 1,
+        "note": "signature verified",
+        "reason": "",
+        "rule_id": "R2.manifest.unverifiable",
+        "status": "pass"
+      },
+      {
+        "index": 2,
+        "note": "manifest not expired",
+        "reason": "",
+        "rule_id": "R3.manifest.expired",
+        "status": "pass"
+      },
+      {
+        "index": 3,
+        "note": "no forbidden target requested",
+        "reason": "",
+        "rule_id": "R4.forbidden_target",
+        "status": "pass"
+      },
+      {
+        "index": 4,
+        "note": "all features declared",
+        "reason": "",
+        "rule_id": "R5.feature_out_of_manifest",
+        "status": "pass"
+      },
+      {
+        "index": 5,
+        "note": "no physical parameters",
+        "reason": "",
+        "rule_id": "R5.physical_envelope",
+        "status": "pass"
+      },
+      {
+        "index": 6,
+        "note": "jurisdiction matches",
+        "reason": "",
+        "rule_id": "R6.jurisdiction_mismatch",
+        "status": "pass"
+      },
+      {
+        "index": 7,
+        "note": "storage within residency",
+        "reason": "",
+        "rule_id": "R7.residency_violation",
+        "status": "pass"
+      },
+      {
+        "index": 8,
+        "note": "no emergency declaration",
+        "reason": "",
+        "rule_id": "R8.exception_rate_exceeded",
+        "status": "pass"
+      },
+      {
+        "index": 9,
+        "note": "fast path permitted",
+        "reason": "within_manifest",
+        "rule_id": "R9.within_manifest",
+        "status": "pass"
+      },
+      {
+        "index": 10,
+        "note": "not evaluated",
+        "reason": "",
+        "rule_id": "R13.suspended_by_ring",
+        "status": "skipped"
+      },
+      {
+        "index": 11,
+        "note": "not evaluated",
+        "reason": "",
+        "rule_id": "R10.requester_in_ring",
+        "status": "skipped"
+      },
+      {
+        "index": 12,
+        "note": "not evaluated",
+        "reason": "",
+        "rule_id": "R11.requester_operator_in_ring",
+        "status": "skipped"
+      },
+      {
+        "index": 13,
+        "note": "not evaluated",
+        "reason": "",
+        "rule_id": "R12.declaring_party_in_ring",
+        "status": "skipped"
+      },
+      {
+        "index": 14,
+        "note": "not evaluated",
+        "reason": "",
+        "rule_id": "R14.non_response",
+        "status": "skipped"
+      },
+      {
+        "index": 15,
+        "note": "not evaluated",
+        "reason": "",
+        "rule_id": "R15.quorum",
+        "status": "skipped"
+      }
+    ],
+    "trace_hash": "d49b862d747b1c5547d96fb80ebefab83cb392e3ca3d4a389f4ed39e7fda6813",
+    "trace_id": "sha256:70610d1ab3ae88f1b8a1b5b3d390ee4aec50ccbf670c1b0b7140a690837595b6",
+    "v": 1
+  }
+}

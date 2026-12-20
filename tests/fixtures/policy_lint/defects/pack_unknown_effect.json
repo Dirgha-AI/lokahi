@@ -1,0 +1,10 @@
+{
+  "pack_id": "lint-pack",
+  "version": "1",
+  "tool_class_map": {
+    "read_file": "teleport"
+  },
+  "deny_tools": [
+    "read_file"
+  ]
+}

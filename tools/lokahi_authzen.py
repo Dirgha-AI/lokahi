@@ -144,6 +144,10 @@ class AuthZENRequest:
             arguments=dict(self.action_properties),
             consumer=self.subject_id,
             attributes=self.evaluation_attributes(),
+            log_context={
+                "resource": self.resource_id,
+                "context": dict(self.context),
+            },
         )
 
 
@@ -520,6 +524,7 @@ def evaluate(
     *,
     now: Optional[float] = None,
     relations: Any = None,
+    explain: Optional[str] = None,
 ) -> lokahi_ops.DecideResult:
     """Call the one existing operation layer; never re-implement policy.
 
@@ -568,6 +573,8 @@ def evaluate(
     decide_request = request.decide_request()
     if now is not None:
         decide_request = _dc_replace(decide_request, now=now)
+    if explain is not None:
+        decide_request = _dc_replace(decide_request, explain=explain)
     result = lokahi_ops.decide(gateway, decide_request)
     if relation_evidence is not None:
         response = dict(result.response or {})
@@ -628,7 +635,11 @@ def decision_response(
         "resource_type": request.resource_type,
         "resource_id": request.resource_id,
         "context_keys": sorted(request.context),
+        "rule_id": result.rule_id,
+        "trace_digest": result.trace_digest,
     }
+    if isinstance(result.trace, dict):
+        context["trace"] = dict(result.trace)
     if request_id is not None:
         context["request_id"] = request_id
     if isinstance(evidence, Mapping):

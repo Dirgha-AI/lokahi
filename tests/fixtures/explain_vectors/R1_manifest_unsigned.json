@@ -1,0 +1,73 @@
+{
+  "name": "R1.manifest.unsigned",
+  "trace": {
+    "decision": {
+      "actuator_interlock": "pass",
+      "obligations": [],
+      "on_fail": "exception",
+      "outcome": "REFUSED",
+      "quorum_met": 0,
+      "quorum_required": 0,
+      "reasons": [
+        "unsigned_manifest"
+      ],
+      "verdict": "forbidden"
+    },
+    "inputs": {
+      "action": {
+        "declared_by": null,
+        "exceptions_used": 0,
+        "features": [
+          "meter_id"
+        ],
+        "jurisdiction": "IN-DL",
+        "physical_params": null,
+        "population_affecting": false,
+        "purpose": "",
+        "requester": "svc-req",
+        "requester_operator": "org-req",
+        "reversible": true,
+        "stores_in": [],
+        "tool": "read_meter"
+      },
+      "consents": [],
+      "ledger_exceptions_used": null,
+      "manifest": {
+        "consent_threshold": null,
+        "exceptions": {},
+        "expires": "2030-01-01T00:00:00Z",
+        "forbidden_targets": [],
+        "informational": [
+          "meter_id"
+        ],
+        "jurisdiction": "IN-DL",
+        "node": "n",
+        "physical_envelope": null,
+        "residency": [
+          "IN-DL"
+        ],
+        "sequence": null,
+        "tools_digest": ""
+      },
+      "now": 1800000000.0,
+      "round_nonce": "",
+      "timed_out": false
+    },
+    "inputs_digest": "4b6519bb873e4527537cb49d0e019e4d21dcbd9a93446f44bffe8b73cfb55bcf",
+    "inputs_masked": false,
+    "level": "fails",
+    "rule_id": "R1.manifest.unsigned",
+    "steps": [
+      {
+        "index": 0,
+        "note": "manifest has no signature",
+        "reason": "unsigned_manifest",
+        "rule_id": "R1.manifest.unsigned",
+        "status": "fail"
+      }
+    ],
+    "trace_hash": "12f5728c3b4783b79fdbec45d5f3fe0cf26dfd37ebdc320a1c16c07070862304",
+    "trace_id": "sha256:e2b09cc8aef264ea3f342a4f0414072a505a54ab602d21d79c251ee6c70901c7",
+    "v": 1
+  }
+}

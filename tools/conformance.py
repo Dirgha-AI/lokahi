@@ -470,6 +470,142 @@ def run_in_process(suite: Suite) -> None:
     suite.check("manifests without optional fields keep a stable canonical form",
                 lambda: legacy.verify(signer))
 
+    # --- L6 fail-closed error taxonomy fault-injection matrix ------------
+    run_fault_injection(suite, signer, manifest)
+
+
+def run_fault_injection(suite: Suite, signer: Signer, manifest: Manifest) -> None:
+    """L6: each injected fault must be an explicit DENY with a named code+reason."""
+    from lokahi import Approval, evaluate_rules
+    from mcp_stdio_proxy import ApprovalStore, LokahiMCPGateway
+
+    def gw(**kw):
+        return LokahiMCPGateway(manifest, signer, approvers={}, approval_store=ApprovalStore(), **kw)
+
+    def data_of(response: dict) -> dict:
+        if response.get("allowed"):
+            return response.get("lokahi_receipt") or {}
+        return (response.get("error") or {}).get("data") or {}
+
+    # 1. timeout: approval window closes without quorum -> non_response / timeout
+    timeout_gw = gw()
+    first = timeout_gw.intercept(call("cutoff_water_valve", {"meter_id": "M-1"}), now=NOW)
+    late = timeout_gw.intercept(
+        call("cutoff_water_valve", {"meter_id": "M-1"}, 2), now=NOW + 901
+    )
+    suite.check("fault: approval timeout denies with timeout code", lambda: (
+        not first.get("allowed")
+        and not late.get("allowed")
+        and "non_response" in reasons_of(late)
+        and data_of(late).get("error_code") == "timeout"
+        and bool(data_of(late).get("error_reason"))
+    ))
+
+    # 2. malformed JSON-RPC / call shapes -> malformed_call
+    malformed_gw = gw()
+    malformed = [
+        ["not", "an", "object"],
+        {"jsonrpc": "1.0", "id": 1, "method": "tools/call",
+         "params": {"name": "read_meter", "arguments": {}}},
+        {"jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": "nope"},
+        {"jsonrpc": "2.0", "id": 1, "method": "tools/call",
+         "params": {"name": "read_meter", "arguments": ["nope"]}},
+    ]
+    malformed_responses = [malformed_gw.intercept(message, now=NOW) for message in malformed]
+    suite.check("fault: malformed calls all deny with malformed_call code", lambda: all(
+        not response.get("allowed")
+        and data_of(response).get("error_code") == "malformed_call"
+        for response in malformed_responses
+    ))
+
+    # 3. unknown rule id -> unknown_rule
+    unknown_rule = evaluate_rules(
+        [{"id": "no-such-rule", "effect": "allow"}], {},
+        known_rule_ids={"read-meter"},
+    )
+    suite.check("fault: unknown rule id denies with unknown_rule code", lambda: (
+        not unknown_rule.allowed
+        and unknown_rule.verdict == "indeterminate"
+        and unknown_rule.reasons == ["unknown_rule:no-such-rule"]
+        and unknown_rule.error_code == "unknown_rule"
+    ))
+
+    # 4. missing signature / wrong key -> signature_invalid
+    unsigned = gw_signed(None)
+    unsigned_response = unsigned.intercept(call("read_meter", {"meter_id": "M-1"}), now=NOW)
+    wrong_key = LokahiMCPGateway(
+        manifest, Signer(b"a-different-key-0000000000000"),
+        approvers={}, approval_store=ApprovalStore(),
+    )
+    wrong_response = wrong_key.intercept(call("read_meter", {"meter_id": "M-1"}), now=NOW)
+    suite.check("fault: missing or wrong manifest signature denies with signature_invalid code", lambda: (
+        not unsigned_response.get("allowed")
+        and not wrong_response.get("allowed")
+        and data_of(unsigned_response).get("error_code") == "signature_invalid"
+        and data_of(wrong_response).get("error_code") == "signature_invalid"
+    ))
+
+    # 5. unavailable policy / invalid manifest -> policy_unavailable / invalid_manifest
+    no_policy_manifest = base_manifest(tools=None).sign(signer)
+    no_policy_response = LokahiMCPGateway(
+        no_policy_manifest, signer, approvers={}, approval_store=ApprovalStore()
+    ).intercept(call("read_meter", {"meter_id": "M-1"}), now=NOW)
+    suite.check("fault: missing tool policy denies with policy_unavailable code", lambda: (
+        not no_policy_response.get("allowed")
+        and "no_tool_policy" in reasons_of(no_policy_response)
+        and data_of(no_policy_response).get("error_code") == "policy_unavailable"
+    ))
+    expired_manifest = base_manifest(expires="2020-01-01T00:00:00Z").sign(signer)
+    expired_response = LokahiMCPGateway(
+        expired_manifest, signer, approvers={}, approval_store=ApprovalStore()
+    ).intercept(call("read_meter", {"meter_id": "M-1"}), now=NOW)
+    suite.check("fault: expired manifest denies with invalid_manifest code", lambda: (
+        not expired_response.get("allowed")
+        and data_of(expired_response).get("error_code") == "invalid_manifest"
+    ))
+
+    # 6. engine exception -> internal_error (never allow, never raise)
+    class _RaisingPreflight:
+        def check(self, _input, _manifest):
+            raise RuntimeError("synthetic engine fault")
+
+    fault_gw = gw()
+    fault_gw.preflight = _RaisingPreflight()
+    fault_response = fault_gw.intercept(call("read_meter", {"meter_id": "M-1"}), now=NOW)
+    suite.check("fault: engine exception denies with internal_error code", lambda: (
+        not fault_response.get("allowed")
+        and data_of(fault_response).get("error_code") == "internal_error"
+        and any("cascade_exception" in r for r in reasons_of(fault_response))
+        and fault_gw.ledger.verify()[0]
+    ))
+
+    # 7. expired approval -> approval_expired, never counted
+    expired_store = ApprovalStore()
+    expired_store.add(Approval(
+        "approver:expired", "device:expired", "yes", "digest",
+        "2020-01-01T00:00:00Z", "expired-nonce",
+    ).sign(Signer(b"conformance-expired-approver-key")))
+    expired_gw = LokahiMCPGateway(
+        manifest, signer,
+        approvers={"approver:expired": Signer(b"conformance-expired-approver-key")},
+        approval_store=expired_store,
+    )
+    opened = expired_gw.intercept(call("cutoff_water_valve", {"meter_id": "M-2"}), now=NOW)
+    opened_digest = digest_of(opened)
+    expired_store.add(Approval(
+        "approver:expired", "device:expired", "yes", str(opened_digest),
+        "2020-01-01T00:00:00Z", "expired-nonce-2",
+    ).sign(Signer(b"conformance-expired-approver-key")))
+    expired_response = expired_gw.intercept(
+        call("cutoff_water_valve", {"meter_id": "M-2"}, 2), now=NOW + 1
+    )
+    suite.check("fault: expired approval denies with approval_expired code", lambda: (
+        not expired_response.get("allowed")
+        and "approval_expired" in reasons_of(expired_response)
+        and data_of(expired_response).get("error_code") == "approval_expired"
+        and data_of(expired_response).get("quorum_met") == 0
+    ))
+
 
 def gw_signed(signer: Optional[Signer]):
     s = signer or Signer(b"unused-but-long-enough-key-000000")

@@ -15,6 +15,65 @@ These entries remove no refusal: both changes only refuse more.
   engine from the tool call and manifest; `verify-chain` CLI and pinned
   fixture under `tests/fixtures/verdict_chain/`; docs in
   `docs/VERDICT_CHAIN.md`. Standard library only, no new dependency.
+- Fail-closed error taxonomy and MCP gateway conformance (L6):
+  `tools/lokahi_errors.py` defines a finite code set (`timeout`,
+  `malformed_call`, `unknown_rule`, `invalid_manifest`, `signature_invalid`,
+  `policy_unavailable`, `approval_expired`, `approval_required`,
+  `execution_failed`, `policy_denied`, `internal_error`) with a human reason
+  per code. Gateway refusals now carry `error_code`, `error_reason`, and
+  `reason` beside the unchanged legacy `reasons` (in error `data`, the error
+  envelope, and MCP `_meta.lokahi`); `lokahi_errors.py --json` emits the closed
+  taxonomy. Malformed JSON-RPC/call messages deny with `malformed_call:*`
+  instead of passing through; `evaluate_rules(..., known_rule_ids=...)` denies
+  unknown rule ids with `unknown_rule:<id>`; expired approvals add the named
+  `approval_expired` reason without counting; gateway cascade exceptions
+  always return an explicit `internal_error` DENY (fail-secure lock when
+  available, never a raw raise). `tools/conformance.py` gained the 8-check
+  fault-injection matrix (timeout, malformed calls, unknown rule, missing/wrong
+  signature, unavailable policy, expired manifest, engine exception, expired
+  approval) and `tests/test_fail_closed_taxonomy.py` covers the matrix plus
+  gateway/CLI JSON output. Documented in `docs/ERROR-TAXONOMY.md`.
+- Signed policy bundle lifecycle (L5): `tools/lokahi_policy_bundles.py` adds
+  the `lokahi-policy-bundle/v1` format (bundle id/version, rules or manifest
+  payload, JCS canonical SHA-256 digest, Ed25519 signature), a verifier that
+  refuses tampered, unsigned, wrong-key, unknown-alg, and malformed bundles,
+  a `PolicyBundleStore` with activate/version-conflict/rollback semantics,
+  and `lokahi-snapshot-token/v1` tokens whose decisions replay byte-identically
+  (tampered or non-reproducing tokens refused). CLI: `lokahi bundle
+  sign|verify|activate|rollback|decide|replay`; docs in
+  `docs/POLICY_BUNDLES.md`; tests in `tests/test_policy_bundles.py`.
+- Policy test framework (L3): `tools/lokahi_policy_tests.py` evaluates
+  declarative JSON golden cases (manifest + call + expected decision, verdict,
+  reason prefix and rule id) against the 15 ordered rules, emits deterministic
+  failure messages naming the rule id and canonical inputs, and enforces a
+  coverage gate requiring allow+deny cases for every rule (R1-R15). Golden
+  cases live in `tests/policy_cases/golden_rules.json`; all 50 red-team
+  corpus scenarios are mapped to rule IDs in
+  `tests/policy_cases/redteam_rule_map.json` and re-evaluated by the gate.
+  CI runs `python tools/lokahi_policy_tests.py --gate`; tests are in
+  `tests/test_policy_tests.py`; docs in `docs/policy-tests.md`. Stdlib only.
+- Decision log v1 (L1): `DecisionLogger` now emits a versioned, masked,
+  hash-chained NDJSON record per sealed ledger entry (v1 fields `v`,
+  `log_seq`, `log_prev`, `log_hash`, `ledger_hash`, `rule_id`,
+  `trace_digest`, `masking`). Value masking covers email, phone, Luhn card,
+  Aadhaar/PAN, OTP and inline secret assignments via
+  `tools/lokahi_log_masking.py`; `ChainedFileSink` resumes from a valid tail
+  and refuses malformed/tampered tails. `Ledger(on_append=...)` and
+  `DecisionLogHandoff` wire gateway, stdio, HTTP/AuthZEN, relay and
+  fail-secure events through one choke point. Offline verifier
+  `tools/verify_decision_log.py` checks schema, log chain, ledger chain,
+  ledger linkage and 100% coverage; `verify_ledger.py --decision-log` runs
+  the same check. Schema: `docs/schemas/decision-log-v1.schema.json`; doc:
+  `docs/DECISION_LOG.md`.
+- Explain traces (L2): deterministic JSON traces with `notes` / `fails` /
+  `full` levels (`tools/lokahi_explain.py`), rule IDs for all 15 manifest
+  rules and gateway layers, masked canonical inputs, `trace_id`/`trace_hash`
+  via JCS, and validation (`docs/EXPLAIN.md`,
+  `docs/schemas/explain-trace-v1.schema.json`). Every deny/escalate/
+  indeterminate carries `rule_id`, `inputs` and a valid trace; gateway
+  receipts, `lokahi_ops.DecideResult`, AuthZEN context and the decision log
+  expose the trace fields. `evaluate`/`evaluate_rules`/`intercept`/
+  `DecideRequest`/HTTP `?explain=`/FastMCP `decide` accept the level.
 - Generic SCITT verifier (T-174): `tools/lokahi_scitt_generic.py` verifies
   any issuer's Signed Statement -- our JSON COSE_Sign1 mirror, a DSSE
   envelope, or CBOR COSE_Sign1 -- against a caller-trusted key set,
@@ -60,6 +119,26 @@ These entries remove no refusal: both changes only refuse more.
   tools are removed from the catalogue at server build). There is no HTTP
   pause endpoint and no caller authentication on the operator methods yet:
   they are trusted embedding/operator APIs, like fail-secure re-arm.
+- Policy latency benchmark (L7): `benchmarks/policy_latency_bench.py` runs a
+  deterministic in-process workload (golden policy cases from
+  `conformance/v1/cases/` plus seeded randomized rule sets), warmup + N
+  iterations, reports p50/p95/p99/max in ms as JSON and a human table, and
+  gates p99 < 5 ms on process CPU time (wall-clock reported alongside for
+  transparency). `docs/LATENCY.md` records the methodology, measured numbers
+  and a neutral comparison table; external engine adapters are optional and
+  never bundled, and the external row is recorded as `not_run` here. Results
+  land in `benchmarks/results/policy_latency.{json,md}`. No runtime dependency
+  is added.
+- Policy static analysis lint (L4): `tools/lokahi_policy_lint.py` +
+  `tools/lokahi_lint.py` (`lokahi-lint`) analyze canonical rule IR, ordered
+  rule sets, manifests and policy packs for shadowed, conflicting and
+  unreachable rules; unknown/mistyped actions, effects and fields; missing
+  typed inputs; duplicate rule ids; dead conditions; and malformed shapes.
+  Deterministic findings carry rule ids, reasons and severities, with text
+  and JSON output plus optional `--schema` and `--actions` inputs. Planted
+  defect fixtures (100% caught) and benign fixtures plus all 50 red-team
+  golden scenarios (0 false positives) are pinned in `tests/test_policy_lint.py`;
+  see `docs/LINT.md`. Stdlib only, no new dependencies.
 
 ## v1.3.3 (2026-12-05): first trusted-publishing release preparation
 
