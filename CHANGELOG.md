@@ -6,6 +6,16 @@ Pilot-gap work (T-313/T-315); the tree carries no new version declaration.
 These entries remove no refusal: both changes only refuse more.
 
 ### Added
+- Policy test framework (L3): `tools/lokahi_policy_tests.py` evaluates
+  declarative JSON golden cases (manifest + call + expected decision, verdict,
+  reason prefix and rule id) against the 15 ordered rules, emits deterministic
+  failure messages naming the rule id and canonical inputs, and enforces a
+  coverage gate requiring allow+deny cases for every rule (R1-R15). Golden
+  cases live in `tests/policy_cases/golden_rules.json`; all 50 red-team
+  corpus scenarios are mapped to rule IDs in
+  `tests/policy_cases/redteam_rule_map.json` and re-evaluated by the gate.
+  CI runs `python tools/lokahi_policy_tests.py --gate`; tests are in
+  `tests/test_policy_tests.py`; docs in `docs/policy-tests.md`. Stdlib only.
 - Decision log v1 (L1): `DecisionLogger` now emits a versioned, masked,
   hash-chained NDJSON record per sealed ledger entry (v1 fields `v`,
   `log_seq`, `log_prev`, `log_hash`, `ledger_hash`, `rule_id`,

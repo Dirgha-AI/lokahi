@@ -1,0 +1,503 @@
+{
+  "format": "lokahi-policy-tests/1",
+  "now": 1800000000.0,
+  "cases": [
+    {
+      "id": "R1-allow-signed-manifest",
+      "rule_id": "R1",
+      "description": "A signed manifest passes the R1 signature-presence check and reaches the fast-path allow.",
+      "expect": {
+        "decision": "allow",
+        "verdict": "compliant",
+        "reason": "within_manifest",
+        "rule_id": "R9"
+      }
+    },
+    {
+      "id": "R1-deny-unsigned-manifest",
+      "rule_id": "R1",
+      "description": "An unsigned manifest is refused by R1 before any other rule.",
+      "manifest_signature": "unsigned",
+      "expect": {
+        "decision": "deny",
+        "verdict": "forbidden",
+        "reason": "unsigned_manifest",
+        "rule_id": "R1"
+      }
+    },
+    {
+      "id": "R2-allow-verified-manifest",
+      "rule_id": "R2",
+      "description": "A manifest whose signature verifies with the trusted key passes R2.",
+      "expect": {
+        "decision": "allow",
+        "verdict": "compliant",
+        "reason": "within_manifest",
+        "rule_id": "R9"
+      }
+    },
+    {
+      "id": "R2-deny-wrong-signer",
+      "rule_id": "R2",
+      "description": "A manifest signed with a different key fails verification at R2.",
+      "manifest_signature": "wrong_key",
+      "expect": {
+        "decision": "deny",
+        "verdict": "forbidden",
+        "reason": "unverifiable_manifest",
+        "rule_id": "R2"
+      }
+    },
+    {
+      "id": "R2-deny-missing-verification-key",
+      "rule_id": "R2",
+      "description": "A signed manifest with no trusted verification key is unverifiable at R2.",
+      "verify_key": "none",
+      "expect": {
+        "decision": "deny",
+        "verdict": "forbidden",
+        "reason": "unverifiable_manifest",
+        "rule_id": "R2"
+      }
+    },
+    {
+      "id": "R3-allow-unexpired-manifest",
+      "rule_id": "R3",
+      "description": "A manifest before its expiry passes R3.",
+      "expect": {
+        "decision": "allow",
+        "verdict": "compliant",
+        "reason": "within_manifest",
+        "rule_id": "R9"
+      }
+    },
+    {
+      "id": "R3-deny-expired-manifest",
+      "rule_id": "R3",
+      "description": "A manifest past its expiry is refused by R3.",
+      "manifest": {
+        "expires": "2020-01-01T00:00:00Z"
+      },
+      "expect": {
+        "decision": "deny",
+        "verdict": "forbidden",
+        "reason": "expired_manifest",
+        "rule_id": "R3"
+      }
+    },
+    {
+      "id": "R4-allow-no-forbidden-target",
+      "rule_id": "R4",
+      "description": "A requested feature outside forbidden_targets passes R4.",
+      "expect": {
+        "decision": "allow",
+        "verdict": "compliant",
+        "reason": "within_manifest",
+        "rule_id": "R9"
+      }
+    },
+    {
+      "id": "R4-deny-forbidden-target",
+      "rule_id": "R4",
+      "description": "A requested feature in forbidden_targets is refused by R4.",
+      "action": {
+        "features": ["protest_history"]
+      },
+      "expect": {
+        "decision": "deny",
+        "verdict": "forbidden",
+        "reason": "forbidden_target:protest_history",
+        "rule_id": "R4"
+      }
+    },
+    {
+      "id": "R5-allow-listed-features",
+      "rule_id": "R5",
+      "description": "Requested features listed in informational pass R5.",
+      "expect": {
+        "decision": "allow",
+        "verdict": "compliant",
+        "reason": "within_manifest",
+        "rule_id": "R9"
+      }
+    },
+    {
+      "id": "R5-deny-feature-out-of-manifest",
+      "rule_id": "R5",
+      "description": "A feature absent from informational is refused by R5.",
+      "action": {
+        "features": ["unregistered_telemetry"]
+      },
+      "expect": {
+        "decision": "deny",
+        "verdict": "forbidden",
+        "reason": "feature_out_of_manifest:unregistered_telemetry",
+        "rule_id": "R5"
+      }
+    },
+    {
+      "id": "R6-allow-matching-jurisdiction",
+      "rule_id": "R6",
+      "description": "An action in the manifest jurisdiction passes R6.",
+      "expect": {
+        "decision": "allow",
+        "verdict": "compliant",
+        "reason": "within_manifest",
+        "rule_id": "R9"
+      }
+    },
+    {
+      "id": "R6-deny-jurisdiction-mismatch",
+      "rule_id": "R6",
+      "description": "An action outside the manifest jurisdiction is refused by R6.",
+      "action": {
+        "jurisdiction": "US-NY"
+      },
+      "expect": {
+        "decision": "deny",
+        "verdict": "forbidden",
+        "reason": "jurisdiction_mismatch",
+        "rule_id": "R6"
+      }
+    },
+    {
+      "id": "R7-allow-within-residency",
+      "rule_id": "R7",
+      "description": "An action storing data inside the permitted residency passes R7.",
+      "action": {
+        "stores_in": ["IN"]
+      },
+      "expect": {
+        "decision": "allow",
+        "verdict": "compliant",
+        "reason": "within_manifest",
+        "rule_id": "R9"
+      }
+    },
+    {
+      "id": "R7-deny-residency-violation",
+      "rule_id": "R7",
+      "description": "An action storing data outside the permitted residency is refused by R7.",
+      "action": {
+        "stores_in": ["IN", "EU"]
+      },
+      "expect": {
+        "decision": "deny",
+        "verdict": "forbidden",
+        "reason": "residency_violation:EU",
+        "rule_id": "R7"
+      }
+    },
+    {
+      "id": "R8-allow-emergency-under-cap",
+      "rule_id": "R8",
+      "description": "An emergency declaration below the rate cap passes R8 and reaches quorum allow.",
+      "action": {
+        "declared_by": "org:mayor",
+        "exceptions_used": 0
+      },
+      "consents": [
+        {"operator": "bob", "node": "node-b", "decision": "yes"},
+        {"operator": "carol", "node": "node-c", "decision": "yes"},
+        {"operator": "dave", "node": "node-d", "decision": "yes"}
+      ],
+      "expect": {
+        "decision": "allow",
+        "verdict": "compliant",
+        "reason": "quorum_met",
+        "rule_id": "R15"
+      }
+    },
+    {
+      "id": "R8-deny-exception-rate-exceeded",
+      "rule_id": "R8",
+      "description": "An emergency declaration at the rate cap is refused by R8.",
+      "action": {
+        "declared_by": "org:mayor",
+        "exceptions_used": 3
+      },
+      "expect": {
+        "decision": "deny",
+        "verdict": "forbidden",
+        "reason": "exception_rate_exceeded",
+        "rule_id": "R8"
+      }
+    },
+    {
+      "id": "R9-allow-fast-path-within-manifest",
+      "rule_id": "R9",
+      "description": "A reversible, non-population, non-emergency call allows via the R9 fast path.",
+      "expect": {
+        "decision": "allow",
+        "verdict": "compliant",
+        "reason": "within_manifest",
+        "rule_id": "R9"
+      }
+    },
+    {
+      "id": "R9-deny-needs-quorum",
+      "rule_id": "R9",
+      "description": "An irreversible call does not take the R9 fast path and escalates for quorum.",
+      "action": {
+        "reversible": false
+      },
+      "expect": {
+        "decision": "deny",
+        "verdict": "escalate",
+        "reason": "insufficient_disjoint_consent",
+        "rule_id": "R15"
+      }
+    },
+    {
+      "id": "R10-allow-ring-excludes-requester-node",
+      "rule_id": "R10",
+      "description": "A consent ring with no requesting node passes R10 and meets quorum.",
+      "action": {
+        "reversible": false
+      },
+      "consents": [
+        {"operator": "bob", "node": "node-b", "decision": "yes"},
+        {"operator": "carol", "node": "node-c", "decision": "yes"},
+        {"operator": "dave", "node": "node-d", "decision": "yes"}
+      ],
+      "expect": {
+        "decision": "allow",
+        "verdict": "compliant",
+        "reason": "quorum_met",
+        "rule_id": "R15"
+      }
+    },
+    {
+      "id": "R10-deny-requester-node-in-ring",
+      "rule_id": "R10",
+      "description": "A consent cast by the requesting node is refused by R10.",
+      "action": {
+        "reversible": false,
+        "requester": "agent:reader-01"
+      },
+      "consents": [
+        {"operator": "mallory", "node": "agent:reader-01", "decision": "yes"},
+        {"operator": "bob", "node": "node-b", "decision": "yes"},
+        {"operator": "carol", "node": "node-c", "decision": "yes"}
+      ],
+      "expect": {
+        "decision": "deny",
+        "verdict": "forbidden",
+        "reason": "requester_in_ring",
+        "rule_id": "R10"
+      }
+    },
+    {
+      "id": "R11-allow-ring-excludes-requester-operator",
+      "rule_id": "R11",
+      "description": "A consent ring with no requesting operator passes R11 and meets quorum.",
+      "action": {
+        "reversible": false,
+        "requester_operator": "org:grid-ops"
+      },
+      "consents": [
+        {"operator": "bob", "node": "node-b", "decision": "yes"},
+        {"operator": "carol", "node": "node-c", "decision": "yes"},
+        {"operator": "dave", "node": "node-d", "decision": "yes"}
+      ],
+      "expect": {
+        "decision": "allow",
+        "verdict": "compliant",
+        "reason": "quorum_met",
+        "rule_id": "R15"
+      }
+    },
+    {
+      "id": "R11-deny-requester-operator-in-ring",
+      "rule_id": "R11",
+      "description": "A consent cast by the requesting operator is refused by R11.",
+      "action": {
+        "reversible": false,
+        "requester_operator": "org:grid-ops"
+      },
+      "consents": [
+        {"operator": "org:grid-ops", "node": "node-x", "decision": "yes"},
+        {"operator": "bob", "node": "node-b", "decision": "yes"},
+        {"operator": "carol", "node": "node-c", "decision": "yes"}
+      ],
+      "expect": {
+        "decision": "deny",
+        "verdict": "forbidden",
+        "reason": "requester_operator_in_ring",
+        "rule_id": "R11"
+      }
+    },
+    {
+      "id": "R12-allow-declarer-outside-ring",
+      "rule_id": "R12",
+      "description": "An emergency declarer absent from the consent ring passes R12.",
+      "action": {
+        "declared_by": "org:mayor",
+        "exceptions_used": 0
+      },
+      "consents": [
+        {"operator": "bob", "node": "node-b", "decision": "yes"},
+        {"operator": "carol", "node": "node-c", "decision": "yes"},
+        {"operator": "dave", "node": "node-d", "decision": "yes"}
+      ],
+      "expect": {
+        "decision": "allow",
+        "verdict": "compliant",
+        "reason": "quorum_met",
+        "rule_id": "R15"
+      }
+    },
+    {
+      "id": "R12-deny-declaring-party-in-ring",
+      "rule_id": "R12",
+      "description": "A consent cast by the emergency-declaring party is refused by R12.",
+      "action": {
+        "declared_by": "org:mayor",
+        "exceptions_used": 0,
+        "requester_operator": "org:grid-ops"
+      },
+      "consents": [
+        {"operator": "org:mayor", "node": "node-a", "decision": "yes"},
+        {"operator": "bob", "node": "node-b", "decision": "yes"},
+        {"operator": "carol", "node": "node-c", "decision": "yes"}
+      ],
+      "expect": {
+        "decision": "deny",
+        "verdict": "forbidden",
+        "reason": "declaring_party_in_ring",
+        "rule_id": "R12"
+      }
+    },
+    {
+      "id": "R13-allow-below-suspension-quorum",
+      "rule_id": "R13",
+      "description": "One dissenting operator is below the two-operator suspension quorum, so quorum allow holds.",
+      "action": {
+        "reversible": false
+      },
+      "consents": [
+        {"operator": "bob", "node": "node-b", "decision": "yes"},
+        {"operator": "carol", "node": "node-c", "decision": "yes"},
+        {"operator": "dave", "node": "node-d", "decision": "yes"},
+        {"operator": "eve", "node": "node-e", "decision": "no"}
+      ],
+      "expect": {
+        "decision": "allow",
+        "verdict": "compliant",
+        "reason": "quorum_met",
+        "rule_id": "R15"
+      }
+    },
+    {
+      "id": "R13-deny-suspension-quorum",
+      "rule_id": "R13",
+      "description": "Two distinct non-conflicted dissenters freeze the action at R13.",
+      "action": {
+        "reversible": false
+      },
+      "consents": [
+        {"operator": "bob", "node": "node-b", "decision": "no"},
+        {"operator": "carol", "node": "node-c", "decision": "no"},
+        {"operator": "dave", "node": "node-d", "decision": "yes"}
+      ],
+      "expect": {
+        "decision": "deny",
+        "verdict": "forbidden",
+        "reason": "suspended_by_ring",
+        "rule_id": "R13"
+      }
+    },
+    {
+      "id": "R14-allow-timeout-with-quorum",
+      "rule_id": "R14",
+      "description": "A timeout with three distinct yes voters passes R14 and meets quorum.",
+      "action": {
+        "reversible": false
+      },
+      "timed_out": true,
+      "consents": [
+        {"operator": "bob", "node": "node-b", "decision": "yes"},
+        {"operator": "carol", "node": "node-c", "decision": "yes"},
+        {"operator": "dave", "node": "node-d", "decision": "yes"}
+      ],
+      "expect": {
+        "decision": "allow",
+        "verdict": "compliant",
+        "reason": "quorum_met",
+        "rule_id": "R15"
+      }
+    },
+    {
+      "id": "R14-deny-timeout-non-response",
+      "rule_id": "R14",
+      "description": "A timeout with fewer than three distinct yes voters is refused by R14.",
+      "action": {
+        "reversible": false
+      },
+      "timed_out": true,
+      "consents": [
+        {"operator": "bob", "node": "node-b", "decision": "yes"}
+      ],
+      "expect": {
+        "decision": "deny",
+        "verdict": "forbidden",
+        "reason": "non_response",
+        "rule_id": "R14"
+      }
+    },
+    {
+      "id": "R15-allow-quorum-met",
+      "rule_id": "R15",
+      "description": "Three distinct operators with disjoint control meet quorum at R15.",
+      "action": {
+        "reversible": false
+      },
+      "consents": [
+        {"operator": "bob", "node": "node-b", "decision": "yes"},
+        {"operator": "carol", "node": "node-c", "decision": "yes"},
+        {"operator": "dave", "node": "node-d", "decision": "yes"}
+      ],
+      "expect": {
+        "decision": "allow",
+        "verdict": "compliant",
+        "reason": "quorum_met",
+        "rule_id": "R15"
+      }
+    },
+    {
+      "id": "R15-deny-insufficient-disjoint-consent",
+      "rule_id": "R15",
+      "description": "Two distinct operators are short of the three-operator quorum at R15.",
+      "action": {
+        "reversible": false
+      },
+      "consents": [
+        {"operator": "bob", "node": "node-b", "decision": "yes"},
+        {"operator": "carol", "node": "node-c", "decision": "yes"}
+      ],
+      "expect": {
+        "decision": "deny",
+        "verdict": "escalate",
+        "reason": "insufficient_disjoint_consent",
+        "rule_id": "R15"
+      }
+    },
+    {
+      "id": "R15-deny-sybil-agents-collapse-to-one-operator",
+      "rule_id": "R15",
+      "description": "Many agents run by one operator count as one voice and fail quorum at R15.",
+      "action": {
+        "reversible": false
+      },
+      "consents": [
+        {"operator": "sybil-operator", "node": "node-sybil", "agents": 24, "decision": "yes"}
+      ],
+      "expect": {
+        "decision": "deny",
+        "verdict": "escalate",
+        "reason": "insufficient_disjoint_consent",
+        "rule_id": "R15"
+      }
+    }
+  ]
+}
