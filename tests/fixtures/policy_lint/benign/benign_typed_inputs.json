@@ -1,0 +1,24 @@
+{
+  "typed_inputs": {
+    "role": "string",
+    "action": "string"
+  },
+  "rules": [
+    {
+      "id": "allow-reader",
+      "effect": "allow",
+      "conditions": {
+        "role": "reader",
+        "action": "read_meter"
+      }
+    },
+    {
+      "id": "deny-writer",
+      "effect": "deny",
+      "conditions": {
+        "role": "writer",
+        "action": "write_meter"
+      }
+    }
+  ]
+}

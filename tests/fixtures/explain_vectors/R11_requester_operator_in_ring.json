@@ -1,0 +1,85 @@
+{
+  "name": "R11.requester_operator_in_ring",
+  "trace": {
+    "decision": {
+      "actuator_interlock": "pass",
+      "obligations": [],
+      "on_fail": "filter",
+      "outcome": "FORBIDDEN",
+      "quorum_met": 0,
+      "quorum_required": 3,
+      "reasons": [
+        "requester_operator_in_ring"
+      ],
+      "verdict": "forbidden"
+    },
+    "inputs": {
+      "action": {
+        "declared_by": null,
+        "exceptions_used": 0,
+        "features": [
+          "meter_id"
+        ],
+        "jurisdiction": "IN-DL",
+        "physical_params": null,
+        "population_affecting": false,
+        "purpose": "",
+        "requester": "svc-req",
+        "requester_operator": "op-req",
+        "reversible": false,
+        "stores_in": [],
+        "tool": "read_meter"
+      },
+      "consents": [
+        {
+          "bound_action_digest": "3ed85777e2cabf6903e71bc19f9b0a913ef8805de2cad3e1d86e33bbdabd5bc8",
+          "decision": "yes",
+          "node": "other-node",
+          "operator": "op-req"
+        }
+      ],
+      "ledger_exceptions_used": null,
+      "manifest": {
+        "consent_threshold": null,
+        "exceptions": {
+          "safety_critical": 10,
+          "window_hours": 24
+        },
+        "expires": "2030-01-01T00:00:00Z",
+        "forbidden_targets": [
+          "protest_history"
+        ],
+        "informational": [
+          "meter_id"
+        ],
+        "jurisdiction": "IN-DL",
+        "node": "explain-node",
+        "physical_envelope": null,
+        "residency": [
+          "IN-DL"
+        ],
+        "sequence": null,
+        "tools_digest": ""
+      },
+      "now": 1800000000.0,
+      "round_nonce": "",
+      "timed_out": false
+    },
+    "inputs_digest": "7003e9c46f85ae84ea1cb4fe0b1f14ca1b004055d73f6fafc8e76b7e6550a41d",
+    "inputs_masked": false,
+    "level": "fails",
+    "rule_id": "R11.requester_operator_in_ring",
+    "steps": [
+      {
+        "index": 12,
+        "note": "requester operator submitted a vote",
+        "reason": "requester_operator_in_ring",
+        "rule_id": "R11.requester_operator_in_ring",
+        "status": "fail"
+      }
+    ],
+    "trace_hash": "2ed274f9787d4a60a8b4378eb400cd6bb5a8647d9faae33cfab3356b3a2625f8",
+    "trace_id": "sha256:eacd7ca45ec2ac4c8e1aa871046dc085ca8125c6347cfcf313f90531d948d7d2",
+    "v": 1
+  }
+}

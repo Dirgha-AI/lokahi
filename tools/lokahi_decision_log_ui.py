@@ -322,6 +322,7 @@ def normalize_row(
             "outcome": _CORE_REFUSED,
             "policy_version": _text(default_policy_version) or "unknown",
             "receipt_id": "", "receipt_state": RECEIPT_MISSING, "reasons": [],
+            "rule_id": "", "trace_digest": "",
         }
     reasons_raw = _first(entry, [(None, "reasons"), ("extra", "reasons")])
     if isinstance(reasons_raw, (list, tuple)):
@@ -340,6 +341,10 @@ def normalize_row(
         "resource", "resource_id", "resourceId", "target", "object", "destination",
     )) or _resource_fallback(entry)
     source_verdict = _source_verdict(entry)
+    rule_id = _field(entry, ("rule_id", "trace_rule_id")) or ""
+    trace_digest = _field(entry, (
+        "trace_digest", "explain_trace_digest", "trace_id",
+    )) or ""
     return {
         "time": _format_time(_first(entry, [(None, k) for k in (
             "time", "ts", "timestamp", "decided_at", "created_at", "occurred_at",
@@ -361,6 +366,8 @@ def normalize_row(
         "receipt_id": receipt_id_for(entry),
         "receipt_state": receipt_state_for(entry, chain_verified=chain_verified),
         "reasons": reasons,
+        "rule_id": rule_id,
+        "trace_digest": trace_digest,
     }
 
 
@@ -461,6 +468,16 @@ def render_decision_log_html(
                 f'<small class="verdict-explanation">{html.escape(explanation_text)}</small>'
                 if explanation_text else ""
             )
+            rule_html = ""
+            if row.get("rule_id"):
+                rule_html = (
+                    f'<small class="rule-id">{html.escape(str(row["rule_id"]))}</small>'
+                )
+            trace_html = ""
+            if row.get("trace_digest"):
+                trace_html = (
+                    f'<small class="trace-digest">trace {html.escape(str(row["trace_digest"]))}</small>'
+                )
             body_rows.append(
                 "<tr>"
                 f"<td>{html.escape(row['time'])}</td>"
@@ -468,9 +485,9 @@ def render_decision_log_html(
                 f"<td>{html.escape(row['action'])}</td>"
                 f"<td>{html.escape(row['resource'])}</td>"
                 f'<td><span class="verdict verdict-{row["verdict"].lower()}">'
-                f"{html.escape(row['verdict'])}</span>{explanation}{reasons}</td>"
+                f"{html.escape(row['verdict'])}</span>{explanation}{reasons}{rule_html}</td>"
                 f"<td>{html.escape(row['policy_version'])}</td>"
-                f"<td><code>{receipt_id}</code></td>"
+                f"<td><code>{receipt_id}</code>{trace_html}</td>"
                 f"<td>{html.escape(row['receipt_state'])}</td>"
                 "</tr>"
             )

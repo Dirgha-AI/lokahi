@@ -734,6 +734,14 @@ def main(argv: Any = None) -> int:
     parser.add_argument("--approvals", help="JSONL file of signed approvals (written by tools/lokahi_approve.py)")
     parser.add_argument("--requester", default=DEFAULT_REQUESTER, help="Identity of the agent being gated")
     parser.add_argument("--operator", default=DEFAULT_OPERATOR, help="Who runs the agent (cannot approve its own calls)")
+    parser.add_argument(
+        "--decision-log-path",
+        help="Write one masked, hash-chained NDJSON decision-log line per ledger entry to this file.",
+    )
+    parser.add_argument(
+        "--decision-log-mask-keys", action="append", default=None,
+        help="Extra key-name substring patterns to mask in decision-log details (repeatable).",
+    )
     parsed = parser.parse_args(relay_args)
 
     def refuse(reason: str) -> int:
@@ -775,6 +783,8 @@ def main(argv: Any = None) -> int:
             default_requester=parsed.requester,
             default_operator=parsed.operator,
             ledger_path=parsed.ledger_path,
+            decision_log_path=parsed.decision_log_path,
+            decision_log_mask_keys=parsed.decision_log_mask_keys,
         )
     except mcp_stdio_proxy.GatewayConfigError as exc:
         return refuse(str(exc))

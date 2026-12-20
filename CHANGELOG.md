@@ -6,6 +6,38 @@ Pilot-gap work (T-313/T-315); the tree carries no new version declaration.
 These entries remove no refusal: both changes only refuse more.
 
 ### Added
+- Policy test framework (L3): `tools/lokahi_policy_tests.py` evaluates
+  declarative JSON golden cases (manifest + call + expected decision, verdict,
+  reason prefix and rule id) against the 15 ordered rules, emits deterministic
+  failure messages naming the rule id and canonical inputs, and enforces a
+  coverage gate requiring allow+deny cases for every rule (R1-R15). Golden
+  cases live in `tests/policy_cases/golden_rules.json`; all 50 red-team
+  corpus scenarios are mapped to rule IDs in
+  `tests/policy_cases/redteam_rule_map.json` and re-evaluated by the gate.
+  CI runs `python tools/lokahi_policy_tests.py --gate`; tests are in
+  `tests/test_policy_tests.py`; docs in `docs/policy-tests.md`. Stdlib only.
+- Decision log v1 (L1): `DecisionLogger` now emits a versioned, masked,
+  hash-chained NDJSON record per sealed ledger entry (v1 fields `v`,
+  `log_seq`, `log_prev`, `log_hash`, `ledger_hash`, `rule_id`,
+  `trace_digest`, `masking`). Value masking covers email, phone, Luhn card,
+  Aadhaar/PAN, OTP and inline secret assignments via
+  `tools/lokahi_log_masking.py`; `ChainedFileSink` resumes from a valid tail
+  and refuses malformed/tampered tails. `Ledger(on_append=...)` and
+  `DecisionLogHandoff` wire gateway, stdio, HTTP/AuthZEN, relay and
+  fail-secure events through one choke point. Offline verifier
+  `tools/verify_decision_log.py` checks schema, log chain, ledger chain,
+  ledger linkage and 100% coverage; `verify_ledger.py --decision-log` runs
+  the same check. Schema: `docs/schemas/decision-log-v1.schema.json`; doc:
+  `docs/DECISION_LOG.md`.
+- Explain traces (L2): deterministic JSON traces with `notes` / `fails` /
+  `full` levels (`tools/lokahi_explain.py`), rule IDs for all 15 manifest
+  rules and gateway layers, masked canonical inputs, `trace_id`/`trace_hash`
+  via JCS, and validation (`docs/EXPLAIN.md`,
+  `docs/schemas/explain-trace-v1.schema.json`). Every deny/escalate/
+  indeterminate carries `rule_id`, `inputs` and a valid trace; gateway
+  receipts, `lokahi_ops.DecideResult`, AuthZEN context and the decision log
+  expose the trace fields. `evaluate`/`evaluate_rules`/`intercept`/
+  `DecideRequest`/HTTP `?explain=`/FastMCP `decide` accept the level.
 - Generic SCITT verifier (T-174): `tools/lokahi_scitt_generic.py` verifies
   any issuer's Signed Statement -- our JSON COSE_Sign1 mirror, a DSSE
   envelope, or CBOR COSE_Sign1 -- against a caller-trusted key set,
@@ -61,6 +93,16 @@ These entries remove no refusal: both changes only refuse more.
   never bundled, and the external row is recorded as `not_run` here. Results
   land in `benchmarks/results/policy_latency.{json,md}`. No runtime dependency
   is added.
+- Policy static analysis lint (L4): `tools/lokahi_policy_lint.py` +
+  `tools/lokahi_lint.py` (`lokahi-lint`) analyze canonical rule IR, ordered
+  rule sets, manifests and policy packs for shadowed, conflicting and
+  unreachable rules; unknown/mistyped actions, effects and fields; missing
+  typed inputs; duplicate rule ids; dead conditions; and malformed shapes.
+  Deterministic findings carry rule ids, reasons and severities, with text
+  and JSON output plus optional `--schema` and `--actions` inputs. Planted
+  defect fixtures (100% caught) and benign fixtures plus all 50 red-team
+  golden scenarios (0 false positives) are pinned in `tests/test_policy_lint.py`;
+  see `docs/LINT.md`. Stdlib only, no new dependencies.
 
 ## v1.3.3 (2026-12-05): first trusted-publishing release preparation
 
