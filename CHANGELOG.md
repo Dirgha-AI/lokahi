@@ -1,9 +1,18 @@
 # Changelog
 
-## Unreleased
+## v1.3.3 (2026-12-22): signed policy bundles, fail-closed taxonomy, decision-to-anchor chain
 
-Pilot-gap work (T-313/T-315); the tree carries no new version declaration.
-These entries remove no refusal: both changes only refuse more.
+Release of everything on top of v1.3.2: the L1-L8 wave (decision log v1,
+explain traces, declarative policy tests, static analysis lint, signed policy
+bundles, fail-closed error taxonomy, latency benchmark, decision-to-anchor
+verdict chain) plus the pilot-gap work (durable sequence budgets, signed
+checkpoint anchoring, evidence exporter v2, explicit kill switch, generic
+SCITT verifier, verifiable-runtime benchmark) and the first
+trusted-publishing preparation. No entry removes a refusal: every change
+either refuses more or records more evidence for the same refusal. Version
+declarations (`pyproject.toml`, `lokahi.__version__`, this entry) stay
+`1.3.3`; v1.3.1 and v1.3.2 were tagged but never uploaded, so this is the
+first version that can carry the 1.3.2 tree and the work above.
 
 ### Added
 - Verdict chain (L8): `tools/lokahi_verdict_chain.py` binds a tool call's
@@ -140,7 +149,7 @@ These entries remove no refusal: both changes only refuse more.
   golden scenarios (0 false positives) are pinned in `tests/test_policy_lint.py`;
   see `docs/LINT.md`. Stdlib only, no new dependencies.
 
-## v1.3.3 (2026-12-05): first trusted-publishing release preparation
+### Release preparation (first trusted-publishing upload; not yet performed)
 
 Preparation for the first upload through PyPI Trusted Publishing (OIDC);
 **not yet uploaded to PyPI as of this entry's commit** — the upload remains
@@ -151,7 +160,7 @@ is the first version that can carry both the 1.3.2 tree and the
 receipt-compat changes that landed on top of it. No adoption/download
 numbers are stated anywhere: PyPI does not publish them via API.
 
-### Added
+#### Added
 - `.github/workflows/publish-pypi.yml` — release/manual-dispatch publishing
   workflow using `pypa/gh-action-pypi-publish` pinned by full commit SHA.
   It cannot run on push or pull request, and a manual dispatch defaults to
@@ -169,7 +178,7 @@ numbers are stated anywhere: PyPI does not publish them via API.
   `lokahi.__version__`, and this entry. See `docs/TEMPORAL_LEDGER.md`; its
   detailed entry remains under the v1.4.0-draft section below.
 
-### Changed
+#### Changed
 - Version 1.3.2 → 1.3.3 in `pyproject.toml` and `lokahi.__version__`
   (the two declarations `tests/test_version_consistency.py` holds equal,
   with this entry as the third).
