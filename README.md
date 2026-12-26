@@ -1,7 +1,7 @@
 <div align="center">
   <img src="assets/banner.png" alt="Dirgha Guard: a deterministic policy gate that decides allow, refuse or escalate before an agent tool call runs" width="100%">
 
-  <h1>Dirgha Guard (lokahi)</h1>
+  <h1>Dirgha Guard (Lokahi)</h1>
 
   <p><strong>The gate that says yes, no or ask, before the tool runs.</strong></p>
 </div>
