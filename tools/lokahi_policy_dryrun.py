@@ -79,6 +79,12 @@ def _print_simulation(report: dict) -> None:
 
 def main(argv: Sequence[str] | None = None) -> int:
     args = list(sys.argv[1:] if argv is None else argv)
+    if args and args[0] == "policy":
+        rest = args[1:]
+        if not rest or rest[0] not in ("diff", "simulate"):
+            from lokahi_policy_cli import main as policy_cli_main
+
+            return policy_cli_main(args)
     parser = argparse.ArgumentParser(prog="lokahi", description=__doc__.splitlines()[0])
     commands = parser.add_subparsers(dest="command", required=True)
 

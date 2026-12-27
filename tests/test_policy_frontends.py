@@ -396,11 +396,15 @@ def test_rego_one_liner_allow_rule():
     assert evaluate_ir(ir, context={"input": {"role": "guest"}}) == "REFUSE"
 
 
-def test_rego_deny_contains_template_element_refused():
+def test_rego_deny_contains_template_element_supported():
     ir = parse_rego_to_ir(
         "package lokahi\n"
+        "default allow = false\n"
+        'allow if { input.tool == "read" }\n'
         'deny contains $"tool {input.tool} denied" if { input.tool == "x" }\n')
-    assert_robot_refuses(ir, action="read")
+    assert ir["errors"] == [], ir
+    assert evaluate_ir(ir, context={"input": {"tool": "read"}}) == "ALLOW"
+    assert evaluate_ir(ir, context={"input": {"tool": "x"}}) == "REFUSE"
 
 
 def test_rego_allow_contains_head_refused():
@@ -419,7 +423,7 @@ def test_rego_raw_string_with_quote_is_refused_cleanly_not_internal_error():
         "package lokahi\n"
         "default allow = false\n"
         'allow if { input.action == "read" }\n'
-        'helper if { regex.match(`\\[[^"]`, input.action) }\n')
+        'helper if { input.action == sprintf(`%s[^"]`, [input.x]) }\n')
     assert_robot_refuses(ir, action="read")
     assert all("unparseable Rego policy" not in e["message"] for e in ir["errors"])
 
@@ -436,7 +440,7 @@ MALFORMED_REGO = [
     "",
     'allow if { input.action == "read_meter" }',  # missing package
     "package lokahi\ndefault allow = true\nallow if { input.action == \"read\" }",
-    'package lokahi\nallow if { startswith(input.action, "read") }',
+    'package lokahi\nallow if { count(input.roles) == input.min_roles }',
     'package lokahi\nallow if { input.action == data.actions.read }',
     'package lokahi\nallow if {}',
     'package lokahi\nallow if { input.velocity + 1 > 2 }',
@@ -456,7 +460,7 @@ def test_rego_valid_then_malformed_robot_discards_the_valid_rule():
         "package lokahi\n"
         "default allow = false\n"
         'allow if { input.action == "read_meter" }\n'
-        'deny if { startswith(input.action, "cutoff") }\n',
+        'deny if { input.velocity + 1 > 2 }\n',
         profile="robot")
     assert_robot_refuses(ir, action="read_meter")
 
@@ -465,7 +469,7 @@ def test_rego_agent_profile_reports_errors_and_keeps_parsed_rules():
     ir = parse_rego_to_ir(
         "package lokahi\n"
         'allow if { input.action == "read_meter" }\n'
-        'deny if { startswith(input.action, "cutoff") }\n',
+        'deny if { input.velocity + 1 > 2 }\n',
         profile="agent")
     assert ir["fail_closed"] is False
     assert ir["errors"]

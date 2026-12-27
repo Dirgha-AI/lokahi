@@ -970,6 +970,72 @@ def make_handler(
         manifest = getattr(gateway, "manifest", None)
         return str(getattr(manifest, "policy_version", "") or "")
 
+    data_api_ir = planner_ir if planner_active else None
+
+    def _opa_data_decision(input_doc: dict) -> dict:
+        """Evaluate the configured IR for one OPA-style ``input`` document."""
+        from lokahi_policy_frontends import evaluate_request
+
+        details = evaluate_request(data_api_ir, {"input": input_doc})
+        verdict = details["verdict"]
+        allow = verdict == "ALLOW"
+        if allow:
+            deny: list = []
+        elif verdict == "INDETERMINATE":
+            deny = ["INDETERMINATE"]
+        else:
+            deny = list(details["matched_refuse"]) or ["default"]
+        if allow:
+            outcome = "ALLOW"
+        elif details["matched_refuse"]:
+            outcome = "FORBIDDEN"
+        else:
+            outcome = "REFUSED"
+        encoded = json.dumps(
+            {"verdict": verdict, "input": input_doc},
+            sort_keys=True, separators=(",", ":"), ensure_ascii=False,
+        ).encode("utf-8")
+        decision_id = "dec-" + hashlib.sha256(encoded).hexdigest()[:24]
+        decision = {
+            "allowed": allow,
+            "verdict": verdict,
+            "outcome": outcome,
+            "reasons": list(deny),
+            "decision_id": decision_id,
+            "matched_allow": list(details["matched_allow"]),
+            "matched_refuse": list(details["matched_refuse"]),
+            "indeterminate": list(details["indeterminate"]),
+            "policy_version": _policy_version() or None,
+        }
+        return {"allow": allow, "deny": deny, "decision": decision,
+                "decision_id": decision_id}
+
+    def _opa_status_body() -> dict:
+        """Local status document for GET /v1/status (no discovery needed)."""
+        with stats_lock:
+            snapshot = dict(stats)
+        body: dict = {
+            "status": "ok",
+            "uptime_s": int(time.time() - started_at),
+            "policy_version": _policy_version() or None,
+            "policy_ir_configured": data_api_ir is not None,
+            "stats": snapshot,
+        }
+        if policy_repository is not None:
+            repo_status = dict(policy_repository.status())
+            repo_status["live_reload"] = (
+                policy_live_reload_watcher.status()
+                if policy_live_reload_watcher is not None
+                else {"enabled": False}
+            )
+            body["bundles"] = repo_status
+        if decision_stream_logger is not None:
+            try:
+                body["decision_log"] = decision_stream_logger.stats()
+            except Exception:  # noqa: BLE001 - status must not fail on a logger quirk
+                body["decision_log"] = {"available": False}
+        return body
+
     def _stream_decision_log(entry) -> None:
         """Emit one decision to the streaming sink. Fail-open, always.
 
@@ -1757,6 +1823,35 @@ def make_handler(
 
         # -- routes ----------------------------------------------------
         def do_GET(self) -> None:  # noqa: N802 - http.server API
+            if self.path.split("?", 1)[0] == "/v1/health":
+                ready = True
+                if hasattr(gateway, "failsecure") and gateway.failsecure is not None:
+                    ready = gateway.failsecure.has_privilege()
+                self._json(200 if ready else 503, {
+                    "status": "ok" if ready else "unavailable",
+                    "ready": ready,
+                    "uptime_s": int(time.time() - started_at),
+                })
+                return
+            if self.path.split("?", 1)[0] == "/v1/status":
+                _consumer, auth_headers, auth_error, auth_status = self._auth_consumer()
+                if auth_status is not None:
+                    self._json(auth_status, auth_error or {"error": "unauthorized"},
+                               extra_headers=auth_headers)
+                    return
+                try:
+                    body = _opa_status_body()
+                except Exception:  # noqa: BLE001 - a broken status surface is a 500
+                    bump("errors")
+                    self._json(500, {"error": "status_unavailable"})
+                    return
+                self._json(200, body)
+                return
+            if (self.path.split("?", 1)[0] == "/v1/data"
+                    or self.path.split("?", 1)[0].startswith("/v1/data/")):
+                self._json(405, {"error": "method_not_allowed",
+                                 "detail": "POST {\"input\": ...} to /v1/data/lokahi/allow"})
+                return
             if self.path in ("/healthz", "/health"):
                 self._json(200, {"status": "ok", "uptime_s": int(time.time() - started_at)})
                 return
@@ -2372,6 +2467,98 @@ def make_handler(
                 body.setdefault("context", {})["request_id"] = request_id
             self._json(200, body, extra_headers=rid_headers)
 
+        def _handle_opa_data(self) -> None:
+            """OPA-compatible Data API: POST /v1/data/lokahi/{allow,deny,decision}.
+
+            The request body is ``{"input": {...}}`` (OPA Data API shape);
+            the configured rule IR evaluates it with ``evaluate_ir_explain``.
+            Unknown paths under /v1/data return ``{}`` (OPA's undefined
+            document response). Requires ``planner_ir`` to be configured.
+            """
+            bump("requests")
+            _consumer, auth_headers, auth_error, auth_status = self._auth_consumer()
+            if auth_status is not None:
+                self._json(auth_status, auth_error or {"error": "unauthorized"},
+                           extra_headers=auth_headers)
+                return
+            if data_api_ir is None:
+                self._json(503, {
+                    "error": "policy_not_configured",
+                    "detail": "configure planner_ir to serve /v1/data",
+                })
+                return
+            content_type = self.headers.get("Content-Type", "").split(";", 1)[0].strip().lower()
+            if content_type != "application/json":
+                self._json(415, {"error": "unsupported_media_type",
+                                 "detail": "application/json required"})
+                return
+            length_header = self.headers.get("Content-Length")
+            if length_header is None:
+                self._json(411, {"error": "length_required"})
+                return
+            try:
+                length = int(length_header)
+            except ValueError:
+                self._json(400, {"error": "bad_length"})
+                return
+            if length <= 0:
+                self._json(400, {"error": "empty_body"})
+                return
+            if length > MAX_BODY_BYTES:
+                self._json(413, {"error": "body_too_large", "limit": MAX_BODY_BYTES})
+                return
+            raw = self.rfile.read(length)
+            try:
+                payload = json.loads(raw.decode("utf-8"))
+            except (UnicodeDecodeError, ValueError, RecursionError):
+                self._json(400, {"error": "invalid_json"})
+                return
+            if not isinstance(payload, dict):
+                self._json(400, {"error": "invalid_request",
+                                 "detail": "body must be a JSON object"})
+                return
+            input_doc = payload.get("input", {})
+            if not isinstance(input_doc, dict):
+                self._json(400, {"error": "invalid_input",
+                                 "detail": "input must be a JSON object"})
+                return
+            from urllib.parse import unquote, urlparse
+
+            data_path = unquote(urlparse(self.path).path)
+            if len(data_path) > 1:
+                data_path = data_path.rstrip("/") or "/"
+            try:
+                evaluated = _opa_data_decision(input_doc)
+            except Exception:  # noqa: BLE001 - evaluation errors fail closed
+                bump("errors")
+                self._json(500, {"error": "evaluation_failed"})
+                return
+            decision = evaluated["decision"]
+            if data_path == "/v1/data":
+                body = {"result": {"lokahi": {
+                    "allow": evaluated["allow"], "deny": evaluated["deny"],
+                    "decision": decision}}, "decision_id": evaluated["decision_id"]}
+            elif data_path == "/v1/data/lokahi":
+                body = {"result": {
+                    "allow": evaluated["allow"], "deny": evaluated["deny"],
+                    "decision": decision}, "decision_id": evaluated["decision_id"]}
+            elif data_path == "/v1/data/lokahi/allow":
+                body = {"result": evaluated["allow"],
+                        "decision_id": evaluated["decision_id"]}
+            elif data_path == "/v1/data/lokahi/deny":
+                body = {"result": evaluated["deny"],
+                        "decision_id": evaluated["decision_id"]}
+            elif data_path == "/v1/data/lokahi/decision":
+                body = {"result": decision, "decision_id": evaluated["decision_id"]}
+            else:
+                self._json(200, {})
+                return
+            if evaluated["allow"]:
+                bump("decisions")
+            else:
+                bump("refusals")
+            self._json(200, body)
+
         def do_POST(self) -> None:  # noqa: N802
             admin_path = self._admin_path()
             if admin_path == "/admin" or admin_path.startswith("/admin/"):
@@ -2391,6 +2578,10 @@ def make_handler(
                 return
             if receipt_viewer_enabled and self.path.split("?", 1)[0] == lokahi_receipt_viewer.RECEIPT_VIEWER_PATH:
                 self._handle_receipt_viewer_post()
+                return
+            if (self.path.split("?", 1)[0] == "/v1/data"
+                    or self.path.split("?", 1)[0].startswith("/v1/data/")):
+                self._handle_opa_data()
                 return
             if self.path != path:
                 self._json(404, {"error": "not_found"})
@@ -2493,6 +2684,7 @@ def make_handler(
     Handler.decision_logger = decision_stream_logger  # type: ignore[attr-defined]
     # Configured planner IR (None unless the plan route is active).
     Handler.planner_ir = planner_ir if planner_active else None  # type: ignore[attr-defined]
+    Handler.data_api_ir = data_api_ir  # type: ignore[attr-defined]
     # Admin API state: whether the routes are active, and the live in-memory
     # audit list (applied mutations only; see GET /admin/audit).
     Handler.admin_enabled = admin_active  # type: ignore[attr-defined]

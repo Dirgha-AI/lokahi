@@ -2265,6 +2265,11 @@ def main(argv: list[str] | None = None) -> int:
 
         return dryrun_main(supplied)
 
+    if supplied and supplied[0] == "decision-log":
+        from lokahi_decision_log_upload import main as decision_log_main
+
+        return decision_log_main(supplied)
+
     parser = argparse.ArgumentParser(description=f"Lokahi v{LOKAHI_VERSION} MCP JSON-RPC 2.0 cascading enforcement gateway")
     parser.add_argument("--version", action="version", version=f"Lokahi v{LOKAHI_VERSION}")
     parser.add_argument("--self-test", action="store_true", help="Run the built-in gateway self-test")

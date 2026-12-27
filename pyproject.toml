@@ -100,6 +100,8 @@ lokahi-simulate = "lokahi.lokahi_policy_dryrun:simulate_main"
 lokahi-scan-mcp = "lokahi.lokahi_mcp_scan:main"
 lokahi-lint = "lokahi.lokahi_lint:main"
 lokahi-verify-chain = "lokahi.lokahi_verdict_chain:main"
+lokahi-bundle = "lokahi.lokahi_policy_bundles:main"
+lokahi-decision-log = "lokahi.lokahi_decision_log_upload:main"
 
 [tool.setuptools]
 package-dir = {"lokahi" = "tools"}

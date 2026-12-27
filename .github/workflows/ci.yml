@@ -30,10 +30,10 @@ jobs:
         python-version: ["3.10", "3.11", "3.12", "3.13"]
 
     steps:
-    - uses: actions/checkout@v7
+    - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
 
     - name: Set up Python ${{ matrix.python-version }}
-      uses: actions/setup-python@v7
+      uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7
       with:
         python-version: ${{ matrix.python-version }}
 
@@ -85,10 +85,85 @@ jobs:
 
     - name: Upload the JUnit report
       if: always()
-      uses: actions/upload-artifact@v7
+      uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
       with:
         name: junit-${{ matrix.python-version }}
         path: junit-${{ matrix.python-version }}.xml
+
+  policy:
+    # Offline policy tooling: check/test/coverage/bench/fmt/export plus a real
+    # OPA dry run against a pinned OPA binary (sha256-checked).
+    name: Policy CLI and OPA export dry run
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+
+    steps:
+    - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+
+    - name: Set up Python 3.12
+      uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7
+      with:
+        python-version: "3.12"
+
+    - name: Check shipped manifests and example policy
+      run: |
+        set -euo pipefail
+        python tools/lokahi_policy_cli.py policy check \
+          policies/editorial/editorial-desk.manifest.json \
+          policies/hospital/clinical-board.manifest.json \
+          policies/utility/water-board.manifest.json \
+          policies/dak-coding-agent-mcp.json \
+          examples/opa-parity/water-board.rego \
+          examples/opa-parity/board-roles.cedar
+
+    - name: Run the example policy tests
+      run: |
+        set -euo pipefail
+        python tools/lokahi_policy_cli.py policy test \
+          examples/opa-parity/water-board.rego \
+          --cases examples/opa-parity/cases.json
+
+    - name: Coverage, bench and format gates
+      run: |
+        set -euo pipefail
+        python tools/lokahi_policy_cli.py policy coverage \
+          examples/opa-parity/water-board.rego \
+          --inputs examples/opa-parity/requests.json --fail-under 1.0
+        python tools/lokahi_policy_cli.py policy bench \
+          examples/opa-parity/water-board.rego \
+          --inputs examples/opa-parity/requests.json --iterations 100
+        python tools/lokahi_policy_cli.py policy fmt --check \
+          examples/opa-parity/water-board.rego
+
+    - name: Export Rego, Cedar and an OPA bundle
+      run: |
+        set -euo pipefail
+        python tools/lokahi_policy_cli.py policy export \
+          examples/opa-parity/water-board.rego --format rego --output exported.rego
+        python tools/lokahi_policy_cli.py policy export \
+          examples/opa-parity/board-roles.cedar --format cedar --output exported.cedar
+        python tools/lokahi_policy_cli.py policy export \
+          examples/opa-parity/water-board.rego --format opa-bundle --output bundle.tar.gz
+
+    - name: Install pinned OPA v1.23.3
+      run: |
+        set -euo pipefail
+        curl -fsSL -o opa \
+          https://github.com/open-policy-agent/opa/releases/download/v1.23.3/opa_linux_amd64_static
+        echo "eb9f15fa31dcef64b0becae753dbd3e27ec6fe7641748614d4ea7903af50bd1c  opa" | sha256sum -c -
+        chmod +x opa
+        ./opa version
+
+    - name: OPA dry run (exported bundle vs Lokahi)
+      run: |
+        set -euo pipefail
+        ./opa fmt --fail --diff exported.rego
+        ./opa check exported.rego
+        python tools/verify_opa_export.py \
+          --policy examples/opa-parity/water-board.rego \
+          --inputs examples/opa-parity/requests.json \
+          --opa ./opa --json | tee dryrun.json
+        python -c 'import json; r=json.load(open("dryrun.json")); assert r["agreement"] == 1.0 and r["opa_check"]["ok"], r'
 
   receipt:
     # The receipt is the product: `lokahi-vla-verify` is the only program an
@@ -99,10 +174,10 @@ jobs:
     timeout-minutes: 15
 
     steps:
-    - uses: actions/checkout@v7
+    - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
 
     - name: Set up Python 3.12
-      uses: actions/setup-python@v7
+      uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7
       with:
         python-version: "3.12"
 
@@ -147,10 +222,10 @@ jobs:
         python-version: ["3.10", "3.11", "3.12"]
 
     steps:
-    - uses: actions/checkout@v7
+    - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
 
     - name: Set up Python ${{ matrix.python-version }}
-      uses: actions/setup-python@v7
+      uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7
       with:
         python-version: ${{ matrix.python-version }}
 
@@ -160,7 +235,7 @@ jobs:
         python -m pip install "cryptography>=42.0" "wasmtime>=15.0" "pytest>=7.0" "hypothesis>=6.0" "tomli>=2.0; python_version < '3.11'"
 
     - name: Build the WASM pre-flight module
-      uses: dtolnay/rust-toolchain@stable
+      uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # stable
       with:
         targets: wasm32-unknown-unknown
     - name: cargo build (wasm)
@@ -212,8 +287,8 @@ jobs:
     name: Rust WASM kernel
     runs-on: ubuntu-latest
     steps:
-    - uses: actions/checkout@v7
-    - uses: dtolnay/rust-toolchain@stable
+    - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+    - uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # stable
       with:
         targets: wasm32-unknown-unknown
     - name: Unit tests
@@ -227,8 +302,8 @@ jobs:
     name: Packaging and CLI
     runs-on: ubuntu-latest
     steps:
-    - uses: actions/checkout@v7
-    - uses: actions/setup-python@v7
+    - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+    - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7
       with:
         python-version: "3.12"
 
