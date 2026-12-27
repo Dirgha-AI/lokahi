@@ -41,3 +41,9 @@ open Critical/High entry.
    stdio gateway, HTTP JSON-RPC, AuthZEN, and the WASM pre-flight bridge.
 6. **Findings register** — `findings.json` records every SANC-306 finding with
    severity and status; the rig fails if any Critical/High entry is open.
+
+The WASM parity check requires the built module at
+`tools/wasm_preflight/target/wasm32-unknown-unknown/release/lokahi_wasm_preflight.wasm`
+(build with `rustup target add wasm32-unknown-unknown && cargo build --release
+--target wasm32-unknown-unknown` in `tools/wasm_preflight`). A missing module
+fails `parity.wasm_bridge_available` rather than silently skipping.

@@ -4,12 +4,17 @@
 
 ### Security
 - **PEP principal binding (SANC-306 / SW02):** AuthZEN and planner routes now
-  bind the evaluated principal to the authenticated transport credential. OAuth
-  defaults to `bound` (principal = token `sub`); static bearer tokens default to
-  `pep` (legacy asserted-principal mode, echoing `context.pep`). A body
-  `subject.id` that differs from the authenticated principal is refused with
-  HTTP 403 `principal_mismatch` before the gateway, ledger or decision log is
-  touched. Explicit `trusted_pep_clients` / `trusted_pep_tokens` allowlists and
+  bind the evaluated principal to the authenticated transport credential.
+  `principal_binding="auto"` resolves to `bound` whenever a transport
+  credential is configured (OAuth principal = token `sub`; static bearer
+  principal = `bearer_principals[token]` or `bearer:<sha256(token)[:16]>`);
+  `pep` is the default only for an unauthenticated loopback server or when
+  explicitly configured. A body `subject.id` that differs from the
+  authenticated principal is refused with HTTP 403 `principal_mismatch` before
+  the gateway, ledger or decision log is touched. When the OAuth verifier
+  accepts more than one issuer, bound principals, PEP identities and consumers
+  are qualified as `<issuer>#<value>` so issuers cannot collide. Explicit
+  `trusted_pep_clients` / `trusted_pep_tokens` allowlists and
   `bearer_principals` mapping are available; `mcp_stdio_proxy.py` exposes
   `--principal-binding`, `--trusted-pep-client` and `--bearer-principals`.
   Regression coverage in `tests/test_principal_binding.py`; trust model in
@@ -24,15 +29,18 @@
   infinite window; `verify_policy_bundle` wraps embedded-NUL path errors.
 - **Offline verifier robustness:** `verify_evidence`, `verify_statement` and
   `verify_chain` fail closed with a report instead of raising on malformed
-  nested input; evidence chain links require `prev_entry` for non-genesis
-  entries; verdict chains bind the stored `tool_call` to its normalised form,
-  reject unknown receipt/proof fields and unknown signature-object fields.
+  nested input (including a non-string checkpoint signature); evidence chain
+  links require `prev_entry` for non-genesis entries; verdict chains bind the
+  stored `tool_call` to its normalised form, reject unknown receipt/proof
+  fields and unknown signature-object fields; `Ledger.verify` rejects a
+  non-finite `canon` version instead of raising `OverflowError`.
 - **Execution crash window:** when a durable ledger is configured, the gateway
-  persists a write-ahead execution intent (`<ledger>.intent`) before running a
-  tool and clears it only after the decision entry is appended. A process
-  killed between execution and ledger append leaves the intent behind, so a
-  restarted gateway refuses the retry (`execution_intent_unresolved`) instead
-  of executing twice; execution results are now inside the ledger entry hash.
+  persists a write-ahead execution intent (`<ledger>.intent`) under a lock
+  before running a tool and clears it only after the decision entry is
+  appended. A process killed between execution and ledger append leaves the
+  intent behind, so a restarted gateway refuses the retry
+  (`execution_intent_unresolved`) instead of executing twice; execution
+  results are now inside the ledger entry hash.
 - **WASM pre-flight:** `manifest_check` refuses non-ASCII `expires` strings
   instead of panicking on a byte-index slice; `regex_check` caches its
   compiled allowlist/blocklist regexes with `OnceLock`.
@@ -52,6 +60,9 @@
   `kill_worker.py` and `findings.json` — lifecycle, tamper, replay, kill
   boundaries, cross-caller parity (Python API, MCP stdio, HTTP JSON-RPC,
   AuthZEN, WASM bridge) and a zero-open-Critical/High findings register.
+- **CI:** `.github/workflows/conformance-hardening.yml` runs the adversarial
+  suite, the kill/tamper rig and bounded Python/Rust fuzz smoke campaigns on
+  every push and pull request.
 
 ## v1.3.3 (2026-12-22): signed policy bundles, fail-closed taxonomy, decision-to-anchor chain
 

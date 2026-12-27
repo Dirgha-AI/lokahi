@@ -150,7 +150,7 @@ class TestAuthZENLiveHTTP(unittest.TestCase):
         self.port = self._free_port()
         self.acl = _ACL()
         self.gateway = _gateway(tool_acl=self.acl)
-        handler = make_handler(self.gateway, bearer_tokens=[TOKEN])
+        handler = make_handler(self.gateway, bearer_tokens=[TOKEN], principal_binding="pep")
         self.server = ThreadingHTTPServer(("127.0.0.1", self.port), handler)
         self.thread = threading.Thread(target=self.server.serve_forever, daemon=True)
         self.thread.start()
@@ -398,7 +398,7 @@ class TestAuthZENLiveHTTP(unittest.TestCase):
             def intercept(self, message, now=None, consumer=None):
                 raise RuntimeError("synthetic failure")
 
-        handler = make_handler(BrokenGateway(), bearer_tokens=[TOKEN])
+        handler = make_handler(BrokenGateway(), bearer_tokens=[TOKEN], principal_binding="pep")
         broken_port = self._free_port()
         server = ThreadingHTTPServer(("127.0.0.1", broken_port), handler)
         thread = threading.Thread(target=server.serve_forever, daemon=True)

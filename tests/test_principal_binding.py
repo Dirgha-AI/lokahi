@@ -18,7 +18,9 @@ import hmac
 import json
 import os
 import socket
+import subprocess
 import sys
+import tempfile
 import threading
 import time
 import unittest
@@ -298,6 +300,159 @@ class TestOAuthPrincipalBinding(unittest.TestCase):
         finally:
             server.close()
 
+    def test_batch_fallback_single_evaluation_binds_principal(self):
+        for payload in (
+            _payload(subject_id="agent:admin"),
+            {**_payload(subject_id="agent:admin"), "evaluations": []},
+        ):
+            status, body, _ = self.server.post(
+                authzen.AUTHZEN_BATCH_PATH, payload, token=self.token,
+            )
+            self.assertEqual(status, 403)
+            self.assertEqual(body["error"], "principal_mismatch")
+        self.assertEqual(self.acl.seen, [])
+
+    def test_plan_route_authzen_shape_rejects_mismatched_principal(self):
+        server = _Server(
+            _gateway(tool_acl=self.acl),
+            oauth_verifier=_verifier(),
+            planner_ir=PLANNER_IR,
+        )
+        try:
+            status, body, _ = server.post(
+                planner.PLAN_PATH,
+                {
+                    "subject": {"type": "agent", "id": "agent:admin"},
+                    "action": {"name": "read_meter"},
+                    "resource": {"type": "Meter"},
+                },
+                token=self.token,
+            )
+            self.assertEqual(status, 403)
+            self.assertEqual(body["error"], "principal_mismatch")
+            status, body, _ = server.post(
+                planner.PLAN_PATH,
+                {
+                    "subject": {"type": "agent", "id": "user:alice"},
+                    "action": {"name": "read_meter"},
+                    "resource": {"type": "Meter"},
+                },
+                token=self.token,
+            )
+            self.assertEqual(status, 200)
+            self.assertEqual(body["context"]["consumer"], "user:alice")
+        finally:
+            server.close()
+
+    def test_multi_issuer_principals_are_qualified(self):
+        other_issuer = "https://idp.example/realms/other"
+        verifier = JWTVerifier(
+            issuers=[ISSUER, other_issuer],
+            audience=AUDIENCE,
+            algorithms=["HS256"],
+            hs256_secret=SECRET,
+        )
+        acl = _ACL()
+        server = _Server(_gateway(tool_acl=acl), oauth_verifier=verifier)
+        try:
+            token = _make_jwt(_oauth_claims())
+            qualified = f"{ISSUER}#user:alice"
+            status, body, _ = server.post(
+                authzen.AUTHZEN_PATH, _payload(subject_id="user:alice"), token=token,
+            )
+            self.assertEqual(status, 403)
+            self.assertEqual(body["error"], "principal_mismatch")
+            status, body, _ = server.post(
+                authzen.AUTHZEN_PATH, _payload(subject_id=qualified), token=token,
+            )
+            self.assertEqual(status, 200)
+            self.assertTrue(body["decision"])
+            self.assertEqual(body["context"]["consumer"], qualified)
+            self.assertEqual(body["context"]["pep"], f"{ISSUER}#team:water-ops")
+            other_token = _make_jwt(_oauth_claims(iss=other_issuer))
+            status, body, _ = server.post(
+                authzen.AUTHZEN_PATH, _payload(subject_id=qualified), token=other_token,
+            )
+            self.assertEqual(status, 403)
+            self.assertEqual(body["error"], "principal_mismatch")
+        finally:
+            server.close()
+
+    def test_cli_principal_binding_flags_are_wired(self):
+        manifest = _manifest()
+        manifest_doc = dict(manifest.to_dict())
+        manifest_doc["signature"] = manifest.signature
+        with tempfile.TemporaryDirectory() as tmp:
+            manifest_path = os.path.join(tmp, "manifest.json")
+            key_path = os.path.join(tmp, "manifest.key")
+            principals_path = os.path.join(tmp, "principals.json")
+            with open(manifest_path, "w", encoding="utf-8") as handle:
+                json.dump(manifest_doc, handle)
+            with open(key_path, "wb") as handle:
+                handle.write(KEY)
+            with open(principals_path, "w", encoding="utf-8") as handle:
+                json.dump({TOKEN: "agent:bound"}, handle)
+            with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as sock:
+                sock.bind(("127.0.0.1", 0))
+                port = sock.getsockname()[1]
+            proc = subprocess.Popen(
+                [
+                    sys.executable,
+                    os.path.join(ROOT, "tools", "mcp_stdio_proxy.py"),
+                    "--manifest", manifest_path,
+                    "--key-file", key_path,
+                    "--http-listen", f"127.0.0.1:{port}",
+                    "--http-token", TOKEN,
+                    "--principal-binding", "bound",
+                    "--trusted-pep-client", "team:water-ops",
+                    "--bearer-principals", principals_path,
+                ],
+                cwd=ROOT,
+                stdout=subprocess.PIPE,
+                stderr=subprocess.PIPE,
+                text=True,
+            )
+            try:
+                deadline = time.time() + 10
+                last_error = None
+                while time.time() < deadline:
+                    if proc.poll() is not None:
+                        self.fail(f"CLI exited early: {proc.stderr.read()[-500:]}")
+                    try:
+                        with urllib.request.urlopen(
+                            f"http://127.0.0.1:{port}/health", timeout=1
+                        ) as response:
+                            if response.status == 200:
+                                break
+                    except Exception as exc:  # noqa: BLE001
+                        last_error = exc
+                        time.sleep(0.05)
+                else:
+                    self.fail(f"CLI HTTP server did not start: {last_error}")
+                request = urllib.request.Request(
+                    f"http://127.0.0.1:{port}{authzen.AUTHZEN_PATH}",
+                    data=json.dumps(_payload(subject_id="agent:admin")).encode("utf-8"),
+                    headers={
+                        "Content-Type": "application/json",
+                        "Authorization": f"Bearer {TOKEN}",
+                    },
+                    method="POST",
+                )
+                try:
+                    urllib.request.urlopen(request, timeout=5)
+                    self.fail("mismatched principal was not refused")
+                except urllib.error.HTTPError as exc:
+                    self.assertEqual(exc.code, 403)
+                    body = json.loads(exc.read().decode("utf-8"))
+                    self.assertEqual(body["error"], "principal_mismatch")
+            finally:
+                proc.terminate()
+                try:
+                    proc.wait(timeout=5)
+                except subprocess.TimeoutExpired:
+                    proc.kill()
+                    proc.wait(timeout=5)
+
     def test_trusted_pep_client_may_assert_subject(self):
         server = _Server(
             _gateway(tool_acl=self.acl),
@@ -421,9 +576,31 @@ class TestStaticBearerPrincipalBinding(unittest.TestCase):
         finally:
             server.close()
 
-    def test_default_static_bearer_is_pep_mode_and_echoes_pep(self):
+    def test_default_static_bearer_is_bound_mode(self):
         acl = _ACL()
         server = _Server(_gateway(tool_acl=acl), bearer_tokens=[TOKEN])
+        try:
+            status, body, _ = server.post(
+                authzen.AUTHZEN_PATH, _payload(subject_id="agent:admin"),
+            )
+            self.assertEqual(status, 403)
+            self.assertEqual(body["error"], "principal_mismatch")
+            self.assertEqual(acl.seen, [])
+            status, body, _ = server.post(
+                authzen.AUTHZEN_PATH, _payload(subject_id=_token_fingerprint(TOKEN)),
+            )
+            self.assertEqual(status, 200)
+            self.assertTrue(body["decision"])
+            self.assertEqual(body["context"]["consumer"], _token_fingerprint(TOKEN))
+            self.assertEqual(body["context"]["pep"], _token_fingerprint(TOKEN))
+        finally:
+            server.close()
+
+    def test_explicit_pep_mode_echoes_pep(self):
+        acl = _ACL()
+        server = _Server(
+            _gateway(tool_acl=acl), bearer_tokens=[TOKEN], principal_binding="pep"
+        )
         try:
             status, body, _ = server.post(
                 authzen.AUTHZEN_PATH, _payload(subject_id="agent:admin"),

@@ -29,7 +29,9 @@ Run from the repository root::
 from __future__ import annotations
 
 import argparse
+import base64
 import copy
+import hashlib
 import json
 import math
 import multiprocessing as mp
@@ -676,6 +678,18 @@ def target_evidence(rng: random.Random, seeds: Seeds) -> None:
 
 def target_scitt(rng: random.Random, seeds: Seeds) -> None:
     statement = _parse_mutated(rng, seeds.scitt_statement)
+    if isinstance(statement, dict) and isinstance(statement.get("payload"), str) and rng.random() < 0.5:
+        try:
+            raw = base64.urlsafe_b64decode(statement["payload"] + "=" * (-len(statement["payload"]) % 4))
+            payload = json.loads(raw.decode("utf-8"))
+            if isinstance(payload, dict):
+                mutated_payload = mutate_obj(rng, payload)
+                new_raw = json.dumps(mutated_payload, allow_nan=True).encode("utf-8")
+                statement["payload"] = base64.urlsafe_b64encode(new_raw).rstrip(b"=").decode("ascii")
+                if isinstance(statement.get("payload_digest"), dict):
+                    statement["payload_digest"]["sha256"] = hashlib.sha256(new_raw).hexdigest()
+        except Exception:  # noqa: BLE001 - malformed payload is left for the verifier
+            pass
     try:
         report = scitt.verify_statement(statement, keys=seeds.scitt_keys, now=adv.NOW)
     except Exception as exc:  # noqa: BLE001

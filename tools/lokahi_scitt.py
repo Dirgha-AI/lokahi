@@ -525,11 +525,13 @@ def verify_statement(
         if ckpt_verifier is not None:
             try:
                 checkpoint_signing_input = canonical_jcs(_record_body(checkpoint))
-            except (ValueError, TypeError, KeyError, AttributeError):
+                checkpoint_signature = _signature_bytes(checkpoint.get("sig", ""))
+            except (ValueError, TypeError, KeyError, AttributeError, ScittError):
                 checkpoint_signing_input = None
-                anchor_problems.append("checkpoint is not canonical JSON")
-            if checkpoint_signing_input is not None and not _verify_signature(
-                ckpt_verifier, checkpoint_signing_input, _signature_bytes(checkpoint.get("sig", ""))
+                checkpoint_signature = None
+                anchor_problems.append("checkpoint signature malformed")
+            if checkpoint_signing_input is not None and checkpoint_signature is not None and not _verify_signature(
+                ckpt_verifier, checkpoint_signing_input, checkpoint_signature
             ):
                 anchor_problems.append("checkpoint signature mismatch")
     report.add("checkpoint anchor", not anchor_problems, "; ".join(anchor_problems))

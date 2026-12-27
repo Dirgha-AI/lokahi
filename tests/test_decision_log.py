@@ -375,6 +375,7 @@ class TestHttpDecisionLog(unittest.TestCase):
             sock.bind(("127.0.0.1", 0))
             port = sock.getsockname()[1]
         handler_kw.setdefault("bearer_tokens", [TOKEN])
+        handler_kw.setdefault("principal_binding", "pep")
         handler = make_handler(gateway, **handler_kw)
         server = ThreadingHTTPServer(("127.0.0.1", port), handler)
         thread = threading.Thread(target=server.serve_forever, daemon=True)

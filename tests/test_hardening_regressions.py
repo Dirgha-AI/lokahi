@@ -8,11 +8,14 @@ conflict rule.
 """
 from __future__ import annotations
 
+import base64
 import copy
+import hashlib
 import json
 import os
 import sys
 import tempfile
+import threading
 import unittest
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
@@ -168,6 +171,35 @@ class TestExecutionIntent(unittest.TestCase):
             self.assertIn("execution_intent_unresolved", response["error"]["data"]["reasons"])
             self.assertEqual(retry_executor.calls, [])
 
+    def test_execution_intent_check_and_set_is_atomic(self):
+        manifest = _manifest()
+        with tempfile.TemporaryDirectory() as tmp:
+            ledger_path = os.path.join(tmp, "ledger.jsonl")
+            gateway = LokahiMCPGateway(
+                manifest,
+                Signer(KEY),
+                approvers={},
+                default_requester="consumer:agent:test",
+                ledger_path=ledger_path,
+            )
+            barrier = threading.Barrier(8)
+            results = []
+            lock = threading.Lock()
+
+            def worker():
+                barrier.wait()
+                outcome = gateway._execution_intent_problem("digest-race")
+                with lock:
+                    results.append(outcome)
+
+            threads = [threading.Thread(target=worker) for _ in range(8)]
+            for thread in threads:
+                thread.start()
+            for thread in threads:
+                thread.join()
+            self.assertEqual(results.count(None), 1, results)
+            self.assertEqual(results.count("execution_intent_unresolved"), 7, results)
+
     def test_normal_execution_is_ledgered_and_clears_intent(self):
         manifest = _manifest()
         call = _call("cut_valve", {"valve_id": "V-1"})
@@ -283,6 +315,50 @@ class TestVerifierFailClosed(unittest.TestCase):
         statement["protected"] = {"alg": "HS256", "x": float("nan")}
         report = scitt.verify_statement(statement, keys={"k1": b"scitt-secret-key-0000000000"}, now=NOW)
         self.assertFalse(report.ok)
+
+    def test_scitt_checkpoint_signature_type_is_fail_closed(self):
+        payload = {
+            "_type": scitt.STATEMENT_TYPE,
+            "predicateType": scitt.PREDICATE_TYPE,
+            "subject": [],
+            "predicate": {
+                "receipt": {},
+                "checkpoint": {
+                    "head_hash": "0" * 64,
+                    "seq": 0,
+                    "hash": "0" * 64,
+                    "key_id": "k1",
+                    "sig": 123,
+                },
+            },
+        }
+        payload_bytes = json.dumps(payload).encode("utf-8")
+        statement = {
+            "format": scitt.ENVELOPE_FORMAT,
+            "protected": {"alg": "HS256"},
+            "unprotected": {"kid": "k1"},
+            "payload": base64.urlsafe_b64encode(payload_bytes).rstrip(b"=").decode("ascii"),
+            "payload_digest": {"sha256": hashlib.sha256(payload_bytes).hexdigest()},
+            "signature": "AAAA",
+        }
+        report = scitt.verify_statement(
+            statement, keys={"k1": b"scitt-secret-key-0000000000"}, now=NOW
+        )
+        self.assertFalse(report.ok)
+
+    def test_ledger_verify_rejects_non_finite_canon_version(self):
+        ledger = Ledger()
+        ledger.entries = [
+            {
+                "seq": 0,
+                "prev": lokahi.GENESIS,
+                "canon": float("inf"),
+                "hash": "0" * 64,
+            }
+        ]
+        ok, bad = ledger.verify()
+        self.assertFalse(ok)
+        self.assertEqual(bad, 0)
 
     def test_manifest_and_approval_verify_return_false_on_non_canonical_fields(self):
         manifest = _manifest()

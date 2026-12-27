@@ -692,6 +692,7 @@ class LokahiMCPGateway:
         # executing the action twice (and no receipt claims it executed).
         self._execution_intent_path = f"{ledger_path}.intent" if ledger_path else None
         self._execution_intents: set[str] = set()
+        self._execution_intent_lock = threading.Lock()
         self._execution_intent_unreadable = False
         if self._execution_intent_path and os.path.exists(self._execution_intent_path):
             try:
@@ -1947,40 +1948,42 @@ class LokahiMCPGateway:
 
     def _execution_intent_problem(self, digest: str) -> Optional[str]:
         """Persist the intent to execute, or name why the call must not run."""
-        if self._execution_intent_unreadable:
-            return "execution_intent_unreadable"
-        if digest in self._execution_intents:
-            return "execution_intent_unresolved"
-        if not self._execution_intent_path:
+        with self._execution_intent_lock:
+            if self._execution_intent_unreadable:
+                return "execution_intent_unreadable"
+            if digest in self._execution_intents:
+                return "execution_intent_unresolved"
+            if not self._execution_intent_path:
+                return None
+            try:
+                with open(self._execution_intent_path, "a", encoding="utf-8") as handle:
+                    handle.write(digest + "\n")
+                    handle.flush()
+                    os.fsync(handle.fileno())
+            except OSError:
+                return "execution_intent_unwritable"
+            self._execution_intents.add(digest)
             return None
-        try:
-            with open(self._execution_intent_path, "a", encoding="utf-8") as handle:
-                handle.write(digest + "\n")
-                handle.flush()
-                os.fsync(handle.fileno())
-        except OSError:
-            return "execution_intent_unwritable"
-        self._execution_intents.add(digest)
-        return None
 
     def _clear_execution_intent(self, digest: str) -> None:
         """Forget an execution intent once its decision entry is durable."""
         if not self._execution_intent_path:
             return
-        self._execution_intents.discard(digest)
-        try:
-            if self._execution_intents:
-                tmp_path = self._execution_intent_path + ".tmp"
-                with open(tmp_path, "w", encoding="utf-8") as handle:
-                    for item in sorted(self._execution_intents):
-                        handle.write(item + "\n")
-                    handle.flush()
-                    os.fsync(handle.fileno())
-                os.replace(tmp_path, self._execution_intent_path)
-            elif os.path.exists(self._execution_intent_path):
-                os.unlink(self._execution_intent_path)
-        except OSError:
-            pass
+        with self._execution_intent_lock:
+            self._execution_intents.discard(digest)
+            try:
+                if self._execution_intents:
+                    tmp_path = self._execution_intent_path + ".tmp"
+                    with open(tmp_path, "w", encoding="utf-8") as handle:
+                        for item in sorted(self._execution_intents):
+                            handle.write(item + "\n")
+                        handle.flush()
+                        os.fsync(handle.fileno())
+                    os.replace(tmp_path, self._execution_intent_path)
+                elif os.path.exists(self._execution_intent_path):
+                    os.unlink(self._execution_intent_path)
+            except OSError:
+                pass
 
     def _execute_via_executor(self, tool_name: str, arguments: dict) -> dict[str, Any]:
         """Run one policy-allowed call through the configured ToolExecutor.
@@ -2359,12 +2362,14 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--oauth-resource", help="Canonical resource URI published in RFC 9728 metadata.")
     parser.add_argument(
         "--principal-binding", choices=("auto", "bound", "pep"), default="auto",
-        help="AuthZEN/planner principal binding: auto (bound with OAuth, pep with static tokens), "
-             "bound (body principal must equal the authenticated identity), or pep (trusted PEP).",
+        help="AuthZEN/planner principal binding: auto (bound with OAuth or static bearer tokens; "
+             "pep only when unauthenticated), bound (body principal must equal the authenticated "
+             "identity), or pep (trusted PEP).",
     )
     parser.add_argument(
         "--trusted-pep-client",
-        help="Comma-separated OAuth client_id values allowed to assert a body subject in bound mode.",
+        help="Comma-separated OAuth client_id values allowed to assert a body subject in bound mode "
+             "(use <issuer>#<client_id> when the verifier accepts multiple issuers).",
     )
     parser.add_argument(
         "--bearer-principals",

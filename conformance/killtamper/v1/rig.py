@@ -708,6 +708,11 @@ def run_parity(rig: Rig) -> list[dict[str, Any]]:
     except Exception as exc:  # noqa: BLE001
         wasm_note = f"wasm bridge unavailable: {type(exc).__name__}: {exc}"
 
+    rig.check(
+        "parity.wasm_bridge_available",
+        wasm_preflight is not None,
+        wasm_note or "wasm preflight bridge loaded",
+    )
     rows: list[dict[str, Any]] = []
     for case in _corpus():
         message = case["message"]
@@ -761,8 +766,8 @@ def run_parity(rig: Rig) -> list[dict[str, Any]]:
 
         expected_allowed = python_result["allowed"]
         expected_reasons = sorted(python_result["reasons"])
-        parity_ok = True
-        mismatches = []
+        parity_ok = wasm_preflight is not None
+        mismatches = [] if wasm_preflight is not None else [f"wasm bridge unavailable: {wasm_note}"]
         for caller, result in (
             ("mcp_stdio", stdio_result),
             ("http_jsonrpc", http_result),

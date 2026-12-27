@@ -2019,7 +2019,7 @@ class Ledger:
             body = {k: v for k, v in e.items() if k != "hash"}
             try:
                 recomputed = digest(int(e.get("canon", CANON_PY)), body)
-            except (ValueError, TypeError):
+            except (ValueError, TypeError, OverflowError):
                 return False, i
             if recomputed != e.get("hash"):
                 return False, i

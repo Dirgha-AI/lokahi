@@ -533,9 +533,10 @@ def evaluate(
 ) -> lokahi_ops.DecideResult:
     """Call the one existing operation layer; never re-implement policy.
 
-    The evaluated principal is always ``request.subject_id`` (see the module
-    trust model). There is deliberately no ``consumer`` override parameter:
-    transport credentials authenticate the PEP, they do not re-name the subject.
+    The evaluated principal is ``request.subject_id`` (see the module trust
+    model). There is deliberately no ``consumer`` override parameter: the HTTP
+    layer enforces principal binding before this function is called, so a PEP
+    cannot re-name the subject unless it is explicitly configured as trusted.
 
     Relationship gate (optional, config-gated via ``relations``): when the
     config is enabled, the tuple-graph check runs *before* the gateway --

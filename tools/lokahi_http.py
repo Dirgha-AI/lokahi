@@ -350,7 +350,7 @@ def make_handler(
             "principal_binding must be one of 'auto', 'bound' or 'pep'"
         )
     effective_binding = (
-        ("bound" if oauth_verifier is not None else "pep")
+        ("bound" if (oauth_verifier is not None or tokens) else "pep")
         if principal_binding == "auto"
         else principal_binding
     )
@@ -1337,7 +1337,10 @@ def make_handler(
             ``pep`` (the authenticated PEP identity: OAuth ``client_id`` or the
             static token fingerprint), ``consumer`` (the legacy /mcp consumer:
             OAuth ``client_id``, None for static tokens) and ``trusted`` (True
-            when this caller may assert a body principal).
+            when this caller may assert a body principal). When the OAuth
+            verifier accepts more than one issuer, ``principal``, ``pep`` and
+            ``consumer`` are qualified as ``<issuer>#<value>`` so two issuers
+            that reuse a subject or client id cannot collide.
             """
             if oauth_verifier is not None:
                 try:
@@ -1349,10 +1352,17 @@ def make_handler(
                         headers["WWW-Authenticate"] = resource_metadata.www_authenticate()
                     reason = getattr(exc, "reason", "unauthorized")
                     return None, headers, {"error": "unauthorized", "reason": reason}, 401
-                pep = claims.client_id
+                multi_issuer = len(getattr(oauth_verifier, "issuers", []) or []) > 1
+                issuer_prefix = f"{claims.issuer}#" if multi_issuer else ""
+                principal = f"{issuer_prefix}{claims.subject}"
+                pep = (
+                    f"{issuer_prefix}{claims.client_id}"
+                    if claims.client_id is not None
+                    else None
+                )
                 identity = {
                     "kind": "oauth",
-                    "principal": claims.subject,
+                    "principal": principal,
                     "pep": pep,
                     "consumer": pep,
                     "trusted": pep in trusted_pep_client_set,

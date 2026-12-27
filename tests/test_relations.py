@@ -519,6 +519,7 @@ class TestAuthZENRelationsHTTP(unittest.TestCase):
         self.gateway = _gateway()
         handler = make_handler(
             self.gateway, bearer_tokens=[TOKEN],
+            principal_binding="pep",
             authzen_relations=_relation_config(),
         )
         self.assertTrue(handler.authzen_relations_active)
@@ -578,6 +579,7 @@ class TestAuthZENRelationsHTTP(unittest.TestCase):
         with self.assertRaises(Exception) as caught:
             make_handler(
                 _gateway(), bearer_tokens=[TOKEN],
+                principal_binding="pep",
                 authzen_relations=authzen.RelationConfig(enabled=True, model=None),
             )
         self.assertIn("authzen_relations", str(caught.exception))

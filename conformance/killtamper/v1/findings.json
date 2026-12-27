@@ -7,7 +7,7 @@
       "severity": "critical",
       "status": "fixed",
       "summary": "PEP principal trust hole: OAuth subject and static-bearer asserted principal were not bound to the authenticated transport principal, letting a PEP evaluate another principal's ACL.",
-      "evidence": "tools/lokahi_http.py principal_binding (auto/bound/pep), tools/lokahi_authzen.py, tests/test_principal_binding.py, conformance/adversarial/v1 cases ADV-001..ADV-030"
+      "evidence": "tools/lokahi_http.py principal_binding (auto/bound/pep), tools/lokahi_authzen.py, tests/test_principal_binding.py, conformance/adversarial/v1 cases ADV-320..ADV-340"
     },
     {
       "id": "SANC-306-F02",

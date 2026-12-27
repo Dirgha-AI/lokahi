@@ -496,6 +496,7 @@ class TestPlannerHTTP(unittest.TestCase):
             return int(sock.getsockname()[1])
 
     def _start(self, **handler_kwargs):
+        handler_kwargs.setdefault("principal_binding", "pep")
         handler = make_handler(self.gateway, bearer_tokens=[TOKEN], **handler_kwargs)
         port = self._free_port()
         server = ThreadingHTTPServer(("127.0.0.1", port), handler)
