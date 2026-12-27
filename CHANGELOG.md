@@ -50,7 +50,7 @@
 
 ### Added
 - **Adversarial conformance suite v1:** `conformance/adversarial/v1/`
-  (268 data-driven cases across gateway, gateway sequences, physical envelope,
+  (269 data-driven cases across gateway, gateway sequences, physical envelope,
   approvals, AuthZEN, batch, planner, manifest, canonical/JCS, evidence, SCITT,
   verdict chain, ledger, policy bundle and principal binding).
 - **Fuzz campaign v1:** `conformance/fuzz/v1/fuzzer.py` (15 targets, 10M cases

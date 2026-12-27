@@ -672,9 +672,9 @@ def _mcp_stdio_call(manifest: Manifest, message: dict[str, Any], approvals: list
     return _normalize_mcp_envelope(json.loads(lines[-1]))
 
 
-def _http_server(gateway: LokahiMCPGateway):
+def _http_server(gateway: LokahiMCPGateway, **handler_kwargs: Any):
     port = _free_port()
-    handler = make_handler(gateway, bearer_tokens=[TOKEN])
+    handler = make_handler(gateway, bearer_tokens=[TOKEN], **handler_kwargs)
     server = ThreadingHTTPServer(("127.0.0.1", port), handler)
     thread = threading.Thread(target=server.serve_forever, daemon=True)
     thread.start()
@@ -735,7 +735,9 @@ def run_parity(rig: Rig) -> list[dict[str, Any]]:
             thread.join(timeout=2.0)
 
         authzen_gateway = _gateway(manifest, signer, approvals=approvals)
-        authzen_server, authzen_thread, authzen_port = _http_server(authzen_gateway)
+        authzen_server, authzen_thread, authzen_port = _http_server(
+            authzen_gateway, bearer_principals={TOKEN: "agent:test"}
+        )
         try:
             status_a, authzen_body = _http_post(authzen_port, authzen.AUTHZEN_PATH, _authzen_body(message))
             if status_a == 200:

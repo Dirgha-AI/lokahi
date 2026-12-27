@@ -1,10 +1,10 @@
 {
-  "description": "static bearer auto mode defaults to pep mode",
+  "description": "static bearer auto mode defaults to bound mode",
   "expected": {
-    "consumer": "agent:admin",
-    "decision": true,
-    "pep": "bearer:f3bf2ddc430446a5",
-    "status": 200
+    "acl_seen": [],
+    "error": "principal_mismatch",
+    "ledger_entries": 0,
+    "status": 403
   },
   "id": "ADV-335",
   "input": {
