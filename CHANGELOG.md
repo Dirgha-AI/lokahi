@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+### Security
+- **CI supply-chain hygiene: composite action inputs passed through `env:`, actions pinned to commit SHAs.** `.github/actions/lokahi-verify/action.yml` no longer interpolates `${{ inputs.manifest }}` / `${{ inputs.manifest-key }}` inside `run:` (run-shell-injection); both reach the shell as `$MANIFEST` / `$MANIFEST_KEY` from `env:`. Every `uses:` across `.github/workflows`, `.github/actions`, `.forgejo/workflows` and `.gitea/workflows` is pinned to a full commit SHA (25 references). Regression test: `tests/test_workflow_pins.py`.
+
 ### Added
 - OPA parity pack: expanded deterministic Rego subset in
   `tools/lokahi_policy_frontends.py` (helper rules with multiple bodies and
