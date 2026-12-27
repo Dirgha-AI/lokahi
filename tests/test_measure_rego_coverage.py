@@ -93,7 +93,7 @@ def test_measure_end_to_end(tmp_path):
            "allow if { every x in input.xs { x > 1 } }\n")
     _write(tmp_path, "helper.rego",
            "package play\n"
-           "p := 1\n")
+           "p := lower(input.role)\n")
 
     result = measure(str(tmp_path))
     assert result["total_files"] == 3

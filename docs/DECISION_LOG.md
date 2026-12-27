@@ -88,3 +88,11 @@ directly to common policy-engine log concepts: decision id, policy version,
 verdict/outcome, reason codes, masked input details, and an append-only
 hash-chain link. `rule_id` / `trace_digest` carry the explain contract from
 `docs/EXPLAIN.md`.
+
+## OPA-compatible upload
+
+`tools/lokahi_decision_log_upload.py` converts these records to OPA's
+decision-log event shape and uploads them as gzip-compressed JSON arrays to
+`POST /logs` (`lokahi decision-log upload --file decisions.ndjson --url URL`,
+or `--console` to print events instead of posting). See
+`docs/POLICY_CLI.md` for the event fields, defaults and retry behaviour.

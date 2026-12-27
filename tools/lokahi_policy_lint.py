@@ -126,7 +126,13 @@ DEFECT_CLASSES = {
     "malformed": (CODE_MALFORMED_RULE,),
 }
 
-_CONDITION_OPS = ("==", "!=", "in", "contains", "<", "<=", ">", ">=")
+_CONDITION_OPS = ("==", "!=", "in", "contains", "<", "<=", ">", ">=",
+                  "startswith", "endswith", "str_contains", "matches",
+                  "count_eq", "count_ne", "count_lt", "count_le",
+                  "count_gt", "count_ge")
+_STRING_OPS = frozenset({"startswith", "endswith", "str_contains", "matches"})
+_COUNT_OPS = frozenset({"count_eq", "count_ne", "count_lt", "count_le",
+                        "count_gt", "count_ge"})
 _SCOPE_OPS = ("any", "*", "==", "in")
 _IR_VERDICTS = ("ALLOW", "REFUSE")
 _IR_KINDS = frozenset({
@@ -170,6 +176,11 @@ _OPERAND_RE = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*(?:\.[A-Za-z_][A-Za-z0-9_]*)*$
 _NEGATED_OP = {
     "==": "!=", "!=": "==", "in": "not_in", "contains": "not_contains",
     "<": ">=", "<=": ">", ">": "<=", ">=": "<",
+    "startswith": "not_startswith", "endswith": "not_endswith",
+    "str_contains": "not_str_contains", "matches": "not_matches",
+    "count_eq": "count_ne", "count_ne": "count_eq",
+    "count_lt": "count_ge", "count_le": "count_gt",
+    "count_gt": "count_le", "count_ge": "count_lt",
 }
 
 
@@ -357,10 +368,10 @@ def _constraint_satisfied(value: Any, condition: _Condition) -> bool:
     if operator == "!=":
         return not _values_equal(value, expected)
     if operator == "in":
-        return isinstance(expected, (list, tuple)) and any(
+        return isinstance(expected, (list, tuple, dict)) and any(
             _values_equal(value, item) for item in expected)
     if operator == "not_in":
-        return isinstance(expected, (list, tuple)) and not any(
+        return isinstance(expected, (list, tuple, dict)) and not any(
             _values_equal(value, item) for item in expected)
     if operator == "contains":
         return isinstance(value, (list, tuple)) and any(
@@ -368,6 +379,33 @@ def _constraint_satisfied(value: Any, condition: _Condition) -> bool:
     if operator == "not_contains":
         return isinstance(value, (list, tuple)) and not any(
             _values_equal(item, expected) for item in value)
+    if operator in _STRING_OPS or operator in {
+            "not_startswith", "not_endswith", "not_str_contains", "not_matches"}:
+        if not isinstance(value, str) or not isinstance(expected, str):
+            return False
+        base = operator[4:] if operator.startswith("not_") else operator
+        if base == "startswith":
+            result = value.startswith(expected)
+        elif base == "endswith":
+            result = value.endswith(expected)
+        elif base == "str_contains":
+            result = expected in value
+        else:
+            try:
+                result = re.search(expected, value) is not None
+            except re.error:
+                return False
+        return (not result) if operator.startswith("not_") else result
+    if operator in _COUNT_OPS:
+        if (not isinstance(value, (list, tuple, dict, str))
+                or isinstance(expected, bool) or not isinstance(expected, int)):
+            return False
+        size = len(value)
+        return {
+            "count_eq": size == expected, "count_ne": size != expected,
+            "count_lt": size < expected, "count_le": size <= expected,
+            "count_gt": size > expected, "count_ge": size >= expected,
+        }[operator]
     try:
         if operator == "<":
             return value < expected
@@ -824,6 +862,19 @@ def _parse_condition(raw: Any, rule_id: str, index: int,
         collector.add(CODE_MISTYPED_FIELD,
                       f"rule {rule_id!r} condition on {operand!r} uses {operator!r} "
                       f"with a non-orderable value", rule_id=rule_id, field=operand,
+                      index=index)
+        return None
+    if operator in _STRING_OPS and not isinstance(value, str):
+        collector.add(CODE_MISTYPED_FIELD,
+                      f"rule {rule_id!r} condition on {operand!r} uses {operator!r} "
+                      f"with a non-string value", rule_id=rule_id, field=operand,
+                      index=index)
+        return None
+    if operator in _COUNT_OPS and (
+            isinstance(value, bool) or not isinstance(value, int)):
+        collector.add(CODE_MISTYPED_FIELD,
+                      f"rule {rule_id!r} condition on {operand!r} uses {operator!r} "
+                      f"with a non-integer value", rule_id=rule_id, field=operand,
                       index=index)
         return None
     if typed_inputs is not None:

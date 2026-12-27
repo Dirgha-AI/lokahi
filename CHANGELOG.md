@@ -1,5 +1,50 @@
 # Changelog
 
+## Unreleased
+
+### Added
+- OPA parity pack: expanded deterministic Rego subset in
+  `tools/lokahi_policy_frontends.py` (helper rules with multiple bodies and
+  De Morgan expansion for `not helper` / `not allow` / `not deny`, top-level
+  and body-local constants/aliases, raw strings, sets/objects/null, `in` on
+  object keys, `startswith`/`endswith`/`contains`/`regex.match` and
+  `count(...)` comparisons, `allow := <operand>` head variants, template and
+  call `deny contains` elements). New IR operators (`startswith`, `endswith`,
+  `str_contains`, `matches`, `count_eq/ne/lt/le/gt/ge`) are handled in lint,
+  schema validation, verification and the planner (residual). Measured
+  against OPA's tree (273 files, commit `229de47370d1`): fully parsed files
+  2 → 14, decision-policy files parsed 2 → 14 of 57 (3.5% → 24.6%);
+  `docs/REGO-COVERAGE.md` regenerated with the before/after table.
+- `tools/lokahi_policy_export.py`: IR → Rego v1 (with `not deny` on every
+  allow rule so REFUSE precedence matches IR semantics; `opa fmt`-clean),
+  IR → Cedar (`permit`/`forbid`, `when`/`unless`, `like` patterns) and a
+  deterministic OPA bundle (`tar.gz` with `.manifest`, `policy.rego`,
+  optional `data.json`). `tools/verify_opa_export.py` dry-runs an exported
+  bundle against the real `opa` binary and compares verdicts with
+  `evaluate_request`; against OPA v1.23.3 the example policy agrees on 25/25
+  requests with `opa check` clean.
+- Unified `lokahi policy` CLI (`tools/lokahi_policy_cli.py`): `eval`, `test`,
+  `check` (parse + lint + optional `--schema`/`--strict`, including shipped
+  manifests and DAK packs), `inspect`, `fmt` (`--check`), `coverage`, `bench`,
+  `capabilities`, `export`; `diff`/`simulate` stay in
+  `lokahi_policy_dryrun`. Coverage and latency helpers live in
+  `tools/lokahi_policy_coverage.py`.
+- OPA-compatible HTTP routes in `tools/lokahi_http.py`: `POST /v1/data`
+  (`lokahi`, `lokahi/allow`, `lokahi/deny`, `lokahi/decision`; unknown paths
+  return `{}`), `GET /v1/status`, `GET /v1/health`; `evaluate_ir_explain`
+  and `evaluate_request` in the frontends; deterministic `decision_id` on
+  `DecideResult` (included in `to_dict()`).
+- OPA-compatible decision-log uploader (`tools/lokahi_decision_log_upload.py`,
+  `lokahi decision-log upload|convert`): OPA event shape, gzip JSON-array
+  batches, OPA default limits (32768 bytes / 10000 events), exponential
+  backoff retries, credential-key masking, `--console` mode.
+- Example policies and corpus under `examples/opa-parity/` (Rego policy +
+  25-request corpus + cases, Cedar policy); docs in `docs/POLICY_CLI.md` and
+  the full OPA feature inventory / parity matrix with per-gap merge plans in
+  `docs/OPA-PARITY.md`; CI `policy` job (check, test, coverage, bench, fmt,
+  export, pinned OPA v1.23.3 dry run); console scripts `lokahi-bundle` and
+  `lokahi-decision-log`.
+
 ## v1.3.3 (2026-12-22): signed policy bundles, fail-closed taxonomy, decision-to-anchor chain
 
 Release of everything on top of v1.3.2: the L1-L8 wave (decision log v1,

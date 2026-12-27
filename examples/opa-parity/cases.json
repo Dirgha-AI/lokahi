@@ -1,0 +1,948 @@
+{
+  "cases": [
+    {
+      "name": "member-read",
+      "input": {
+        "principal": {
+          "role": "member",
+          "suspended": false
+        },
+        "action": "read_meter",
+        "resource": {
+          "id": "Meter::M-104"
+        },
+        "alert": {
+          "severity": 2,
+          "tags": [
+            "leak"
+          ]
+        },
+        "attributes": {
+          "request": {
+            "http": {
+              "headers": {
+                "x_request_path": "/exports/v1/usage.csv"
+              }
+            }
+          }
+        },
+        "rows": [
+          0,
+          1,
+          2
+        ],
+        "emergency_override": false,
+        "maintenance": false
+      },
+      "expect": "ALLOW"
+    },
+    {
+      "name": "chair-read",
+      "input": {
+        "principal": {
+          "role": "chair",
+          "suspended": false
+        },
+        "action": "read_meter",
+        "resource": {
+          "id": "Meter::M-104"
+        },
+        "alert": {
+          "severity": 2,
+          "tags": [
+            "leak"
+          ]
+        },
+        "attributes": {
+          "request": {
+            "http": {
+              "headers": {
+                "x_request_path": "/exports/v1/usage.csv"
+              }
+            }
+          }
+        },
+        "rows": [
+          0,
+          1,
+          2
+        ],
+        "emergency_override": false,
+        "maintenance": false
+      },
+      "expect": "ALLOW"
+    },
+    {
+      "name": "auditor-read",
+      "input": {
+        "principal": {
+          "role": "auditor",
+          "suspended": false
+        },
+        "action": "read_meter",
+        "resource": {
+          "id": "Meter::M-104"
+        },
+        "alert": {
+          "severity": 2,
+          "tags": [
+            "leak"
+          ]
+        },
+        "attributes": {
+          "request": {
+            "http": {
+              "headers": {
+                "x_request_path": "/exports/v1/usage.csv"
+              }
+            }
+          }
+        },
+        "rows": [
+          0,
+          1,
+          2
+        ],
+        "emergency_override": false,
+        "maintenance": false
+      },
+      "expect": "ALLOW"
+    },
+    {
+      "name": "guest-read",
+      "input": {
+        "principal": {
+          "role": "guest",
+          "suspended": false
+        },
+        "action": "read_meter",
+        "resource": {
+          "id": "Meter::M-104"
+        },
+        "alert": {
+          "severity": 2,
+          "tags": [
+            "leak"
+          ]
+        },
+        "attributes": {
+          "request": {
+            "http": {
+              "headers": {
+                "x_request_path": "/exports/v1/usage.csv"
+              }
+            }
+          }
+        },
+        "rows": [
+          0,
+          1,
+          2
+        ],
+        "emergency_override": false,
+        "maintenance": false
+      },
+      "expect": "REFUSE"
+    },
+    {
+      "name": "suspended-read",
+      "input": {
+        "principal": {
+          "role": "member",
+          "suspended": true
+        },
+        "action": "read_meter",
+        "resource": {
+          "id": "Meter::M-104"
+        },
+        "alert": {
+          "severity": 2,
+          "tags": [
+            "leak"
+          ]
+        },
+        "attributes": {
+          "request": {
+            "http": {
+              "headers": {
+                "x_request_path": "/exports/v1/usage.csv"
+              }
+            }
+          }
+        },
+        "rows": [
+          0,
+          1,
+          2
+        ],
+        "emergency_override": false,
+        "maintenance": false
+      },
+      "expect": "REFUSE"
+    },
+    {
+      "name": "wrong-resource",
+      "input": {
+        "principal": {
+          "role": "member",
+          "suspended": false
+        },
+        "action": "read_meter",
+        "resource": {
+          "id": "Valve::V-1"
+        },
+        "alert": {
+          "severity": 2,
+          "tags": [
+            "leak"
+          ]
+        },
+        "attributes": {
+          "request": {
+            "http": {
+              "headers": {
+                "x_request_path": "/exports/v1/usage.csv"
+              }
+            }
+          }
+        },
+        "rows": [
+          0,
+          1,
+          2
+        ],
+        "emergency_override": false,
+        "maintenance": false
+      },
+      "expect": "REFUSE"
+    },
+    {
+      "name": "member-ack",
+      "input": {
+        "principal": {
+          "role": "member",
+          "suspended": false
+        },
+        "action": "acknowledge_alert",
+        "resource": {
+          "id": "Meter::M-104"
+        },
+        "alert": {
+          "severity": 2,
+          "tags": [
+            "leak"
+          ]
+        },
+        "attributes": {
+          "request": {
+            "http": {
+              "headers": {
+                "x_request_path": "/exports/v1/usage.csv"
+              }
+            }
+          }
+        },
+        "rows": [
+          0,
+          1,
+          2
+        ],
+        "emergency_override": false,
+        "maintenance": false
+      },
+      "expect": "ALLOW"
+    },
+    {
+      "name": "ack-severity-5",
+      "input": {
+        "principal": {
+          "role": "member",
+          "suspended": false
+        },
+        "action": "acknowledge_alert",
+        "resource": {
+          "id": "Meter::M-104"
+        },
+        "alert": {
+          "severity": 5,
+          "tags": [
+            "leak"
+          ]
+        },
+        "attributes": {
+          "request": {
+            "http": {
+              "headers": {
+                "x_request_path": "/exports/v1/usage.csv"
+              }
+            }
+          }
+        },
+        "rows": [
+          0,
+          1,
+          2
+        ],
+        "emergency_override": false,
+        "maintenance": false
+      },
+      "expect": "REFUSE"
+    },
+    {
+      "name": "ack-no-tags",
+      "input": {
+        "principal": {
+          "role": "member",
+          "suspended": false
+        },
+        "action": "acknowledge_alert",
+        "resource": {
+          "id": "Meter::M-104"
+        },
+        "alert": {
+          "severity": 2,
+          "tags": []
+        },
+        "attributes": {
+          "request": {
+            "http": {
+              "headers": {
+                "x_request_path": "/exports/v1/usage.csv"
+              }
+            }
+          }
+        },
+        "rows": [
+          0,
+          1,
+          2
+        ],
+        "emergency_override": false,
+        "maintenance": false
+      },
+      "expect": "REFUSE"
+    },
+    {
+      "name": "chair-ack",
+      "input": {
+        "principal": {
+          "role": "chair",
+          "suspended": false
+        },
+        "action": "acknowledge_alert",
+        "resource": {
+          "id": "Meter::M-104"
+        },
+        "alert": {
+          "severity": 3,
+          "tags": [
+            "a",
+            "b"
+          ]
+        },
+        "attributes": {
+          "request": {
+            "http": {
+              "headers": {
+                "x_request_path": "/exports/v1/usage.csv"
+              }
+            }
+          }
+        },
+        "rows": [
+          0,
+          1,
+          2
+        ],
+        "emergency_override": false,
+        "maintenance": false
+      },
+      "expect": "ALLOW"
+    },
+    {
+      "name": "guest-ack",
+      "input": {
+        "principal": {
+          "role": "guest",
+          "suspended": false
+        },
+        "action": "acknowledge_alert",
+        "resource": {
+          "id": "Meter::M-104"
+        },
+        "alert": {
+          "severity": 2,
+          "tags": [
+            "leak"
+          ]
+        },
+        "attributes": {
+          "request": {
+            "http": {
+              "headers": {
+                "x_request_path": "/exports/v1/usage.csv"
+              }
+            }
+          }
+        },
+        "rows": [
+          0,
+          1,
+          2
+        ],
+        "emergency_override": false,
+        "maintenance": false
+      },
+      "expect": "REFUSE"
+    },
+    {
+      "name": "chair-export",
+      "input": {
+        "principal": {
+          "role": "chair",
+          "suspended": false
+        },
+        "action": "export_usage",
+        "resource": {
+          "id": "Meter::M-104"
+        },
+        "alert": {
+          "severity": 2,
+          "tags": [
+            "leak"
+          ]
+        },
+        "attributes": {
+          "request": {
+            "http": {
+              "headers": {
+                "x_request_path": "/exports/v2/usage.csv"
+              }
+            }
+          }
+        },
+        "rows": [
+          0,
+          1,
+          2
+        ],
+        "emergency_override": false,
+        "maintenance": false
+      },
+      "expect": "ALLOW"
+    },
+    {
+      "name": "member-export",
+      "input": {
+        "principal": {
+          "role": "member",
+          "suspended": false
+        },
+        "action": "export_usage",
+        "resource": {
+          "id": "Meter::M-104"
+        },
+        "alert": {
+          "severity": 2,
+          "tags": [
+            "leak"
+          ]
+        },
+        "attributes": {
+          "request": {
+            "http": {
+              "headers": {
+                "x_request_path": "/exports/v1/usage.csv"
+              }
+            }
+          }
+        },
+        "rows": [
+          0,
+          1,
+          2
+        ],
+        "emergency_override": false,
+        "maintenance": false
+      },
+      "expect": "REFUSE"
+    },
+    {
+      "name": "export-txt",
+      "input": {
+        "principal": {
+          "role": "chair",
+          "suspended": false
+        },
+        "action": "export_usage",
+        "resource": {
+          "id": "Meter::M-104"
+        },
+        "alert": {
+          "severity": 2,
+          "tags": [
+            "leak"
+          ]
+        },
+        "attributes": {
+          "request": {
+            "http": {
+              "headers": {
+                "x_request_path": "/exports/v2/usage.txt"
+              }
+            }
+          }
+        },
+        "rows": [
+          0,
+          1,
+          2
+        ],
+        "emergency_override": false,
+        "maintenance": false
+      },
+      "expect": "REFUSE"
+    },
+    {
+      "name": "export-bad-path",
+      "input": {
+        "principal": {
+          "role": "chair",
+          "suspended": false
+        },
+        "action": "export_usage",
+        "resource": {
+          "id": "Meter::M-104"
+        },
+        "alert": {
+          "severity": 2,
+          "tags": [
+            "leak"
+          ]
+        },
+        "attributes": {
+          "request": {
+            "http": {
+              "headers": {
+                "x_request_path": "/other/v2/usage.csv"
+              }
+            }
+          }
+        },
+        "rows": [
+          0,
+          1,
+          2
+        ],
+        "emergency_override": false,
+        "maintenance": false
+      },
+      "expect": "REFUSE"
+    },
+    {
+      "name": "export-25-rows",
+      "input": {
+        "principal": {
+          "role": "chair",
+          "suspended": false
+        },
+        "action": "export_usage",
+        "resource": {
+          "id": "Meter::M-104"
+        },
+        "alert": {
+          "severity": 2,
+          "tags": [
+            "leak"
+          ]
+        },
+        "attributes": {
+          "request": {
+            "http": {
+              "headers": {
+                "x_request_path": "/exports/v1/usage.csv"
+              }
+            }
+          }
+        },
+        "rows": [
+          0,
+          1,
+          2,
+          3,
+          4,
+          5,
+          6,
+          7,
+          8,
+          9,
+          10,
+          11,
+          12,
+          13,
+          14,
+          15,
+          16,
+          17,
+          18,
+          19,
+          20,
+          21,
+          22,
+          23,
+          24
+        ],
+        "emergency_override": false,
+        "maintenance": false
+      },
+      "expect": "ALLOW"
+    },
+    {
+      "name": "export-26-rows",
+      "input": {
+        "principal": {
+          "role": "chair",
+          "suspended": false
+        },
+        "action": "export_usage",
+        "resource": {
+          "id": "Meter::M-104"
+        },
+        "alert": {
+          "severity": 2,
+          "tags": [
+            "leak"
+          ]
+        },
+        "attributes": {
+          "request": {
+            "http": {
+              "headers": {
+                "x_request_path": "/exports/v1/usage.csv"
+              }
+            }
+          }
+        },
+        "rows": [
+          0,
+          1,
+          2,
+          3,
+          4,
+          5,
+          6,
+          7,
+          8,
+          9,
+          10,
+          11,
+          12,
+          13,
+          14,
+          15,
+          16,
+          17,
+          18,
+          19,
+          20,
+          21,
+          22,
+          23,
+          24,
+          25
+        ],
+        "emergency_override": false,
+        "maintenance": false
+      },
+      "expect": "REFUSE"
+    },
+    {
+      "name": "override-member",
+      "input": {
+        "principal": {
+          "role": "member",
+          "suspended": false
+        },
+        "action": "read_meter",
+        "resource": {
+          "id": "Meter::M-104"
+        },
+        "alert": {
+          "severity": 2,
+          "tags": [
+            "leak"
+          ]
+        },
+        "attributes": {
+          "request": {
+            "http": {
+              "headers": {
+                "x_request_path": "/exports/v1/usage.csv"
+              }
+            }
+          }
+        },
+        "rows": [
+          0,
+          1,
+          2
+        ],
+        "emergency_override": true,
+        "maintenance": false
+      },
+      "expect": "ALLOW"
+    },
+    {
+      "name": "override-guest-delete",
+      "input": {
+        "principal": {
+          "role": "guest",
+          "suspended": false
+        },
+        "action": "delete_all",
+        "resource": {
+          "id": "Meter::M-104"
+        },
+        "alert": {
+          "severity": 2,
+          "tags": [
+            "leak"
+          ]
+        },
+        "attributes": {
+          "request": {
+            "http": {
+              "headers": {
+                "x_request_path": "/exports/v1/usage.csv"
+              }
+            }
+          }
+        },
+        "rows": [
+          0,
+          1,
+          2
+        ],
+        "emergency_override": true,
+        "maintenance": false
+      },
+      "expect": "ALLOW"
+    },
+    {
+      "name": "member-cutoff",
+      "input": {
+        "principal": {
+          "role": "member",
+          "suspended": false
+        },
+        "action": "cutoff_water_valve",
+        "resource": {
+          "id": "Meter::M-104"
+        },
+        "alert": {
+          "severity": 2,
+          "tags": [
+            "leak"
+          ]
+        },
+        "attributes": {
+          "request": {
+            "http": {
+              "headers": {
+                "x_request_path": "/exports/v1/usage.csv"
+              }
+            }
+          }
+        },
+        "rows": [
+          0,
+          1,
+          2
+        ],
+        "emergency_override": false,
+        "maintenance": false
+      },
+      "expect": "REFUSE"
+    },
+    {
+      "name": "chair-cutoff",
+      "input": {
+        "principal": {
+          "role": "chair",
+          "suspended": false
+        },
+        "action": "cutoff_water_valve",
+        "resource": {
+          "id": "Meter::M-104"
+        },
+        "alert": {
+          "severity": 2,
+          "tags": [
+            "leak"
+          ]
+        },
+        "attributes": {
+          "request": {
+            "http": {
+              "headers": {
+                "x_request_path": "/exports/v1/usage.csv"
+              }
+            }
+          }
+        },
+        "rows": [
+          0,
+          1,
+          2
+        ],
+        "emergency_override": false,
+        "maintenance": false
+      },
+      "expect": "REFUSE"
+    },
+    {
+      "name": "member-maintenance",
+      "input": {
+        "principal": {
+          "role": "member",
+          "suspended": false
+        },
+        "action": "read_meter",
+        "resource": {
+          "id": "Meter::M-104"
+        },
+        "alert": {
+          "severity": 2,
+          "tags": [
+            "leak"
+          ]
+        },
+        "attributes": {
+          "request": {
+            "http": {
+              "headers": {
+                "x_request_path": "/exports/v1/usage.csv"
+              }
+            }
+          }
+        },
+        "rows": [
+          0,
+          1,
+          2
+        ],
+        "emergency_override": false,
+        "maintenance": true
+      },
+      "expect": "REFUSE"
+    },
+    {
+      "name": "chair-maintenance",
+      "input": {
+        "principal": {
+          "role": "chair",
+          "suspended": false
+        },
+        "action": "read_meter",
+        "resource": {
+          "id": "Meter::M-104"
+        },
+        "alert": {
+          "severity": 2,
+          "tags": [
+            "leak"
+          ]
+        },
+        "attributes": {
+          "request": {
+            "http": {
+              "headers": {
+                "x_request_path": "/exports/v1/usage.csv"
+              }
+            }
+          }
+        },
+        "rows": [
+          0,
+          1,
+          2
+        ],
+        "emergency_override": false,
+        "maintenance": true
+      },
+      "expect": "REFUSE"
+    },
+    {
+      "name": "suspended-override",
+      "input": {
+        "principal": {
+          "role": "member",
+          "suspended": true
+        },
+        "action": "read_meter",
+        "resource": {
+          "id": "Meter::M-104"
+        },
+        "alert": {
+          "severity": 2,
+          "tags": [
+            "leak"
+          ]
+        },
+        "attributes": {
+          "request": {
+            "http": {
+              "headers": {
+                "x_request_path": "/exports/v1/usage.csv"
+              }
+            }
+          }
+        },
+        "rows": [
+          0,
+          1,
+          2
+        ],
+        "emergency_override": true,
+        "maintenance": false
+      },
+      "expect": "ALLOW"
+    },
+    {
+      "name": "suspended-ack",
+      "input": {
+        "principal": {
+          "role": "member",
+          "suspended": true
+        },
+        "action": "acknowledge_alert",
+        "resource": {
+          "id": "Meter::M-104"
+        },
+        "alert": {
+          "severity": 2,
+          "tags": [
+            "leak"
+          ]
+        },
+        "attributes": {
+          "request": {
+            "http": {
+              "headers": {
+                "x_request_path": "/exports/v1/usage.csv"
+              }
+            }
+          }
+        },
+        "rows": [
+          0,
+          1,
+          2
+        ],
+        "emergency_override": false,
+        "maintenance": false
+      },
+      "expect": "REFUSE"
+    }
+  ]
+}
