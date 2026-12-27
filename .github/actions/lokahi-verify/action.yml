@@ -28,7 +28,7 @@ runs:
   using: composite
   steps:
     - name: Set up Python
-      uses: actions/setup-python@v5
+      uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5
       with:
         python-version: "3.12"
 
@@ -74,9 +74,11 @@ runs:
       env:
         PINS: ${{ inputs.tool-pins }}
         TOOLS: ${{ inputs.tools-list }}
+        MANIFEST: ${{ inputs.manifest }}
+        MANIFEST_KEY: ${{ inputs.manifest-key }}
       run: |
-        python tools/lokahi_toolpin.py check-manifest --pins "$PINS" --manifest "${{ inputs.manifest }}"
-        python tools/lokahi_toolpin.py verify --pins "$PINS" --tools-list "$TOOLS" --key-file "${{ inputs.manifest-key }}"
+        python tools/lokahi_toolpin.py check-manifest --pins "$PINS" --manifest "$MANIFEST"
+        python tools/lokahi_toolpin.py verify --pins "$PINS" --tools-list "$TOOLS" --key-file "$MANIFEST_KEY"
 
     - name: Verify evidence pack
       if: ${{ inputs.evidence != '' }}
