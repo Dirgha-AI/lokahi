@@ -896,7 +896,7 @@ def make_handler(
         manifest = getattr(gateway, "manifest", None)
         return str(getattr(manifest, "policy_version", "") or "")
 
-    data_api_ir = planner_ir
+    data_api_ir = planner_ir if planner_active else None
 
     def _opa_data_decision(input_doc: dict) -> dict:
         """Evaluate the configured IR for one OPA-style ``input`` document."""

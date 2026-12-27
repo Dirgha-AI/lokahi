@@ -68,6 +68,22 @@ def test_dry_run_full_agreement(tmp_path, capsys):
     assert len(report["bundle_sha256"]) == 64
 
 
+def test_dry_run_accepts_opa_style_inputs(tmp_path, capsys):
+    policy = tmp_path / "p.rego"
+    policy.write_text(REGO, encoding="utf-8")
+    inputs = tmp_path / "inputs.json"
+    inputs.write_text(json.dumps([
+        {"input": {"action": "read"}},
+        {"input": {"action": "write"}},
+    ]), encoding="utf-8")
+    opa = make_fake_opa(tmp_path)
+    assert dryrun.main(["--policy", str(policy), "--inputs", str(inputs),
+                        "--opa", opa, "--json"]) == 0
+    report = json.loads(capsys.readouterr().out)
+    assert report["agree"] == 2
+    assert report["agreement"] == 1.0
+
+
 def test_dry_run_reports_disagreement(tmp_path, capsys):
     policy = tmp_path / "p.rego"
     policy.write_text(REGO, encoding="utf-8")

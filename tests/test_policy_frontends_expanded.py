@@ -396,6 +396,54 @@ def test_allow_head_variant_operand_and_true():
     assert evaluate_ir(always) == "ALLOW"
 
 
+def test_allow_head_variant_with_if_body():
+    ir = parse(
+        "package lokahi\n"
+        "default allow = false\n"
+        'allow := true if { input.action == "read" }\n')
+    assert ir["errors"] == [], ir
+    assert evaluate_ir(ir, action="read") == "ALLOW"
+    assert evaluate_ir(ir, action="write") == "REFUSE"
+    v0 = parse(
+        "package lokahi\n"
+        "default allow = false\n"
+        'allow := true { input.action == "read" }\n')
+    assert v0["errors"] == [], v0
+    assert evaluate_ir(v0, action="read") == "ALLOW"
+    assert evaluate_ir(v0, action="write") == "REFUSE"
+    operand = parse(
+        "package lokahi\n"
+        "default allow = false\n"
+        'allow := input.foo if { input.action == "read" }\n')
+    assert operand["errors"] == [], operand
+    assert evaluate_ir(operand, action="read",
+                       context={"input": {"foo": True}}) == "ALLOW"
+    assert evaluate_ir(operand, action="read",
+                       context={"input": {"foo": False}}) == "REFUSE"
+    assert evaluate_ir(operand, action="write",
+                       context={"input": {"foo": True}}) == "REFUSE"
+
+
+def test_string_operators_non_string_operand_is_indeterminate():
+    for call in ('startswith(input.x, "a")', 'endswith(input.x, "a")',
+                 'contains(input.x, "a")'):
+        ir = parse(
+            "package lokahi\n"
+            "default allow = false\n"
+            f"allow if {{ {call} }}\n")
+        assert ir["errors"] == [], (call, ir)
+        assert evaluate_ir(ir, context={"input": {"x": 5}}) == "INDETERMINATE", call
+    deny = parse(
+        "package lokahi\n"
+        "default allow = false\n"
+        'allow if { input.action == "read" }\n'
+        'deny if { startswith(input.x, "a") }\n')
+    assert deny["errors"] == [], deny
+    # A malformed deny condition poisons the decision instead of silently
+    # skipping the denial.
+    assert evaluate_ir(deny, action="read", context={"input": {"x": 5}}) == "INDETERMINATE"
+
+
 def test_unconditional_allow_and_false_body():
     ir = parse(
         "package lokahi\n"

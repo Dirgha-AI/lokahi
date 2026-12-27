@@ -58,6 +58,16 @@ def _opa_version(opa: str) -> str:
     return "unknown"
 
 
+def _opa_input(request: Mapping[str, Any]) -> dict:
+    """The OPA input document for a request (unwraps OPA-style ``input``)."""
+    if "input" in request and isinstance(request.get("input"), Mapping):
+        doc = dict(request["input"])
+        if isinstance(request.get("context"), Mapping) and "context" not in doc:
+            doc["context"] = dict(request["context"])
+        return doc
+    return dict(request)
+
+
 def _opa_allow(opa: str, bundle: str, package: str, request: Mapping[str, Any],
                timeout: float) -> tuple[bool, Any]:
     query = f"data.{package}.allow"
@@ -112,7 +122,8 @@ def dry_run(policy_path: str, inputs_path: str, *, opa: str = "opa",
         for index, request in enumerate(inputs):
             lokahi = evaluate_request(ir, request)
             lokahi_allow = lokahi["verdict"] == "ALLOW"
-            opa_allow, opa_value = _opa_allow(opa, bundle_path, package, request, timeout)
+            opa_allow, opa_value = _opa_allow(
+                opa, bundle_path, package, _opa_input(request), timeout)
             matched = lokahi_allow == opa_allow
             if matched:
                 agree += 1

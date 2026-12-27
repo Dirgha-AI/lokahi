@@ -32,9 +32,11 @@ unreadable/invalid input.
 ### Examples
 
 ```bash
-# Evaluate one request (flat request document or OPA-style {"input": {...}})
+# Evaluate one request (flat request document or OPA-style {"input": {...}});
+# examples/opa-parity/requests.json is a 25-request corpus for coverage/bench,
+# so pass a single request object (or use the flags below)
 lokahi policy eval examples/opa-parity/water-board.rego \
-  --input examples/opa-parity/requests.json --json
+  --input request.json --json
 
 # Flags instead of a file; --fail turns a non-ALLOW verdict into exit 1
 lokahi policy eval policy.rego --action read --context '{"role": "crew"}' --explain --fail
@@ -111,6 +113,11 @@ every rule and emits one fail-closed REFUSE rule):
 - builtins without an exact IR operator (`sprintf` outside message capture,
   `time.*`, `io.jwt.*`, `units.*`, `object.get`, `array.concat`, `split`,
   `lower`, ...).
+
+Message capture (`msg := <expr>` in a `deny contains msg` body) adds no
+condition: a literal or `sprintf(...)` message is accepted, and any other
+message expression is treated as always defined, so the deny rule fires
+whenever its other conditions hold (deny broadens, fail-closed).
 
 Measured against OPA's own tree (273 `*.rego` files, commit `229de47370d1`,
 v1.23.3): fully parsed files 2 → 14, decision-policy files parsed 2 → 14 of

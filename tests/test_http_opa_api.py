@@ -187,6 +187,12 @@ class TestOpaHttpApi(unittest.TestCase):
         self.assertEqual(status, 503)
         self.assertEqual(body["error"], "policy_not_configured")
 
+    def test_data_503_when_planner_disabled(self):
+        port = self._start(planner_ir=DATA_IR, planner_enabled=False)
+        status, body = self._post(self._allow_input(), port=port)
+        self.assertEqual(status, 503)
+        self.assertEqual(body["error"], "policy_not_configured")
+
     def test_data_transport_validation(self):
         status, body = self._post(b"{not json")
         self.assertEqual(status, 400)

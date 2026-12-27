@@ -1074,25 +1074,48 @@ def _parse_decision_statement(stmt: str, index: int) -> dict:
     head_var: Optional[str] = None
     explicit: Optional[str] = None
     message_capture = False
-    head_variant = re.fullmatch(r":=\s*(.+)", rest, flags=re.DOTALL)
-    if head_variant:
-        raw = head_variant.group(1).strip()
-        if raw == "true":
-            return {"kind": kind, "head_var": None, "body": "true",
+    if rest.startswith(":="):
+        after = rest[2:].strip()
+        token_match = re.match(
+            r"^(true|false|[A-Za-z_][A-Za-z0-9_.]*)\b(.*)$", after, flags=re.DOTALL)
+        if token_match is None:
+            raise _Unmapped(_unexpected(stmt))
+        value_part, tail = token_match.group(1), token_match.group(2).strip()
+        had_if = False
+        if re.match(r"if\b", tail):
+            had_if = True
+            tail = tail[2:].strip()
+        if tail and not tail.startswith("{"):
+            if not had_if:
+                raise _Unmapped(_unexpected(stmt))
+            body = tail
+        elif tail:
+            close = _find_matching(tail, 0, "{", "}")
+            if tail[close + 1:].strip():
+                raise _Unmapped(_unexpected(stmt))
+            body = tail[1:close]
+        else:
+            body = None
+        if value_part == "true":
+            return {"kind": kind, "head_var": None,
+                    "body": body if body is not None else "true",
                     "explicit": "true", "index": index, "head_variant": None,
                     "message_capture": False}
-        if raw == "false":
+        if value_part == "false":
             if kind == "allow":
                 raise _Unmapped(
                     "'allow = false' heads are outside the supported subset; use deny")
-            return {"kind": kind, "head_var": None, "body": "false",
-                    "explicit": "false", "index": index, "head_variant": None,
-                    "message_capture": False}
+            if body is None:
+                return {"kind": kind, "head_var": None, "body": "false",
+                        "explicit": "false", "index": index, "head_variant": None,
+                        "message_capture": False}
+            raise _Unmapped(
+                "'deny = ...' heads are outside the supported subset; use deny[drink] if {...}")
         if kind == "deny":
             raise _Unmapped(
                 "'deny = ...' heads are outside the supported subset; use deny[drink] if {...}")
-        return {"kind": kind, "head_var": None, "body": None, "explicit": None,
-                "index": index, "head_variant": raw, "message_capture": False}
+        return {"kind": kind, "head_var": None, "body": body, "explicit": None,
+                "index": index, "head_variant": value_part, "message_capture": False}
     if rest.startswith("["):
         close = _find_matching(rest, 0, "[", "]")
         var = rest[1:close].strip()
@@ -1416,6 +1439,13 @@ def _parse_rego(source: str) -> tuple[list[dict], list[dict]]:
                     raise _Unmapped(_unexpected(f"{raw['kind']} := {raw['head_variant']}"))
                 conditions = [{"operand": operand, "operator": "==", "value": True,
                                "negated": False}]
+                if raw.get("body") is not None:
+                    body_conditions = _parse_rego_body(
+                        raw["body"], None, constants, aliases,
+                        helper_names=helper_names, decision_names=decision_names)
+                    if body_conditions is _NEVER_MATCHES:
+                        continue
+                    conditions = body_conditions + conditions
             else:
                 conditions = _parse_rego_body(
                     raw["body"], raw["head_var"], constants, aliases,
@@ -2029,15 +2059,15 @@ def _condition_matches(
             result = actual in expected
         elif operator == "contains":
             result = isinstance(actual, (list, tuple, dict)) and expected in actual
-        elif operator == "str_contains":
-            result = (isinstance(actual, str) and isinstance(expected, str)
-                      and expected in actual)
-        elif operator == "startswith":
-            result = (isinstance(actual, str) and isinstance(expected, str)
-                      and actual.startswith(expected))
-        elif operator == "endswith":
-            result = (isinstance(actual, str) and isinstance(expected, str)
-                      and actual.endswith(expected))
+        elif operator in ("str_contains", "startswith", "endswith"):
+            if not isinstance(actual, str) or not isinstance(expected, str):
+                return None
+            if operator == "str_contains":
+                result = expected in actual
+            elif operator == "startswith":
+                result = actual.startswith(expected)
+            else:
+                result = actual.endswith(expected)
         elif operator == "matches":
             if not isinstance(actual, str) or not isinstance(expected, str):
                 return None

@@ -1180,15 +1180,15 @@ def _condition_matches(condition: Mapping, values: Mapping) -> Optional[bool]:
             result = actual in expected
         elif operator == "contains":
             result = isinstance(actual, (list, tuple, dict)) and expected in actual
-        elif operator == "str_contains":
-            result = (isinstance(actual, str) and isinstance(expected, str)
-                      and expected in actual)
-        elif operator == "startswith":
-            result = (isinstance(actual, str) and isinstance(expected, str)
-                      and actual.startswith(expected))
-        elif operator == "endswith":
-            result = (isinstance(actual, str) and isinstance(expected, str)
-                      and actual.endswith(expected))
+        elif operator in ("str_contains", "startswith", "endswith"):
+            if not isinstance(actual, str) or not isinstance(expected, str):
+                return None
+            if operator == "str_contains":
+                result = expected in actual
+            elif operator == "startswith":
+                result = actual.startswith(expected)
+            else:
+                result = actual.endswith(expected)
         elif operator == "matches":
             if not isinstance(actual, str) or not isinstance(expected, str):
                 return None
