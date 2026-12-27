@@ -1077,7 +1077,8 @@ def _parse_decision_statement(stmt: str, index: int) -> dict:
     if rest.startswith(":="):
         after = rest[2:].strip()
         token_match = re.match(
-            r"^(true|false|[A-Za-z_][A-Za-z0-9_.]*)\b(.*)$", after, flags=re.DOTALL)
+            r'^(true|false|[A-Za-z_][A-Za-z0-9_.]*(?:\["(?:[^"\\]|\\.)*"\])*)'
+            r"(?=\s|$)(.*)$", after, flags=re.DOTALL)
         if token_match is None:
             raise _Unmapped(_unexpected(stmt))
         value_part, tail = token_match.group(1), token_match.group(2).strip()

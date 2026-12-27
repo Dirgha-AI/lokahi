@@ -422,6 +422,15 @@ def test_allow_head_variant_with_if_body():
                        context={"input": {"foo": False}}) == "REFUSE"
     assert evaluate_ir(operand, action="write",
                        context={"input": {"foo": True}}) == "REFUSE"
+    bracket = parse(
+        "package lokahi\n"
+        "default allow = false\n"
+        'allow := input["foo"] if { input.action == "read" }\n')
+    assert bracket["errors"] == [], bracket
+    assert evaluate_ir(bracket, action="read",
+                       context={"input": {"foo": True}}) == "ALLOW"
+    assert evaluate_ir(bracket, action="read",
+                       context={"input": {"foo": False}}) == "REFUSE"
 
 
 def test_string_operators_non_string_operand_is_indeterminate():
