@@ -182,7 +182,13 @@ PROPERTY_NO_ALLOW_WITHOUT_MATCH = "no-allow-without-match"
 PROPERTY_FAIL_CLOSED = "fail-closed"
 PROPERTY_INVARIANT = "invariant"
 
-_CONDITION_OPS = frozenset({"==", "!=", "in", "contains", "<", "<=", ">", ">="})
+_CONDITION_OPS = frozenset({
+    "==", "!=", "in", "contains", "<", "<=", ">", ">=",
+    "startswith", "endswith", "str_contains", "matches",
+    "count_eq", "count_ne", "count_lt", "count_le", "count_gt", "count_ge",
+})
+_COUNT_OPS = frozenset({"count_eq", "count_ne", "count_lt", "count_le",
+                        "count_gt", "count_ge"})
 _FORBID_KINDS = frozenset({"forbid", "deny", "refuse", "forbidden", "fail_closed"})
 _PERMIT_KINDS = frozenset({"permit", "allow", "permitted"})
 _SPEC_KEYS = frozenset({
@@ -1169,11 +1175,45 @@ def _condition_matches(condition: Mapping, values: Mapping) -> Optional[bool]:
         elif operator == "!=":
             result = actual != expected or isinstance(actual, bool) != isinstance(expected, bool)
         elif operator == "in":
-            if not isinstance(expected, (list, tuple)):
+            if not isinstance(expected, (list, tuple, dict)):
                 return None
             result = actual in expected
         elif operator == "contains":
-            result = isinstance(actual, (list, tuple)) and expected in actual
+            result = isinstance(actual, (list, tuple, dict)) and expected in actual
+        elif operator == "str_contains":
+            result = (isinstance(actual, str) and isinstance(expected, str)
+                      and expected in actual)
+        elif operator == "startswith":
+            result = (isinstance(actual, str) and isinstance(expected, str)
+                      and actual.startswith(expected))
+        elif operator == "endswith":
+            result = (isinstance(actual, str) and isinstance(expected, str)
+                      and actual.endswith(expected))
+        elif operator == "matches":
+            if not isinstance(actual, str) or not isinstance(expected, str):
+                return None
+            try:
+                result = re.search(expected, actual) is not None
+            except re.error:
+                return None
+        elif operator in _COUNT_OPS:
+            if not isinstance(actual, (list, tuple, dict, str)):
+                return None
+            if isinstance(expected, bool) or not isinstance(expected, int):
+                return None
+            size = len(actual)
+            if operator == "count_eq":
+                result = size == expected
+            elif operator == "count_ne":
+                result = size != expected
+            elif operator == "count_lt":
+                result = size < expected
+            elif operator == "count_le":
+                result = size <= expected
+            elif operator == "count_gt":
+                result = size > expected
+            else:
+                result = size >= expected
         elif operator == "<":
             result = actual < expected
         elif operator == "<=":

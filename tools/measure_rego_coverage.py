@@ -668,6 +668,8 @@ def main(argv: Optional[list[str]] = None) -> int:
                         help="optional machine-readable results JSON output path")
     parser.add_argument("--baseline", default=None,
                         help="earlier --json results to diff against in the report")
+    parser.add_argument("--opa-label", default=None,
+                        help="corpus label shown in the report (default: --opa-root)")
     args = parser.parse_args(argv)
 
     if not os.path.isdir(args.opa_root):
@@ -680,6 +682,9 @@ def main(argv: Optional[list[str]] = None) -> int:
             baseline = json.load(handle)
 
     result = measure(args.opa_root)
+    if args.opa_label:
+        result["opa_root"] = args.opa_label
+        result["opa_head"] = None
     report_dir = os.path.dirname(os.path.abspath(args.report))
     os.makedirs(report_dir, exist_ok=True)
     with open(args.report, "w", encoding="utf-8", newline="\n") as handle:

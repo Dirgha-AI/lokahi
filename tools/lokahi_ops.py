@@ -18,6 +18,8 @@ not re-implement the behaviour. That is the G1 duplication this module removes.
 """
 from __future__ import annotations
 
+import hashlib
+import json
 import time
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Any, Optional
@@ -115,6 +117,10 @@ class DecideResult:
     inputs: dict[str, Any] = field(default_factory=dict)
     trace: Optional[dict[str, Any]] = None
     trace_digest: str = ""
+    # OPA-parity decision identifier: deterministic for a given decision
+    # (same verdict/reasons/digest/ledger link -> same id), so a decision
+    # log uploader can deduplicate and correlate retries. Additive.
+    decision_id: str = ""
 
     def __post_init__(self) -> None:
         if not self.outcome:
@@ -123,6 +129,8 @@ class DecideResult:
             object.__setattr__(
                 self, "outcome", outcome_for_verdict(self.verdict, self.reasons)
             )
+        if not self.decision_id:
+            object.__setattr__(self, "decision_id", _decision_id(self))
         # Normalise obligation objects/dicts to plain dicts (the wire form),
         # validating the bounds the same way the engine does.
         from lokahi import normalize_obligations
@@ -158,6 +166,7 @@ class DecideResult:
             "inputs": dict(self.inputs),
             "trace": dict(self.trace) if isinstance(self.trace, dict) else None,
             "trace_digest": self.trace_digest,
+            "decision_id": self.decision_id,
         }
 
     def to_xacml_response(
@@ -184,6 +193,25 @@ class DecideResult:
         else:
             receipt = (response.get("error") or {}).get("data")
         return receipt if isinstance(receipt, dict) else {}
+
+
+def _decision_id(result: DecideResult) -> str:
+    """Deterministic ``dec-<24 hex>`` id for one decision record."""
+    payload = {
+        "verdict": result.verdict,
+        "outcome": result.outcome,
+        "reasons": list(result.reasons),
+        "action_digest": result.action_digest,
+        "ledger_seq": result.ledger_seq,
+        "ledger_hash": result.ledger_hash,
+        "approval_status": result.approval_status,
+        "rule_id": result.rule_id,
+        "error_code": result.error_code,
+        "trace_digest": result.trace_digest,
+    }
+    encoded = json.dumps(payload, sort_keys=True, separators=(",", ":"),
+                         ensure_ascii=False).encode("utf-8")
+    return "dec-" + hashlib.sha256(encoded).hexdigest()[:24]
 
 
 def refusal_text(result: DecideResult) -> str:

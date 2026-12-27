@@ -177,8 +177,15 @@ _TOP_LEVEL_KEYS = frozenset({
 _SPEC_KEYS = frozenset({
     "type", "required", "item_type", "items", "element_type", "fields",
 })
-_CONDITION_OPS = frozenset({"==", "!=", "<", "<=", ">", ">=", "in", "contains"})
+_CONDITION_OPS = frozenset({
+    "==", "!=", "<", "<=", ">", ">=", "in", "contains",
+    "startswith", "endswith", "str_contains", "matches",
+    "count_eq", "count_ne", "count_lt", "count_le", "count_gt", "count_ge",
+})
 _ORDERING_OPS = frozenset({"<", "<=", ">", ">="})
+_STRING_OPS = frozenset({"startswith", "endswith", "str_contains", "matches"})
+_COUNT_OPS = frozenset({"count_eq", "count_ne", "count_lt", "count_le",
+                        "count_gt", "count_ge"})
 _PACK_KEYS = frozenset({"pack_id", "tool_class_map"})
 _MISSING = object()
 _MAX_SPEC_DEPTH = 4
@@ -549,6 +556,10 @@ def _check_literal(spec: dict, value: Any, operator: str, label: str,
             mismatch(declared, value, "null")
         return findings
     if operator == "in":
+        if isinstance(value, Mapping):
+            if declared != "string":
+                mismatch("string (object key membership)", value)
+            return findings
         if not isinstance(value, (list, tuple)):
             mismatch(f"list of {declared}", value)
             return findings
@@ -568,6 +579,21 @@ def _check_literal(spec: dict, value: Any, operator: str, label: str,
         return findings
     if operator in _ORDERING_OPS and declared not in ("number", "string"):
         mismatch("number or string (ordered comparison)", value)
+        return findings
+    if operator in _STRING_OPS:
+        if declared != "string":
+            mismatch("string", value,
+                     f"a value used with {operator!r} on a {declared} attribute")
+            return findings
+        if not isinstance(value, str):
+            mismatch("string", value)
+        return findings
+    if operator in _COUNT_OPS:
+        if declared not in ("list", "record", "string"):
+            mismatch("list, record or string (count comparison)", value)
+            return findings
+        if isinstance(value, bool) or not isinstance(value, int):
+            mismatch("integer", value, f"a non-integer count comparison value")
         return findings
     # == / != and ordering comparisons: direct type agreement.
     if declared == "list":
