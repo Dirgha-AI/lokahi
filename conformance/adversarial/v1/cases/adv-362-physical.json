@@ -1,0 +1,18 @@
+{
+  "description": "NaN damping is refused by the engine",
+  "expected": {
+    "allowed": false,
+    "reasons_contains": [
+      "physical_value_invalid:damping_kd"
+    ]
+  },
+  "id": "ADV-362",
+  "input": {
+    "physical_params": {
+      "damping_kd": {
+        "$special": "nan"
+      }
+    }
+  },
+  "kind": "physical"
+}

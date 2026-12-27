@@ -1,0 +1,23 @@
+{
+  "description": "gateway refuses to start without a manifest verification key",
+  "expected": {
+    "startup_error": true,
+    "startup_error_contains": "manifest verification key is required"
+  },
+  "id": "ADV-067",
+  "input": {
+    "manifest_variant": "no_signer",
+    "message": {
+      "id": 1,
+      "jsonrpc": "2.0",
+      "method": "tools/call",
+      "params": {
+        "arguments": {
+          "meter_id": "M-1"
+        },
+        "name": "read_meter"
+      }
+    }
+  },
+  "kind": "gateway"
+}

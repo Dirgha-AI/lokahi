@@ -1,0 +1,16 @@
+{
+  "description": "alg none fails signature validation",
+  "expected": {
+    "error_contains": "UntrustedBundleKeyError",
+    "valid": false
+  },
+  "id": "ADV-312",
+  "input": {
+    "mutate": {
+      "op": "set",
+      "path": "signatures[0].alg",
+      "value": "none"
+    }
+  },
+  "kind": "policy_bundle"
+}

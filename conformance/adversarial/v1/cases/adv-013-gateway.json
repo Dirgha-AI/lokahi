@@ -1,0 +1,25 @@
+{
+  "description": "constructor argument key is refused",
+  "expected": {
+    "allowed": false,
+    "reasons_contains": [
+      "argument_out_of_policy:constructor"
+    ]
+  },
+  "id": "ADV-013",
+  "input": {
+    "message": {
+      "id": 1,
+      "jsonrpc": "2.0",
+      "method": "tools/call",
+      "params": {
+        "arguments": {
+          "constructor": "x",
+          "meter_id": "M-1"
+        },
+        "name": "read_meter"
+      }
+    }
+  },
+  "kind": "gateway"
+}

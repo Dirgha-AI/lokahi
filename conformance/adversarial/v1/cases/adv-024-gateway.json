@@ -1,0 +1,29 @@
+{
+  "description": "waypoint with wrong length is refused",
+  "expected": {
+    "allowed": false,
+    "reasons_contains": [
+      "physical_value_invalid:waypoint_m"
+    ]
+  },
+  "id": "ADV-024",
+  "input": {
+    "message": {
+      "id": 1,
+      "jsonrpc": "2.0",
+      "method": "tools/call",
+      "params": {
+        "arguments": {
+          "cartesian_velocity_ms": 0.1,
+          "contact_force_n": 1.0,
+          "waypoint_m": [
+            0.5,
+            0.5
+          ]
+        },
+        "name": "move_robot"
+      }
+    }
+  },
+  "kind": "gateway"
+}

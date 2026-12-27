@@ -1,0 +1,27 @@
+{
+  "description": "JSON-RPC batch array is refused",
+  "expected": {
+    "allowed": false,
+    "error_code": "malformed_call",
+    "reasons_contains": [
+      "malformed_call:not_object"
+    ]
+  },
+  "id": "ADV-008",
+  "input": {
+    "message": [
+      {
+        "id": 1,
+        "jsonrpc": "2.0",
+        "method": "tools/call",
+        "params": {
+          "arguments": {
+            "meter_id": "M-1"
+          },
+          "name": "read_meter"
+        }
+      }
+    ]
+  },
+  "kind": "gateway"
+}

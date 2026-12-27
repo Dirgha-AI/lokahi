@@ -1,0 +1,32 @@
+{
+  "description": "NaN waypoint is refused as non-JSON",
+  "expected": {
+    "allowed": false,
+    "reasons_contains": [
+      "malformed_arguments:non_json_value"
+    ]
+  },
+  "id": "ADV-023",
+  "input": {
+    "message": {
+      "id": 1,
+      "jsonrpc": "2.0",
+      "method": "tools/call",
+      "params": {
+        "arguments": {
+          "cartesian_velocity_ms": 0.1,
+          "contact_force_n": 1.0,
+          "waypoint_m": [
+            {
+              "$special": "nan"
+            },
+            0.5,
+            0.5
+          ]
+        },
+        "name": "move_robot"
+      }
+    }
+  },
+  "kind": "gateway"
+}

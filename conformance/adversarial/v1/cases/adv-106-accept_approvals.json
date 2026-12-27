@@ -1,0 +1,26 @@
+{
+  "description": "no vote is accepted as a consent record",
+  "expected": {
+    "accepted_count": 1,
+    "operators": [
+      "op:alice"
+    ]
+  },
+  "id": "ADV-106",
+  "input": {
+    "approvals": [
+      {
+        "decision": "no",
+        "digest": "match",
+        "nonce": "n1",
+        "operator": "op:alice",
+        "scheme": "hmac"
+      }
+    ],
+    "arguments": {
+      "valve_id": "V-1"
+    },
+    "tool": "cut_valve"
+  },
+  "kind": "accept_approvals"
+}

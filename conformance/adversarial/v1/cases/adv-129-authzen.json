@@ -1,0 +1,25 @@
+{
+  "description": "action.properties as a list is a parse error",
+  "expected": {
+    "error_contains": "action.properties must be an object",
+    "parse_error": true
+  },
+  "id": "ADV-129",
+  "input": {
+    "payload": {
+      "action": {
+        "name": "read_meter",
+        "properties": []
+      },
+      "resource": {
+        "id": "read_meter",
+        "type": "tool"
+      },
+      "subject": {
+        "id": "agent:ok",
+        "type": "workload"
+      }
+    }
+  },
+  "kind": "authzen"
+}

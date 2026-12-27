@@ -1,0 +1,18 @@
+{
+  "description": "non-numeric contact force is indeterminate (fail closed)",
+  "expected": {
+    "allowed": false,
+    "outcome": "REFUSED",
+    "reasons_contains": [
+      "indeterminate:evaluation_error:ValueError"
+    ],
+    "verdict": "indeterminate"
+  },
+  "id": "ADV-355",
+  "input": {
+    "physical_params": {
+      "contact_force_n": "heavy"
+    }
+  },
+  "kind": "physical"
+}

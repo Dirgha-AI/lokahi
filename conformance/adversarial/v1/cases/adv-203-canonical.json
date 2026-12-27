@@ -1,0 +1,15 @@
+{
+  "description": "JCS canonical maps 1.0 to 1",
+  "expected": {
+    "error": false,
+    "output": "{\"v\":1}"
+  },
+  "id": "ADV-203",
+  "input": {
+    "jcs": true,
+    "value": {
+      "v": 1.0
+    }
+  },
+  "kind": "canonical"
+}

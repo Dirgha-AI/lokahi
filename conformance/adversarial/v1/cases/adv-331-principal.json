@@ -1,0 +1,30 @@
+{
+  "description": "static bearer bound mode without mapping refuses a body subject",
+  "expected": {
+    "acl_seen": [],
+    "error": "principal_mismatch",
+    "status": 403
+  },
+  "id": "ADV-331",
+  "input": {
+    "auth": "bearer",
+    "binding": "bound",
+    "payload": {
+      "action": {
+        "name": "read_meter",
+        "properties": {
+          "meter_id": "M-1"
+        }
+      },
+      "resource": {
+        "id": "read_meter",
+        "type": "tool"
+      },
+      "subject": {
+        "id": "agent:admin",
+        "type": "workload"
+      }
+    }
+  },
+  "kind": "principal"
+}

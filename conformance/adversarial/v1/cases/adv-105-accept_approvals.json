@@ -1,0 +1,33 @@
+{
+  "description": "duplicate nonce across operators accepts only the first",
+  "expected": {
+    "accepted_count": 1,
+    "operators": [
+      "op:alice"
+    ]
+  },
+  "id": "ADV-105",
+  "input": {
+    "approvals": [
+      {
+        "decision": "yes",
+        "digest": "match",
+        "nonce": "n1",
+        "operator": "op:alice",
+        "scheme": "hmac"
+      },
+      {
+        "decision": "yes",
+        "digest": "match",
+        "nonce": "n1",
+        "operator": "op:bob",
+        "scheme": "hmac"
+      }
+    ],
+    "arguments": {
+      "valve_id": "V-1"
+    },
+    "tool": "cut_valve"
+  },
+  "kind": "accept_approvals"
+}

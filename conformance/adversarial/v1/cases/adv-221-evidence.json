@@ -1,0 +1,18 @@
+{
+  "description": "tampered decision verdict fails the decision hash",
+  "expected": {
+    "failed_contains": [
+      "decision hash"
+    ],
+    "ok": false
+  },
+  "id": "ADV-221",
+  "input": {
+    "mutate": {
+      "op": "set",
+      "path": "decision.verdict",
+      "value": "forbidden"
+    }
+  },
+  "kind": "evidence"
+}

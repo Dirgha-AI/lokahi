@@ -1,0 +1,17 @@
+{
+  "description": "tampered payload digest fails digest check",
+  "expected": {
+    "failed_contains": [
+      "payload digest"
+    ],
+    "ok": false
+  },
+  "id": "ADV-245",
+  "input": {
+    "mutate": {
+      "op": "flip",
+      "path": "payload_digest.sha256"
+    }
+  },
+  "kind": "scitt"
+}

@@ -1,0 +1,16 @@
+{
+  "description": "tampered entry verdict breaks the chain",
+  "expected": {
+    "bad_index": 0,
+    "valid": false
+  },
+  "id": "ADV-281",
+  "input": {
+    "mutate": {
+      "op": "set",
+      "path": "0.verdict",
+      "value": "forbidden"
+    }
+  },
+  "kind": "ledger"
+}

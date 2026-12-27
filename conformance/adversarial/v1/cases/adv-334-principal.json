@@ -1,0 +1,31 @@
+{
+  "description": "static bearer pep mode evaluates the asserted subject and echoes pep",
+  "expected": {
+    "consumer": "agent:admin",
+    "decision": true,
+    "pep": "bearer:f3bf2ddc430446a5",
+    "status": 200
+  },
+  "id": "ADV-334",
+  "input": {
+    "auth": "bearer",
+    "binding": "pep",
+    "payload": {
+      "action": {
+        "name": "read_meter",
+        "properties": {
+          "meter_id": "M-1"
+        }
+      },
+      "resource": {
+        "id": "read_meter",
+        "type": "tool"
+      },
+      "subject": {
+        "id": "agent:admin",
+        "type": "workload"
+      }
+    }
+  },
+  "kind": "principal"
+}

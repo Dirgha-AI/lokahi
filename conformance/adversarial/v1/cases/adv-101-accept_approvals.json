@@ -1,0 +1,23 @@
+{
+  "description": "approval for a different digest is rejected",
+  "expected": {
+    "accepted_count": 0
+  },
+  "id": "ADV-101",
+  "input": {
+    "approvals": [
+      {
+        "decision": "yes",
+        "digest": "other",
+        "nonce": "n1",
+        "operator": "op:alice",
+        "scheme": "hmac"
+      }
+    ],
+    "arguments": {
+      "valve_id": "V-1"
+    },
+    "tool": "cut_valve"
+  },
+  "kind": "accept_approvals"
+}

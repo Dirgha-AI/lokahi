@@ -1,0 +1,23 @@
+{
+  "description": "arguments as a list is refused",
+  "expected": {
+    "allowed": false,
+    "error_code": "malformed_call",
+    "reasons_contains": [
+      "malformed_arguments"
+    ]
+  },
+  "id": "ADV-011",
+  "input": {
+    "message": {
+      "id": 1,
+      "jsonrpc": "2.0",
+      "method": "tools/call",
+      "params": {
+        "arguments": [],
+        "name": "read_meter"
+      }
+    }
+  },
+  "kind": "gateway"
+}

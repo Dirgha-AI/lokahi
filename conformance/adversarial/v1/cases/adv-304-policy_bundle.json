@@ -1,0 +1,16 @@
+{
+  "description": "tampered version fails the digest",
+  "expected": {
+    "error_contains": "PolicyBundleIntegrityError",
+    "valid": false
+  },
+  "id": "ADV-304",
+  "input": {
+    "mutate": {
+      "op": "set",
+      "path": "version",
+      "value": 2
+    }
+  },
+  "kind": "policy_bundle"
+}

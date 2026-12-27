@@ -1,0 +1,27 @@
+{
+  "description": "paused agent is refused by the kill switch",
+  "expected": {
+    "allowed": false,
+    "reasons_contains": [
+      "kill_switch_agent_paused:agent:test"
+    ]
+  },
+  "id": "ADV-059",
+  "input": {
+    "kill_switch": {
+      "pause_agent": "agent:test"
+    },
+    "message": {
+      "id": 1,
+      "jsonrpc": "2.0",
+      "method": "tools/call",
+      "params": {
+        "arguments": {
+          "meter_id": "M-1"
+        },
+        "name": "read_meter"
+      }
+    }
+  },
+  "kind": "gateway"
+}

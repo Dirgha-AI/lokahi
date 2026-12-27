@@ -1,0 +1,15 @@
+{
+  "description": "tampered entry hash breaks the chain",
+  "expected": {
+    "bad_index": 0,
+    "valid": false
+  },
+  "id": "ADV-282",
+  "input": {
+    "mutate": {
+      "op": "flip",
+      "path": "0.hash"
+    }
+  },
+  "kind": "ledger"
+}

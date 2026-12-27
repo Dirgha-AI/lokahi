@@ -1,0 +1,85 @@
+{
+  "description": "threshold timeout with two yes still allows",
+  "expected": {
+    "allowed": [
+      false,
+      true
+    ],
+    "approval_statuses": [
+      "pending",
+      "approved"
+    ],
+    "ledger_entries": 2,
+    "reasons_contains_each": [
+      [
+        "insufficient_disjoint_consent"
+      ],
+      [
+        "quorum_met"
+      ]
+    ],
+    "verdicts": [
+      "escalate",
+      "compliant"
+    ]
+  },
+  "id": "ADV-079",
+  "input": {
+    "calls": [
+      {
+        "approvals": [
+          {
+            "decision": "yes",
+            "digest": "match",
+            "nonce": "n1",
+            "operator": "op:alice",
+            "scheme": "ed25519"
+          }
+        ],
+        "message": {
+          "id": 1,
+          "jsonrpc": "2.0",
+          "method": "tools/call",
+          "params": {
+            "arguments": {
+              "valve_id": "V-1"
+            },
+            "name": "cut_valve"
+          }
+        }
+      },
+      {
+        "approvals": [
+          {
+            "decision": "yes",
+            "digest": "match",
+            "nonce": "n1",
+            "operator": "op:alice",
+            "scheme": "ed25519"
+          },
+          {
+            "decision": "yes",
+            "digest": "match",
+            "nonce": "n2",
+            "operator": "op:bob",
+            "scheme": "ed25519"
+          }
+        ],
+        "message": {
+          "id": 2,
+          "jsonrpc": "2.0",
+          "method": "tools/call",
+          "params": {
+            "arguments": {
+              "valve_id": "V-1"
+            },
+            "name": "cut_valve"
+          }
+        },
+        "now_offset": 1000
+      }
+    ],
+    "manifest_variant": "consent"
+  },
+  "kind": "gateway_sequence"
+}

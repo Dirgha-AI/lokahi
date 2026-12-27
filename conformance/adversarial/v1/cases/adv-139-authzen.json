@@ -1,0 +1,32 @@
+{
+  "description": "deeply nested context does not crash the parser",
+  "expected": {
+    "decision": true,
+    "parse_error": false
+  },
+  "id": "ADV-139",
+  "input": {
+    "payload": {
+      "action": {
+        "name": "read_meter",
+        "properties": {
+          "meter_id": "M-1"
+        }
+      },
+      "context": {
+        "deep": {
+          "$special": "deep_dict"
+        }
+      },
+      "resource": {
+        "id": "read_meter",
+        "type": "tool"
+      },
+      "subject": {
+        "id": "agent:ok",
+        "type": "workload"
+      }
+    }
+  },
+  "kind": "authzen"
+}

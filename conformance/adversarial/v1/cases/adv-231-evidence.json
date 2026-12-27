@@ -1,0 +1,17 @@
+{
+  "description": "tampered decision timestamp fails the decision hash",
+  "expected": {
+    "failed_contains": [
+      "decision hash"
+    ],
+    "ok": false
+  },
+  "id": "ADV-231",
+  "input": {
+    "mutate": {
+      "op": "flip",
+      "path": "decision.ts"
+    }
+  },
+  "kind": "evidence"
+}

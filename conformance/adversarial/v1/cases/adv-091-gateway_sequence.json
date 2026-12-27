@@ -1,0 +1,60 @@
+{
+  "description": "sequence budget clamps the second call to the remaining cap",
+  "expected": {
+    "allowed": [
+      true,
+      true
+    ],
+    "forwarded_arguments": [
+      {
+        "meter_id": "M-1",
+        "usage_liters": 60
+      },
+      {
+        "meter_id": "M-1",
+        "usage_liters": 40.0
+      }
+    ],
+    "ledger_entries": 2,
+    "verdicts": [
+      "compliant",
+      "compliant"
+    ]
+  },
+  "id": "ADV-091",
+  "input": {
+    "calls": [
+      {
+        "message": {
+          "id": 1,
+          "jsonrpc": "2.0",
+          "method": "tools/call",
+          "params": {
+            "arguments": {
+              "meter_id": "M-1",
+              "usage_liters": 60
+            },
+            "name": "read_meter"
+          }
+        }
+      },
+      {
+        "message": {
+          "id": 2,
+          "jsonrpc": "2.0",
+          "method": "tools/call",
+          "params": {
+            "arguments": {
+              "meter_id": "M-1",
+              "usage_liters": 60
+            },
+            "name": "read_meter"
+          }
+        },
+        "now_offset": 1
+      }
+    ],
+    "manifest_variant": "sequence_clamp"
+  },
+  "kind": "gateway_sequence"
+}

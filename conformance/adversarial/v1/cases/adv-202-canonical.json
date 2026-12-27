@@ -1,0 +1,17 @@
+{
+  "description": "JCS canonical maps -0.0 to 0",
+  "expected": {
+    "error": false,
+    "output": "{\"v\":0}"
+  },
+  "id": "ADV-202",
+  "input": {
+    "jcs": true,
+    "value": {
+      "v": {
+        "$special": "neg_zero"
+      }
+    }
+  },
+  "kind": "canonical"
+}

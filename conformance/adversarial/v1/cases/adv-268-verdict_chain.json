@@ -1,0 +1,18 @@
+{
+  "description": "tampered manifest node fails manifest signature",
+  "expected": {
+    "ok": false,
+    "reasons_contains": [
+      "manifest:signature_invalid"
+    ]
+  },
+  "id": "ADV-268",
+  "input": {
+    "mutate": {
+      "op": "set",
+      "path": "manifest.node",
+      "value": "evil"
+    }
+  },
+  "kind": "verdict_chain"
+}

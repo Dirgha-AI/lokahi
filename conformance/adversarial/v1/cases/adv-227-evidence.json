@@ -1,0 +1,18 @@
+{
+  "description": "null decision fails verification without crashing",
+  "expected": {
+    "failed_contains": [
+      "decision hash"
+    ],
+    "ok": false
+  },
+  "id": "ADV-227",
+  "input": {
+    "mutate": {
+      "op": "set",
+      "path": "decision",
+      "value": null
+    }
+  },
+  "kind": "evidence"
+}

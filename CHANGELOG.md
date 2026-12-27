@@ -1,11 +1,71 @@
 # Changelog
 
-## Unreleased
+## [Unreleased]
 
 ### Security
+- **PEP principal binding (SANC-306 / SW02):** AuthZEN and planner routes now
+  bind the evaluated principal to the authenticated transport credential.
+  `principal_binding="auto"` resolves to `bound` whenever a transport
+  credential is configured (OAuth principal = token `sub`; static bearer
+  principal = `bearer_principals[token]` or `bearer:<sha256(token)[:16]>`);
+  `pep` is the default only for an unauthenticated loopback server or when
+  explicitly configured. A body `subject.id` that differs from the
+  authenticated principal is refused with HTTP 403 `principal_mismatch` before
+  the gateway, ledger or decision log is touched. When the OAuth verifier
+  accepts more than one issuer, bound principals, PEP identities and consumers
+  are qualified as `<issuer>#<value>` so issuers cannot collide. Explicit
+  `trusted_pep_clients` / `trusted_pep_tokens` allowlists and
+  `bearer_principals` mapping are available; `mcp_stdio_proxy.py` exposes
+  `--principal-binding`, `--trusted-pep-client` and `--bearer-principals`.
+  Regression coverage in `tests/test_principal_binding.py`; trust model in
+  `docs/AUTHZEN.md`.
+- **Fail-closed hardening:** non-finite physical values and malformed envelopes
+  are refused (`physical_value_invalid:*`, `physical_envelope_invalid:*`);
+  `canonical` rejects NaN/Infinity; non-JSON gateway arguments are refused as
+  `malformed_arguments:non_json_value` (while the temporal budget keeps its
+  `sequence_amount_unmeasurable:<arg>` reason); `Signer.verify` rejects
+  non-ASCII signatures; `Manifest.verify` / `Approval.verify` return `False`
+  on non-canonical fields; `Manifest.from_dict` raises `ValueError` on an
+  infinite window; `verify_policy_bundle` wraps embedded-NUL path errors.
+- **Offline verifier robustness:** `verify_evidence`, `verify_statement` and
+  `verify_chain` fail closed with a report instead of raising on malformed
+  nested input (including a non-string checkpoint signature); evidence chain
+  links require `prev_entry` for non-genesis entries; verdict chains bind the
+  stored `tool_call` to its normalised form, reject unknown receipt/proof
+  fields and unknown signature-object fields; `Ledger.verify` rejects a
+  non-finite `canon` version instead of raising `OverflowError`.
+- **Execution crash window:** when a durable ledger is configured, the gateway
+  persists a write-ahead execution intent (`<ledger>.intent`) under a lock
+  before running a tool and clears it only after the decision entry is
+  appended. A process killed between execution and ledger append leaves the
+  intent behind, so a restarted gateway refuses the retry
+  (`execution_intent_unresolved`) instead of executing twice; execution
+  results are now inside the ledger entry hash.
+- **WASM pre-flight:** `manifest_check` refuses non-ASCII `expires` strings
+  instead of panicking on a byte-index slice; `regex_check` caches its
+  compiled allowlist/blocklist regexes with `OnceLock`.
+- **Threshold consent:** the gateway now feeds each counted approval's real
+  node and nonce into the engine's `Consent` records, so the requester-in-ring
+  conflict rule fires in the threshold path as it does in the legacy path.
+
 - **CI supply-chain hygiene: composite action inputs passed through `env:`, actions pinned to commit SHAs.** `.github/actions/lokahi-verify/action.yml` no longer interpolates `${{ inputs.manifest }}` / `${{ inputs.manifest-key }}` inside `run:` (run-shell-injection); both reach the shell as `$MANIFEST` / `$MANIFEST_KEY` from `env:`. Every `uses:` across `.github/workflows`, `.github/actions`, `.forgejo/workflows` and `.gitea/workflows` is pinned to a full commit SHA (25 references). Regression test: `tests/test_workflow_pins.py`.
 
+
 ### Added
+- **Adversarial conformance suite v1:** `conformance/adversarial/v1/`
+  (269 data-driven cases across gateway, gateway sequences, physical envelope,
+  approvals, AuthZEN, batch, planner, manifest, canonical/JCS, evidence, SCITT,
+  verdict chain, ledger, policy bundle and principal binding).
+- **Fuzz campaign v1:** `conformance/fuzz/v1/fuzzer.py` (15 targets, 10M cases
+  run on InstaBox, 0 findings) and `conformance/fuzz/v1/wasm_fuzzer/` (5M
+  cases over the five WASM pre-flight fuzz entry points, 0 findings).
+- **Kill/tamper rig v1:** `conformance/killtamper/v1/rig.py` with
+  `kill_worker.py` and `findings.json` — lifecycle, tamper, replay, kill
+  boundaries, cross-caller parity (Python API, MCP stdio, HTTP JSON-RPC,
+  AuthZEN, WASM bridge) and a zero-open-Critical/High findings register.
+- **CI:** `.github/workflows/conformance-hardening.yml` runs the adversarial
+  suite, the kill/tamper rig and bounded Python/Rust fuzz smoke campaigns on
+  every push and pull request.
 - OPA parity pack: expanded deterministic Rego subset in
   `tools/lokahi_policy_frontends.py` (helper rules with multiple bodies and
   De Morgan expansion for `not helper` / `not allow` / `not deny`, top-level

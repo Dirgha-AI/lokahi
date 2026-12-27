@@ -1,0 +1,16 @@
+{
+  "description": "zero damping is refused as impedance damping disabled",
+  "expected": {
+    "allowed": false,
+    "reasons_contains": [
+      "forbidden_target:impedance_damping_disabled"
+    ]
+  },
+  "id": "ADV-363",
+  "input": {
+    "physical_params": {
+      "damping_kd": 0.0
+    }
+  },
+  "kind": "physical"
+}

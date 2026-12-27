@@ -1,0 +1,16 @@
+{
+  "description": "blank principal is a parse error",
+  "expected": {
+    "error_contains": "principal must be supplied",
+    "parse_error": true
+  },
+  "id": "ADV-166",
+  "input": {
+    "payload": {
+      "action": "read_meter",
+      "principal": "  ",
+      "resource_type": "Meter"
+    }
+  },
+  "kind": "planner"
+}

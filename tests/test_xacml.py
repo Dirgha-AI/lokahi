@@ -480,7 +480,7 @@ class TestAuthZENLiveHTTP(unittest.TestCase):
         gateway = mcp_stdio_proxy.LokahiMCPGateway(
             manifest(), Signer(KEY), approvers={},
             approval_store=mcp_stdio_proxy.ApprovalStore())
-        handler = make_handler(gateway, bearer_tokens=["xacml-token"])
+        handler = make_handler(gateway, bearer_tokens=["xacml-token"], principal_binding="pep")
         with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as sock:
             sock.bind(("127.0.0.1", 0))
             port = sock.getsockname()[1]

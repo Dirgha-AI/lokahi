@@ -1,0 +1,34 @@
+{
+  "description": "unsupported evaluations_semantic rejects the whole batch",
+  "expected": {
+    "error_contains": "unsupported evaluations_semantic",
+    "parse_error": true
+  },
+  "id": "ADV-152",
+  "input": {
+    "payload": {
+      "evaluations": [
+        {
+          "action": {
+            "name": "read_meter",
+            "properties": {
+              "meter_id": "M-1"
+            }
+          },
+          "resource": {
+            "id": "read_meter",
+            "type": "tool"
+          },
+          "subject": {
+            "id": "agent:ok",
+            "type": "workload"
+          }
+        }
+      ],
+      "options": {
+        "evaluations_semantic": "deny_on_first_deny"
+      }
+    }
+  },
+  "kind": "authzen_batch"
+}

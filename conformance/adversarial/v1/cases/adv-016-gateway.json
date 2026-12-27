@@ -1,0 +1,24 @@
+{
+  "description": "residency violation is refused",
+  "expected": {
+    "allowed": false,
+    "reasons_contains": [
+      "residency_violation:US"
+    ]
+  },
+  "id": "ADV-016",
+  "input": {
+    "message": {
+      "id": 1,
+      "jsonrpc": "2.0",
+      "method": "tools/call",
+      "params": {
+        "arguments": {
+          "meter_id": "M-1"
+        },
+        "name": "send_to_cloud"
+      }
+    }
+  },
+  "kind": "gateway"
+}

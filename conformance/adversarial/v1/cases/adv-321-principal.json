@@ -1,0 +1,31 @@
+{
+  "description": "OAuth body subject matching token sub is evaluated and pep echoed",
+  "expected": {
+    "consumer": "user:alice",
+    "decision": true,
+    "ledger_entries": 1,
+    "pep": "team:water-ops",
+    "status": 200
+  },
+  "id": "ADV-321",
+  "input": {
+    "auth": "oauth",
+    "payload": {
+      "action": {
+        "name": "read_meter",
+        "properties": {
+          "meter_id": "M-1"
+        }
+      },
+      "resource": {
+        "id": "read_meter",
+        "type": "tool"
+      },
+      "subject": {
+        "id": "user:alice",
+        "type": "workload"
+      }
+    }
+  },
+  "kind": "principal"
+}

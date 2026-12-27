@@ -150,7 +150,7 @@ class TestAuthZENLiveHTTP(unittest.TestCase):
         self.port = self._free_port()
         self.acl = _ACL()
         self.gateway = _gateway(tool_acl=self.acl)
-        handler = make_handler(self.gateway, bearer_tokens=[TOKEN])
+        handler = make_handler(self.gateway, bearer_tokens=[TOKEN], principal_binding="pep")
         self.server = ThreadingHTTPServer(("127.0.0.1", self.port), handler)
         self.thread = threading.Thread(target=self.server.serve_forever, daemon=True)
         self.thread.start()
@@ -290,10 +290,13 @@ class TestAuthZENLiveHTTP(unittest.TestCase):
         self.assertEqual(status, 400)
         self.assertEqual(headers.get("X-Request-ID"), "corr-400")
 
-    def test_oauth_subject_is_acl_principal_not_client_id(self):
-        # T-177 F1 (blocker): with OAuth configured, subject.id - asserted by
-        # the trusted PEP - is the ACL principal. The OAuth client_id must
-        # never silently replace it, and the evaluated consumer is echoed.
+    def test_oauth_subject_is_bound_to_authenticated_principal(self):
+        # SANC-306 / SW02 (supersedes T-177 F1): with OAuth configured, the
+        # evaluated principal is the token's authenticated ``sub``. A body
+        # subject that differs is refused 403 principal_mismatch before the
+        # ACL or gateway is touched; the response echoes both consumer and pep.
+        # An explicitly configured trusted PEP client may still assert a
+        # subject, and the asserted consumer is echoed.
         import base64 as _b64
         import hashlib as _hashlib
         import hmac as _hmac
@@ -331,37 +334,71 @@ class TestAuthZENLiveHTTP(unittest.TestCase):
         thread = threading.Thread(target=server.serve_forever, daemon=True)
         thread.start()
         try:
-            # Denied subject under an allowed OAuth client: ACL must see the subject.
+            # Body subject differs from the token's sub: refused before the ACL.
             status, body, _ = self._post(
                 _payload(subject_id="agent:denied", arguments={"meter_id": "M-1"}),
                 token=token, port=port,
             )
+            self.assertEqual(status, 403)
+            self.assertEqual(body["error"], "principal_mismatch")
+            self.assertEqual(body["authenticated"], "user:alice")
+            self.assertEqual(acl.seen, [])
+            # Matching subject under the same token: evaluated, consumer and
+            # authenticated PEP both echoed.
+            status, body, _ = self._post(
+                _payload(subject_id="user:alice", arguments={"meter_id": "M-1"}),
+                token=token, port=port,
+            )
+            self.assertEqual(status, 200)
+            self.assertTrue(body["decision"])
+            self.assertEqual(body["context"]["consumer"], "user:alice")
+            self.assertEqual(body["context"]["pep"], "team:water-ops")
+            self.assertIn(("user:alice", "read_meter"), acl.seen)
+            self.assertNotIn(("team:water-ops", "read_meter"), acl.seen)
+        finally:
+            server.shutdown()
+            server.server_close()
+            thread.join(timeout=2)
+
+        # Explicit trusted PEP client: body-asserted subjects are evaluated.
+        acl.seen.clear()
+        pep_handler = make_handler(
+            _gateway(tool_acl=acl), oauth_verifier=verifier,
+            trusted_pep_clients=["team:water-ops"],
+        )
+        pep_port = self._free_port()
+        pep_server = ThreadingHTTPServer(("127.0.0.1", pep_port), pep_handler)
+        pep_thread = threading.Thread(target=pep_server.serve_forever, daemon=True)
+        pep_thread.start()
+        try:
+            status, body, _ = self._post(
+                _payload(subject_id="agent:denied", arguments={"meter_id": "M-1"}),
+                token=token, port=pep_port,
+            )
             self.assertEqual(status, 200)
             self.assertFalse(body["decision"])
-            self.assertIn(("agent:denied", "read_meter"), acl.seen)
-            self.assertNotIn(("team:water-ops", "read_meter"), acl.seen)
             self.assertEqual(body["context"]["consumer"], "agent:denied")
-            # Allowed subject under the same token: allowed, consumer echoed.
-            acl.seen.clear()
+            self.assertEqual(body["context"]["pep"], "team:water-ops")
+            self.assertIn(("agent:denied", "read_meter"), acl.seen)
             status, body, _ = self._post(
                 _payload(subject_id="agent:authzen-test", arguments={"meter_id": "M-1"}),
-                token=token, port=port,
+                token=token, port=pep_port,
             )
             self.assertEqual(status, 200)
             self.assertTrue(body["decision"])
             self.assertEqual(body["context"]["consumer"], "agent:authzen-test")
             self.assertIn(("agent:authzen-test", "read_meter"), acl.seen)
         finally:
-            server.shutdown()
-            server.server_close()
-            thread.join(timeout=2)
+            pep_server.shutdown()
+            pep_server.server_close()
+            pep_thread.join(timeout=2)
 
     def test_gateway_exception_is_500_and_fail_closed(self):
         class BrokenGateway:
             def intercept(self, message, now=None, consumer=None):
                 raise RuntimeError("synthetic failure")
 
-        handler = make_handler(BrokenGateway(), bearer_tokens=[TOKEN])
+        handler = make_handler(BrokenGateway(), bearer_tokens=[TOKEN], principal_binding="pep")
         broken_port = self._free_port()
         server = ThreadingHTTPServer(("127.0.0.1", broken_port), handler)
         thread = threading.Thread(target=server.serve_forever, daemon=True)

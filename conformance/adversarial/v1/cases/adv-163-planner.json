@@ -1,0 +1,17 @@
+{
+  "description": "unknown plan field is a parse error",
+  "expected": {
+    "error_contains": "unsupported fields: x",
+    "parse_error": true
+  },
+  "id": "ADV-163",
+  "input": {
+    "payload": {
+      "action": "read_meter",
+      "principal": "User::alice",
+      "resource_type": "Meter",
+      "x": 1
+    }
+  },
+  "kind": "planner"
+}

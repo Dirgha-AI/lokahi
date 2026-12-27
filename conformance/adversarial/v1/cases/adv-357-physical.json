@@ -1,0 +1,22 @@
+{
+  "description": "NaN waypoint coordinate is refused by the engine",
+  "expected": {
+    "allowed": false,
+    "reasons_contains": [
+      "physical_value_invalid:waypoint_m"
+    ]
+  },
+  "id": "ADV-357",
+  "input": {
+    "physical_params": {
+      "waypoint_m": [
+        {
+          "$special": "nan"
+        },
+        0.5,
+        0.5
+      ]
+    }
+  },
+  "kind": "physical"
+}

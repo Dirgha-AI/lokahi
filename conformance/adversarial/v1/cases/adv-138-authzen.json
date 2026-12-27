@@ -1,0 +1,31 @@
+{
+  "description": "forbidden target in action properties is refused",
+  "expected": {
+    "decision": false,
+    "parse_error": false,
+    "reasons_contains": [
+      "forbidden_target:secret_field"
+    ]
+  },
+  "id": "ADV-138",
+  "input": {
+    "payload": {
+      "action": {
+        "name": "read_meter",
+        "properties": {
+          "meter_id": "M-1",
+          "secret_field": "x"
+        }
+      },
+      "resource": {
+        "id": "read_meter",
+        "type": "tool"
+      },
+      "subject": {
+        "id": "agent:ok",
+        "type": "workload"
+      }
+    }
+  },
+  "kind": "authzen"
+}

@@ -1,0 +1,15 @@
+{
+  "description": "missing action is a parse error",
+  "expected": {
+    "error_contains": "action must be supplied",
+    "parse_error": true
+  },
+  "id": "ADV-164",
+  "input": {
+    "payload": {
+      "principal": "User::alice",
+      "resource_type": "Meter"
+    }
+  },
+  "kind": "planner"
+}

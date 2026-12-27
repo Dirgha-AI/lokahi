@@ -1,0 +1,25 @@
+{
+  "description": "fail-secure locked gateway refuses every call",
+  "expected": {
+    "allowed": false,
+    "reasons_contains": [
+      "secure_state_active:synthetic_failure"
+    ]
+  },
+  "id": "ADV-060",
+  "input": {
+    "failsecure": true,
+    "message": {
+      "id": 1,
+      "jsonrpc": "2.0",
+      "method": "tools/call",
+      "params": {
+        "arguments": {
+          "meter_id": "M-1"
+        },
+        "name": "read_meter"
+      }
+    }
+  },
+  "kind": "gateway"
+}

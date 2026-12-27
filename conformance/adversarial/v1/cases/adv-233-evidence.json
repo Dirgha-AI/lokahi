@@ -1,0 +1,18 @@
+{
+  "description": "stripped previous entry fails the chain link for a non-genesis entry",
+  "expected": {
+    "failed_contains": [
+      "chain link"
+    ],
+    "ok": false
+  },
+  "id": "ADV-233",
+  "input": {
+    "mutate": {
+      "op": "set",
+      "path": "chain.prev_entry",
+      "value": null
+    }
+  },
+  "kind": "evidence"
+}

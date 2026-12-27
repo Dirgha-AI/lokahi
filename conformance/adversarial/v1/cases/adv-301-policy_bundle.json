@@ -1,0 +1,16 @@
+{
+  "description": "tampered payload fails the digest",
+  "expected": {
+    "error_contains": "PolicyBundleIntegrityError",
+    "valid": false
+  },
+  "id": "ADV-301",
+  "input": {
+    "mutate": {
+      "op": "set",
+      "path": "payload.rules[0].action",
+      "value": "cut_valve"
+    }
+  },
+  "kind": "policy_bundle"
+}

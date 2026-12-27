@@ -1,0 +1,18 @@
+{
+  "description": "null receipt fails the missing link check",
+  "expected": {
+    "ok": false,
+    "reasons_contains": [
+      "missing_link:receipt"
+    ]
+  },
+  "id": "ADV-271",
+  "input": {
+    "mutate": {
+      "op": "set",
+      "path": "receipt",
+      "value": null
+    }
+  },
+  "kind": "verdict_chain"
+}

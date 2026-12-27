@@ -1,0 +1,23 @@
+{
+  "description": "AuthZEN-shaped plan request with empty action name is a parse error",
+  "expected": {
+    "error_contains": "action.name must be a non-empty string",
+    "parse_error": true
+  },
+  "id": "ADV-169",
+  "input": {
+    "payload": {
+      "action": {
+        "name": ""
+      },
+      "resource": {
+        "type": "Meter"
+      },
+      "subject": {
+        "id": "User::alice",
+        "type": "user"
+      }
+    }
+  },
+  "kind": "planner"
+}

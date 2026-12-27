@@ -1,0 +1,22 @@
+{
+  "description": "tampered approvals fail approval binding",
+  "expected": {
+    "failed_contains": [
+      "approval binding"
+    ],
+    "ok": false
+  },
+  "id": "ADV-229",
+  "input": {
+    "mutate": {
+      "op": "set",
+      "path": "approvals",
+      "value": [
+        {
+          "operator": "x"
+        }
+      ]
+    }
+  },
+  "kind": "evidence"
+}

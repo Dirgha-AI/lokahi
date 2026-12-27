@@ -1,0 +1,17 @@
+{
+  "description": "tampered inclusion proof leaf fails verdict leaf check",
+  "expected": {
+    "ok": false,
+    "reasons_contains": [
+      "verdict:leaf_mismatch"
+    ]
+  },
+  "id": "ADV-270",
+  "input": {
+    "mutate": {
+      "op": "flip",
+      "path": "proof.leaf_hash"
+    }
+  },
+  "kind": "verdict_chain"
+}

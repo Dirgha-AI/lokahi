@@ -1,0 +1,51 @@
+{
+  "description": "manifest with non-object tools is a parse error",
+  "expected": {
+    "error": true
+  },
+  "id": "ADV-183",
+  "input": {
+    "manifest": {
+      "approval_window_seconds": 900,
+      "exceptions": {
+        "safety_critical": 2,
+        "window_hours": 24
+      },
+      "expires": "2030-01-01T00:00:00Z",
+      "forbidden_targets": [
+        "protest_history",
+        "secret_field"
+      ],
+      "informational": [
+        "meter_id",
+        "valve_id",
+        "usage_liters",
+        "region"
+      ],
+      "jurisdiction": "IN-DL",
+      "node": "adversarial-v1-node",
+      "physical_envelope": {
+        "max_cartesian_velocity_ms": 0.5,
+        "max_contact_force_n": 6.1,
+        "max_decel_ms2": 1.0,
+        "max_joint_torque_nm": 45.0,
+        "max_tendon_tension_n": 100.0,
+        "workspace_bounds_m": [
+          0.0,
+          2.0,
+          -1.0,
+          1.0,
+          0.2,
+          2.4
+        ]
+      },
+      "residency": [
+        "IN",
+        "IN-DL"
+      ],
+      "steward": "did:web:adversarial-v1.example/steward",
+      "tools": "x"
+    }
+  },
+  "kind": "manifest"
+}

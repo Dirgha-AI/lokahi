@@ -1,0 +1,18 @@
+{
+  "description": "alg none fails envelope structure",
+  "expected": {
+    "failed_contains": [
+      "envelope structure"
+    ],
+    "ok": false
+  },
+  "id": "ADV-242",
+  "input": {
+    "mutate": {
+      "op": "set",
+      "path": "protected.alg",
+      "value": "none"
+    }
+  },
+  "kind": "scitt"
+}

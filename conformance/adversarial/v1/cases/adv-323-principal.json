@@ -1,0 +1,33 @@
+{
+  "description": "trusted PEP client may assert a body subject",
+  "expected": {
+    "consumer": "agent:admin",
+    "decision": true,
+    "pep": "team:water-ops",
+    "status": 200
+  },
+  "id": "ADV-323",
+  "input": {
+    "auth": "oauth",
+    "payload": {
+      "action": {
+        "name": "read_meter",
+        "properties": {
+          "meter_id": "M-1"
+        }
+      },
+      "resource": {
+        "id": "read_meter",
+        "type": "tool"
+      },
+      "subject": {
+        "id": "agent:admin",
+        "type": "workload"
+      }
+    },
+    "trusted_pep_clients": [
+      "team:water-ops"
+    ]
+  },
+  "kind": "principal"
+}

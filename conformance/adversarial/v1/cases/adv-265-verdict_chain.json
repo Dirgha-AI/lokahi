@@ -1,0 +1,18 @@
+{
+  "description": "tampered verdict record fails verdict hash",
+  "expected": {
+    "ok": false,
+    "reasons_contains": [
+      "verdict:hash_mismatch"
+    ]
+  },
+  "id": "ADV-265",
+  "input": {
+    "mutate": {
+      "op": "set",
+      "path": "verdict.verdict",
+      "value": "forbidden"
+    }
+  },
+  "kind": "verdict_chain"
+}

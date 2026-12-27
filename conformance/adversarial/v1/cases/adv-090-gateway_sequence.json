@@ -1,0 +1,62 @@
+{
+  "description": "sequence budget refuses the second call over cap",
+  "expected": {
+    "allowed": [
+      true,
+      false
+    ],
+    "approval_statuses": [
+      "not_requested",
+      "refused"
+    ],
+    "ledger_entries": 2,
+    "reasons_contains_each": [
+      [
+        "within_manifest"
+      ],
+      [
+        "sequence_cap_exceeded:usage_liters"
+      ]
+    ],
+    "verdicts": [
+      "compliant",
+      "forbidden"
+    ]
+  },
+  "id": "ADV-090",
+  "input": {
+    "calls": [
+      {
+        "message": {
+          "id": 1,
+          "jsonrpc": "2.0",
+          "method": "tools/call",
+          "params": {
+            "arguments": {
+              "meter_id": "M-1",
+              "usage_liters": 60
+            },
+            "name": "read_meter"
+          }
+        }
+      },
+      {
+        "message": {
+          "id": 2,
+          "jsonrpc": "2.0",
+          "method": "tools/call",
+          "params": {
+            "arguments": {
+              "meter_id": "M-1",
+              "usage_liters": 60
+            },
+            "name": "read_meter"
+          }
+        },
+        "now_offset": 1
+      }
+    ],
+    "manifest_variant": "sequence"
+  },
+  "kind": "gateway_sequence"
+}

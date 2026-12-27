@@ -103,6 +103,7 @@ def _serve(**handler_kwargs):
         sock.bind(("127.0.0.1", 0))
         port = sock.getsockname()[1]
     handler_kwargs.setdefault("bearer_tokens", [TOKEN])
+    handler_kwargs.setdefault("principal_binding", "pep")
     handler = make_handler(_gateway(), **handler_kwargs)
     server = ThreadingHTTPServer(("127.0.0.1", port), handler)
     thread = threading.Thread(target=server.serve_forever, daemon=True)

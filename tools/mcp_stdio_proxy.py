@@ -41,6 +41,7 @@ import argparse
 import hashlib
 import importlib.metadata
 import json
+import math
 import os
 import re
 import sys
@@ -407,6 +408,55 @@ def call_nonce(tool_name: str, arguments: dict) -> str:
     return "args:" + hashlib.sha256(canonical({"tool": tool_name, "arguments": arguments})).hexdigest()
 
 
+def _arguments_json_safe(
+    value: Any,
+    depth: int = 0,
+    *,
+    allow_nonfinite_key: Optional[str] = None,
+    allow_nonfinite: bool = False,
+) -> bool:
+    """True when ``value`` is strict JSON: finite numbers, string keys, bounded depth.
+
+    Python's json.loads accepts NaN/Infinity by default, but they are not JSON
+    numbers: a non-finite argument cannot be canonicalised for the action
+    digest, and letting it reach call_nonce raised inside the cascade (locking
+    the fail-secure state). Refuse it as a malformed call instead.
+
+    ``allow_nonfinite_key`` names one top-level argument whose non-finite
+    numbers are left for the temporal sequence budget to refuse with its own
+    ``sequence_amount_unmeasurable:<arg>`` reason (it runs before call_nonce).
+    """
+    if depth > 100:
+        return False
+    if value is None or isinstance(value, (str, bool, int)):
+        return True
+    if isinstance(value, float):
+        return allow_nonfinite or math.isfinite(value)
+    if isinstance(value, list):
+        return all(
+            _arguments_json_safe(
+                item,
+                depth + 1,
+                allow_nonfinite_key=allow_nonfinite_key,
+                allow_nonfinite=allow_nonfinite,
+            )
+            for item in value
+        )
+    if isinstance(value, dict):
+        return all(
+            isinstance(key, str)
+            and _arguments_json_safe(
+                item,
+                depth + 1,
+                allow_nonfinite_key=allow_nonfinite_key,
+                allow_nonfinite=allow_nonfinite
+                or (depth == 0 and key == allow_nonfinite_key),
+            )
+            for key, item in value.items()
+        )
+    return False
+
+
 DECISIONS_MODES = ("off", "experimental")
 
 
@@ -634,6 +684,25 @@ class LokahiMCPGateway:
                 ) from exc
         else:
             self.ledger = Ledger()
+        # Write-ahead execution intent: when a durable ledger is configured,
+        # the digest of a call about to be executed is persisted before the
+        # executor runs and cleared only after the decision entry is appended.
+        # A process killed between execution and ledger append leaves the
+        # intent behind, so a restarted gateway refuses the retry instead of
+        # executing the action twice (and no receipt claims it executed).
+        self._execution_intent_path = f"{ledger_path}.intent" if ledger_path else None
+        self._execution_intents: set[str] = set()
+        self._execution_intent_lock = threading.Lock()
+        self._execution_intent_unreadable = False
+        if self._execution_intent_path and os.path.exists(self._execution_intent_path):
+            try:
+                with open(self._execution_intent_path, encoding="utf-8") as handle:
+                    for line in handle:
+                        item = line.strip()
+                        if item:
+                            self._execution_intents.add(item)
+            except OSError:
+                self._execution_intent_unreadable = True
         # L1 decision-log handoff: one configured logger emits exactly one
         # masked, hash-chained NDJSON line per sealed ledger entry. The
         # ledger on_append hook is the single choke point, so gateway,
@@ -954,7 +1023,7 @@ class LokahiMCPGateway:
                 decision.rule_id = str(decision.trace.get("rule_id", "") or "")
         except Exception:  # noqa: BLE001 - explain metadata must never change a decision
             pass
-        for key in ("action_digest", "sequence", "approval_fingerprints", "content_classifier", "approval_window_closes", "layerA"):
+        for key in ("action_digest", "sequence", "approval_fingerprints", "content_classifier", "approval_window_closes", "layerA", "execution"):
             if extra.get(key) is not None:
                 evidence_extra[key] = extra[key]
         if isinstance(decision.trace, dict):
@@ -1329,6 +1398,19 @@ class LokahiMCPGateway:
         # and the final decision always evaluate the same bytes.
         if not isinstance(arguments, dict):
             return self._deny(rpc_msg, base, now, ["malformed_arguments"], rule_id="G.malformed_arguments")
+        temporal_amount_arg = None
+        if (
+            self.temporal is not None
+            and self.temporal.config is not None
+            and self.temporal.config.in_scope(tool_name)
+            and self.temporal.config.amount_cap is not None
+        ):
+            temporal_amount_arg = self.temporal.config.amount_arg
+        if not _arguments_json_safe(arguments, allow_nonfinite_key=temporal_amount_arg):
+            return self._deny(
+                rpc_msg, base, now, ["malformed_arguments:non_json_value"],
+                rule_id="G.malformed_arguments",
+            )
 
         # ------------------------------------------------------------------
         # Layer 1: WASM deterministic pre-flight (sub-millisecond budget).
@@ -1405,6 +1487,14 @@ class LokahiMCPGateway:
         physical_params = None
         if policy.get("physical"):
             physical_params = {k: arguments[k] for k in sorted(PHYSICAL_PARAM_KEYS) if k in arguments} or None
+            if physical_params is None:
+                # A physical tool called with no physical parameters cannot be
+                # checked against the signed envelope; absent is not "within
+                # bounds". Refuse before the engine sees an unbounded action.
+                return self._deny(
+                    rpc_msg, base, now, ["physical_params_missing"],
+                    rule_id="G.physical_params",
+                )
 
         action = Action(
             requester=requester,
@@ -1614,8 +1704,15 @@ class LokahiMCPGateway:
                 # bound votes so its conflict-of-interest and dissent rules see
                 # the same ring. The framework result is merged after.
                 consents = [
-                    Consent(op, "threshold-consent", decision="yes", bound_action_digest=digest)
-                    for op in consent_result.yes_operators
+                    Consent(
+                        ap.operator,
+                        ap.node,
+                        decision="yes",
+                        bound_action_digest=digest,
+                        approval_nonce=ap.nonce,
+                    )
+                    for ap in consent_result.valid_approvals
+                    if ap.decision == "yes"
                 ]
             else:
                 # Legacy HMAC-based consent (v0.1.4).
@@ -1735,10 +1832,25 @@ class LokahiMCPGateway:
         # still records the policy verdict and nothing else.
         execution: dict[str, Any] | None = None
         if decision.verdict == COMPLIANT and getattr(self, "tool_executor", None) is not None:
+            intent_problem = self._execution_intent_problem(digest)
+            if intent_problem is not None:
+                return self._record(
+                    rpc_msg,
+                    Decision(
+                        FORBIDDEN,
+                        [intent_problem],
+                        actuator_interlock=self._hold,
+                        rule_id="G.execution_intent",
+                    ),
+                    action,
+                    now,
+                    extra={"action_digest": digest},
+                )
             execution = self._execute_via_executor(tool_name, forwarded_arguments)
             extra["execution"] = execution
         recorded = self._record(rpc_msg, decision, action, now, extra)
         if execution is not None:
+            self._clear_execution_intent(digest)
             recorded["execution"] = execution
             # The gateway executed this call itself; handing the same
             # request downstream would run it a second time, outside the
@@ -1833,6 +1945,45 @@ class LokahiMCPGateway:
             rule_id="G.decisions_tier",
         )
         return stricter, review
+
+    def _execution_intent_problem(self, digest: str) -> Optional[str]:
+        """Persist the intent to execute, or name why the call must not run."""
+        with self._execution_intent_lock:
+            if self._execution_intent_unreadable:
+                return "execution_intent_unreadable"
+            if digest in self._execution_intents:
+                return "execution_intent_unresolved"
+            if not self._execution_intent_path:
+                return None
+            try:
+                with open(self._execution_intent_path, "a", encoding="utf-8") as handle:
+                    handle.write(digest + "\n")
+                    handle.flush()
+                    os.fsync(handle.fileno())
+            except OSError:
+                return "execution_intent_unwritable"
+            self._execution_intents.add(digest)
+            return None
+
+    def _clear_execution_intent(self, digest: str) -> None:
+        """Forget an execution intent once its decision entry is durable."""
+        if not self._execution_intent_path:
+            return
+        with self._execution_intent_lock:
+            self._execution_intents.discard(digest)
+            try:
+                if self._execution_intents:
+                    tmp_path = self._execution_intent_path + ".tmp"
+                    with open(tmp_path, "w", encoding="utf-8") as handle:
+                        for item in sorted(self._execution_intents):
+                            handle.write(item + "\n")
+                        handle.flush()
+                        os.fsync(handle.fileno())
+                    os.replace(tmp_path, self._execution_intent_path)
+                elif os.path.exists(self._execution_intent_path):
+                    os.unlink(self._execution_intent_path)
+            except OSError:
+                pass
 
     def _execute_via_executor(self, tool_name: str, arguments: dict) -> dict[str, Any]:
         """Run one policy-allowed call through the configured ToolExecutor.
@@ -2214,6 +2365,21 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--oauth-alg", default="RS256,ES256", help="Comma-separated algorithm allowlist.")
     parser.add_argument("--oauth-hs256-secret", help="Shared secret for HS256 tokens (local testing only). Or set LOKAHI_OAUTH_HS256_SECRET.")
     parser.add_argument("--oauth-resource", help="Canonical resource URI published in RFC 9728 metadata.")
+    parser.add_argument(
+        "--principal-binding", choices=("auto", "bound", "pep"), default="auto",
+        help="AuthZEN/planner principal binding: auto (bound with OAuth or static bearer tokens; "
+             "pep only when unauthenticated), bound (body principal must equal the authenticated "
+             "identity), or pep (trusted PEP).",
+    )
+    parser.add_argument(
+        "--trusted-pep-client",
+        help="Comma-separated OAuth client_id values allowed to assert a body subject in bound mode "
+             "(use <issuer>#<client_id> when the verifier accepts multiple issuers).",
+    )
+    parser.add_argument(
+        "--bearer-principals",
+        help="JSON file mapping static bearer token -> principal for --principal-binding bound.",
+    )
     parser.add_argument("--tool-acl", help="JSON file mapping consumers to allowed tools/roles (R1-09/R1-10).")
     parser.add_argument("--operator-groups", help="JSON file mapping consent group names to operator id lists.")
     parser.add_argument("--operator-roles", help="JSON file mapping validator/operator ids to operator, auditor, or steward roles.")
@@ -2569,12 +2735,27 @@ def main(argv: list[str] | None = None) -> int:
                 "refusing to listen on a non-loopback address without --http-token "
                 "or OAuth configuration"
             )
+        trusted_pep_clients = [
+            c.strip() for c in (args.trusted_pep_client or "").split(",") if c.strip()
+        ]
+        bearer_principals = None
+        if args.bearer_principals:
+            try:
+                with open(args.bearer_principals, encoding="utf-8") as fh:
+                    bearer_principals = json.load(fh)
+            except (OSError, ValueError) as exc:
+                return refuse(f"cannot read --bearer-principals: {exc}")
+            if not isinstance(bearer_principals, dict):
+                return refuse("--bearer-principals must be a JSON object mapping token to principal")
         serve(
             gw,
             host,
             port,
             bearer_tokens=tokens,
             oauth_verifier=oauth_verifier,
+            principal_binding=args.principal_binding,
+            trusted_pep_clients=trusted_pep_clients or None,
+            bearer_principals=bearer_principals,
             resource_metadata=resource_metadata,
             approval_link_key=getattr(notifier, "key", None),
         )

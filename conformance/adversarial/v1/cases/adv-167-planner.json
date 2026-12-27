@@ -1,0 +1,16 @@
+{
+  "description": "non-string principal parses with no subject id",
+  "expected": {
+    "parse_error": false,
+    "subject_id": null
+  },
+  "id": "ADV-167",
+  "input": {
+    "payload": {
+      "action": "read_meter",
+      "principal": 5,
+      "resource_type": "Meter"
+    }
+  },
+  "kind": "planner"
+}

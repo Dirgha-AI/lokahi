@@ -1,0 +1,32 @@
+{
+  "description": "untrusted client cannot assert a subject even with another trusted PEP",
+  "expected": {
+    "acl_seen": [],
+    "error": "principal_mismatch",
+    "status": 403
+  },
+  "id": "ADV-324",
+  "input": {
+    "auth": "oauth",
+    "payload": {
+      "action": {
+        "name": "read_meter",
+        "properties": {
+          "meter_id": "M-1"
+        }
+      },
+      "resource": {
+        "id": "read_meter",
+        "type": "tool"
+      },
+      "subject": {
+        "id": "agent:admin",
+        "type": "workload"
+      }
+    },
+    "trusted_pep_clients": [
+      "team:other"
+    ]
+  },
+  "kind": "principal"
+}

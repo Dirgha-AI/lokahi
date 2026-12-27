@@ -1,0 +1,40 @@
+{
+  "description": "non-object batch entry fails closed per entry",
+  "expected": {
+    "decisions": [
+      false,
+      true
+    ],
+    "errors": [
+      "evaluations[0] must be an object",
+      ""
+    ],
+    "evaluation_count": 2,
+    "parse_error": false
+  },
+  "id": "ADV-154",
+  "input": {
+    "payload": {
+      "evaluations": [
+        5,
+        {
+          "action": {
+            "name": "read_meter",
+            "properties": {
+              "meter_id": "M-1"
+            }
+          },
+          "resource": {
+            "id": "read_meter",
+            "type": "tool"
+          },
+          "subject": {
+            "id": "agent:ok",
+            "type": "workload"
+          }
+        }
+      ]
+    }
+  },
+  "kind": "authzen_batch"
+}

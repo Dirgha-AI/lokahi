@@ -1,0 +1,15 @@
+{
+  "description": "legacy canonical sorts keys and strips whitespace",
+  "expected": {
+    "error": false,
+    "output": "{\"a\":2,\"b\":1}"
+  },
+  "id": "ADV-200",
+  "input": {
+    "value": {
+      "a": 2,
+      "b": 1
+    }
+  },
+  "kind": "canonical"
+}

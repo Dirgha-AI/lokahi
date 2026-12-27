@@ -1,0 +1,107 @@
+{
+  "description": "replayed approval and decision are refused on the second call",
+  "expected": {
+    "allowed": [
+      true,
+      false
+    ],
+    "approval_statuses": [
+      "approved",
+      "refused"
+    ],
+    "ledger_entries": 2,
+    "reasons_contains_each": [
+      [
+        "quorum_met"
+      ],
+      [
+        "decision_replayed*",
+        "approval_replayed:op:alice:n1"
+      ]
+    ],
+    "verdicts": [
+      "compliant",
+      "forbidden"
+    ]
+  },
+  "id": "ADV-092",
+  "input": {
+    "calls": [
+      {
+        "approvals": [
+          {
+            "decision": "yes",
+            "digest": "match",
+            "nonce": "n1",
+            "operator": "op:alice",
+            "scheme": "hmac"
+          },
+          {
+            "decision": "yes",
+            "digest": "match",
+            "nonce": "n2",
+            "operator": "op:bob",
+            "scheme": "hmac"
+          },
+          {
+            "decision": "yes",
+            "digest": "match",
+            "nonce": "n3",
+            "operator": "op:carol",
+            "scheme": "hmac"
+          }
+        ],
+        "message": {
+          "id": 1,
+          "jsonrpc": "2.0",
+          "method": "tools/call",
+          "params": {
+            "arguments": {
+              "valve_id": "V-1"
+            },
+            "name": "cut_valve"
+          }
+        }
+      },
+      {
+        "approvals": [
+          {
+            "decision": "yes",
+            "digest": "match",
+            "nonce": "n1",
+            "operator": "op:alice",
+            "scheme": "hmac"
+          },
+          {
+            "decision": "yes",
+            "digest": "match",
+            "nonce": "n2",
+            "operator": "op:bob",
+            "scheme": "hmac"
+          },
+          {
+            "decision": "yes",
+            "digest": "match",
+            "nonce": "n3",
+            "operator": "op:carol",
+            "scheme": "hmac"
+          }
+        ],
+        "message": {
+          "id": 2,
+          "jsonrpc": "2.0",
+          "method": "tools/call",
+          "params": {
+            "arguments": {
+              "valve_id": "V-1"
+            },
+            "name": "cut_valve"
+          }
+        },
+        "now_offset": 1
+      }
+    ],
+    "manifest_variant": "sequence_cut"
+  },
+  "kind": "gateway_sequence"
+}

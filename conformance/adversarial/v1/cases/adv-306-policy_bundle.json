@@ -1,0 +1,15 @@
+{
+  "description": "deleted signatures fail format validation",
+  "expected": {
+    "error_contains": "PolicyBundleFormatError",
+    "valid": false
+  },
+  "id": "ADV-306",
+  "input": {
+    "mutate": {
+      "op": "delete",
+      "path": "signatures"
+    }
+  },
+  "kind": "policy_bundle"
+}

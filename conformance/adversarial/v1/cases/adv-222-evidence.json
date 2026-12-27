@@ -1,0 +1,17 @@
+{
+  "description": "tampered decision hash fails verification",
+  "expected": {
+    "failed_contains": [
+      "decision hash"
+    ],
+    "ok": false
+  },
+  "id": "ADV-222",
+  "input": {
+    "mutate": {
+      "op": "flip",
+      "path": "decision.hash"
+    }
+  },
+  "kind": "evidence"
+}

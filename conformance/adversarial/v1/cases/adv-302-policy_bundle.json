@@ -1,0 +1,15 @@
+{
+  "description": "tampered digest fails verification",
+  "expected": {
+    "error_contains": "PolicyBundleIntegrityError",
+    "valid": false
+  },
+  "id": "ADV-302",
+  "input": {
+    "mutate": {
+      "op": "flip",
+      "path": "digest"
+    }
+  },
+  "kind": "policy_bundle"
+}

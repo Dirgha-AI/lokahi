@@ -1,0 +1,9 @@
+{
+  "description": "untampered evidence pack verifies",
+  "expected": {
+    "ok": true
+  },
+  "id": "ADV-220",
+  "input": {},
+  "kind": "evidence"
+}

@@ -1,0 +1,31 @@
+{
+  "description": "ACL-denied subject is forbidden",
+  "expected": {
+    "decision": false,
+    "outcome": "FORBIDDEN",
+    "parse_error": false,
+    "reasons_contains": [
+      "consumer_not_allowed"
+    ]
+  },
+  "id": "ADV-121",
+  "input": {
+    "payload": {
+      "action": {
+        "name": "read_meter",
+        "properties": {
+          "meter_id": "M-1"
+        }
+      },
+      "resource": {
+        "id": "read_meter",
+        "type": "tool"
+      },
+      "subject": {
+        "id": "agent:denied",
+        "type": "workload"
+      }
+    }
+  },
+  "kind": "authzen"
+}

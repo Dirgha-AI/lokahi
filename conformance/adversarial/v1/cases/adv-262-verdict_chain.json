@@ -1,0 +1,18 @@
+{
+  "description": "tampered decision verdict fails hash and bindings",
+  "expected": {
+    "ok": false,
+    "reasons_contains": [
+      "decision:hash_mismatch"
+    ]
+  },
+  "id": "ADV-262",
+  "input": {
+    "mutate": {
+      "op": "set",
+      "path": "decision.decision.verdict",
+      "value": "forbidden"
+    }
+  },
+  "kind": "verdict_chain"
+}

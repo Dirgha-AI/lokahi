@@ -1,0 +1,16 @@
+{
+  "description": "string signatures fail format validation",
+  "expected": {
+    "error_contains": "PolicyBundleFormatError",
+    "valid": false
+  },
+  "id": "ADV-308",
+  "input": {
+    "mutate": {
+      "op": "set",
+      "path": "signatures",
+      "value": "x"
+    }
+  },
+  "kind": "policy_bundle"
+}

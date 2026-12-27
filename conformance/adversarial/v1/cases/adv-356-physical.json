@@ -1,0 +1,18 @@
+{
+  "description": "NaN cartesian velocity is refused by the engine",
+  "expected": {
+    "allowed": false,
+    "reasons_contains": [
+      "physical_value_invalid:cartesian_velocity_ms"
+    ]
+  },
+  "id": "ADV-356",
+  "input": {
+    "physical_params": {
+      "cartesian_velocity_ms": {
+        "$special": "nan"
+      }
+    }
+  },
+  "kind": "physical"
+}

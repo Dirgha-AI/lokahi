@@ -88,6 +88,10 @@ def make_handler(
     path: str = DEFAULT_PATH,
     bearer_tokens: Optional[list[str]] = None,
     oauth_verifier=None,
+    principal_binding: str = "auto",
+    trusted_pep_clients=None,
+    trusted_pep_tokens=None,
+    bearer_principals=None,
     resource_metadata=None,
     approval_link_key: Optional[bytes] = None,
     decision_log_enabled: bool = True,
@@ -139,6 +143,30 @@ def make_handler(
 
     `bearer_tokens`, when set, is a static allowlist used only when no OAuth
     verifier is configured.
+
+    Principal binding (SANC-306 / SW02): the AuthZEN and planner routes used to
+    evaluate ``subject.id`` / ``principal`` from the request body while
+    discarding the authenticated transport identity. ``principal_binding``
+    selects the rule:
+
+    * ``"auto"`` (default): ``"bound"`` when an OAuth verifier is configured,
+      else ``"pep"`` (a static bearer token is a trusted-PEP credential).
+    * ``"bound"``: the evaluated principal must equal the authenticated
+      transport principal -- the OAuth token's ``sub``, or for a static token
+      the ``bearer_principals[token]`` entry (default
+      ``bearer:<sha256(token)[:16]>``). A body principal that differs is
+      refused: HTTP 403 ``principal_mismatch`` on the single/planner routes,
+      a per-entry ``decision: false`` with error ``principal_mismatch`` in a
+      batch. No gateway call, ledger entry or decision log is made for it.
+    * ``"pep"``: the caller is a trusted PEP and the body principal is
+      evaluated as asserted (legacy behaviour); the response still echoes the
+      authenticated ``pep`` identity.
+
+    ``trusted_pep_clients`` (OAuth ``client_id`` values) and
+    ``trusted_pep_tokens`` (static bearer tokens) are explicit allowlists of
+    PEPs permitted to assert a body principal even in bound mode. Every
+    authenticated decision response echoes ``context.pep`` so an asserted
+    subject is never silent.
 
     DAK hook (optional, off by default): supply `dak_pack` (a
     `lokahi_dak.PolicyPack`) or a prebuilt `dak_evaluator`. With a pack,
@@ -317,6 +345,51 @@ def make_handler(
     configured the admin API behaves exactly as before.
     """
     tokens = set(bearer_tokens or [])
+    if principal_binding not in ("auto", "bound", "pep"):
+        raise HttpTransportError(
+            "principal_binding must be one of 'auto', 'bound' or 'pep'"
+        )
+    effective_binding = (
+        ("bound" if (oauth_verifier is not None or tokens) else "pep")
+        if principal_binding == "auto"
+        else principal_binding
+    )
+
+    def _principal_string_set(value, name: str) -> set[str]:
+        if value is None:
+            return set()
+        if isinstance(value, (str, bytes)):
+            raise HttpTransportError(f"{name} must be an iterable of non-empty strings")
+        try:
+            items = list(value)
+        except TypeError as exc:
+            raise HttpTransportError(
+                f"{name} must be an iterable of non-empty strings"
+            ) from exc
+        if any(not isinstance(item, str) or not item for item in items):
+            raise HttpTransportError(f"{name} entries must be non-empty strings")
+        return set(items)
+
+    trusted_pep_client_set = _principal_string_set(trusted_pep_clients, "trusted_pep_clients")
+    trusted_pep_token_set = _principal_string_set(trusted_pep_tokens, "trusted_pep_tokens")
+    if bearer_principals is None:
+        bearer_principal_map: dict[str, str] = {}
+    elif isinstance(bearer_principals, Mapping):
+        bearer_principal_map = {}
+        for token_key, principal_value in bearer_principals.items():
+            if not isinstance(token_key, str) or not token_key:
+                raise HttpTransportError(
+                    "bearer_principals keys must be non-empty token strings"
+                )
+            if not isinstance(principal_value, str) or not principal_value:
+                raise HttpTransportError(
+                    "bearer_principals values must be non-empty principal strings"
+                )
+            bearer_principal_map[token_key] = principal_value
+    else:
+        raise HttpTransportError(
+            "bearer_principals must be a mapping of token to principal"
+        )
     # AuthZEN discovery base URL (optional): pinned PDP identifier for the
     # metadata document; invalid values refuse construction.
     authzen_base = None
@@ -379,7 +452,8 @@ def make_handler(
         )
     decision_lock = threading.Lock()
     started_at = time.time()
-    stats = {"requests": 0, "decisions": 0, "refusals": 0, "errors": 0, "auth_failures": 0}
+    stats = {"requests": 0, "decisions": 0, "refusals": 0, "errors": 0,
+             "auth_failures": 0, "principal_mismatches": 0}
     stats_lock = threading.Lock()
 
     def bump(key: str) -> None:
@@ -1312,14 +1386,31 @@ def make_handler(
             header = self.headers.get("Authorization", "")
             if not header.startswith("Bearer "):
                 return False
-            return header[len("Bearer "):].strip() in tokens
+            token = header[len("Bearer "):].strip()
+            matched = False
+            for known in tokens:
+                if hmac.compare_digest(token.encode("utf-8"), known.encode("utf-8")):
+                    matched = True
+            return matched
 
-        def _auth_consumer(self) -> tuple[Optional[str], Optional[dict], Optional[dict], Optional[int]]:
-            """Return (consumer, extra_headers, error_body, error_status)."""
+        def _auth_identity(self):
+            """Return (identity, extra_headers, error_body, error_status).
+
+            ``identity`` describes the authenticated transport credential and
+            never carries the credential itself: ``kind`` (oauth/bearer/none),
+            ``principal`` (the authenticated evaluated principal: OAuth ``sub``,
+            or a static token's configured principal / ``bearer:<fp>``),
+            ``pep`` (the authenticated PEP identity: OAuth ``client_id`` or the
+            static token fingerprint), ``consumer`` (the legacy /mcp consumer:
+            OAuth ``client_id``, None for static tokens) and ``trusted`` (True
+            when this caller may assert a body principal). When the OAuth
+            verifier accepts more than one issuer, ``principal``, ``pep`` and
+            ``consumer`` are qualified as ``<issuer>#<value>`` so two issuers
+            that reuse a subject or client id cannot collide.
+            """
             if oauth_verifier is not None:
                 try:
                     claims = oauth_verifier.verify(self.headers.get("Authorization", ""))
-                    return claims.client_id, None, None, None
                 except Exception as exc:  # noqa: BLE001 - any failure is a 401
                     bump("auth_failures")
                     headers = {}
@@ -1327,10 +1418,77 @@ def make_handler(
                         headers["WWW-Authenticate"] = resource_metadata.www_authenticate()
                     reason = getattr(exc, "reason", "unauthorized")
                     return None, headers, {"error": "unauthorized", "reason": reason}, 401
-            if not self._authorized():
-                bump("auth_failures")
-                return None, None, {"error": "unauthorized"}, 401
-            return None, None, None, None
+                multi_issuer = len(getattr(oauth_verifier, "issuers", []) or []) > 1
+                issuer_prefix = f"{claims.issuer}#" if multi_issuer else ""
+                principal = f"{issuer_prefix}{claims.subject}"
+                pep = (
+                    f"{issuer_prefix}{claims.client_id}"
+                    if claims.client_id is not None
+                    else None
+                )
+                identity = {
+                    "kind": "oauth",
+                    "principal": principal,
+                    "pep": pep,
+                    "consumer": pep,
+                    "trusted": pep in trusted_pep_client_set,
+                }
+                return identity, None, None, None
+            if tokens:
+                header = self.headers.get("Authorization", "")
+                token = header[len("Bearer "):].strip() if header.startswith("Bearer ") else ""
+                matched = False
+                for known in tokens:
+                    if hmac.compare_digest(token.encode("utf-8"), known.encode("utf-8")):
+                        matched = True
+                if not matched:
+                    bump("auth_failures")
+                    return None, None, {"error": "unauthorized"}, 401
+                fingerprint = "bearer:" + hashlib.sha256(token.encode("utf-8")).hexdigest()[:16]
+                identity = {
+                    "kind": "bearer",
+                    "principal": bearer_principal_map.get(token, fingerprint),
+                    "pep": fingerprint,
+                    "consumer": None,
+                    "trusted": token in trusted_pep_token_set,
+                }
+                return identity, None, None, None
+            identity = {
+                "kind": "none",
+                "principal": None,
+                "pep": None,
+                "consumer": None,
+                "trusted": True,
+            }
+            return identity, None, None, None
+
+        def _auth_consumer(self) -> tuple[Optional[str], Optional[dict], Optional[dict], Optional[int]]:
+            """Return (consumer, extra_headers, error_body, error_status)."""
+            identity, headers, error, status = self._auth_identity()
+            if status is not None:
+                return None, headers, error, status
+            return identity["consumer"], None, None, None
+
+        def _principal_binding_error(self, identity, asserted):
+            """Refusal body when ``asserted`` is not bound to ``identity``.
+
+            Only bound mode binds; a trusted PEP (explicit allowlist) and an
+            unauthenticated loopback server (no transport identity to bind to)
+            keep the legacy asserted-principal behaviour. Returns None when the
+            asserted principal is allowed.
+            """
+            if effective_binding != "bound" or identity is None:
+                return None
+            if identity["kind"] == "none" or identity["trusted"]:
+                return None
+            if asserted == identity["principal"]:
+                return None
+            return {
+                "error": "principal_mismatch",
+                "detail": "request principal does not match the authenticated principal",
+                "authenticated": identity["principal"],
+                "asserted": asserted,
+            }
 
         # -- admin API (optional, off by default; see make_handler) -----
         def _auth_admin(self) -> tuple[Optional[str], Optional[dict], Optional[dict], Optional[int]]:
@@ -1883,13 +2041,19 @@ def make_handler(
         def _handle_authzen(self) -> None:
             """Serve AuthZEN Access Evaluation through the existing operation layer.
 
-            Trust model (T-177 F1): transport authentication (static bearer or
-            OAuth) authenticates the *PEP*; the evaluated principal is always
-            ``subject.id`` from the request body. The authenticated transport
-            identity is intentionally not forwarded as the ACL consumer.
+            Trust model (SANC-306 / SW02): transport authentication (static
+            bearer or OAuth) authenticates the caller. In bound mode (the
+            default whenever OAuth is configured) the evaluated principal must
+            equal the authenticated transport principal -- the OAuth token's
+            ``sub``, or a static token's configured principal / fingerprint --
+            unless the caller is an explicitly configured trusted PEP. A body
+            ``subject.id`` that differs is refused 403 ``principal_mismatch``
+            before the gateway, ledger or decision log is touched. In PEP mode
+            (the default for a static shared bearer token) the body subject is
+            evaluated as asserted and the response echoes ``context.pep``.
             """
             bump("requests")
-            _pep_consumer, auth_headers, auth_error, auth_status = self._auth_consumer()
+            identity, auth_headers, auth_error, auth_status = self._auth_identity()
             if auth_status is not None:
                 self._json(auth_status, auth_error or {"error": "unauthorized"}, extra_headers=auth_headers)
                 return
@@ -1958,6 +2122,12 @@ def make_handler(
                            extra_headers=rid_headers)
                 return
 
+            mismatch = self._principal_binding_error(identity, request.subject_id)
+            if mismatch is not None:
+                bump("principal_mismatches")
+                self._json(403, mismatch, extra_headers=rid_headers)
+                return
+
             try:
                 explain_q = _explain_query(self.path)
             except ValueError as exc:
@@ -1973,6 +2143,7 @@ def make_handler(
                 response = lokahi_authzen.decision_response(
                     result, request, request_id=request_id,
                     policy_version=_policy_version() or None,
+                    pep=identity["pep"] if identity is not None else None,
                 )
             except Exception:  # noqa: BLE001 - AuthZEN errors fail closed
                 bump("errors")
@@ -2006,7 +2177,7 @@ def make_handler(
             response, per the spec.
             """
             bump("requests")
-            _pep_consumer, auth_headers, auth_error, auth_status = self._auth_consumer()
+            identity, auth_headers, auth_error, auth_status = self._auth_identity()
             if auth_status is not None:
                 self._json(auth_status, auth_error or {"error": "unauthorized"}, extra_headers=auth_headers)
                 return
@@ -2080,6 +2251,11 @@ def make_handler(
                     self._json(400, {"error": "invalid_request", "detail": str(exc)},
                                extra_headers=rid_headers)
                     return
+                mismatch = self._principal_binding_error(identity, request.subject_id)
+                if mismatch is not None:
+                    bump("principal_mismatches")
+                    self._json(403, mismatch, extra_headers=rid_headers)
+                    return
                 try:
                     explain_q = _explain_query(self.path)
                 except ValueError as exc:
@@ -2095,6 +2271,7 @@ def make_handler(
                     response = lokahi_authzen.decision_response(
                         result, request, request_id=request_id,
                         policy_version=_policy_version() or None,
+                        pep=identity["pep"] if identity is not None else None,
                     )
                 except Exception:  # noqa: BLE001 - AuthZEN errors fail closed
                     bump("errors")
@@ -2128,6 +2305,14 @@ def make_handler(
                         bump("refusals")
                         continue
                     entry_request = entry.request
+                    mismatch = self._principal_binding_error(identity, entry_request.subject_id)
+                    if mismatch is not None:
+                        bump("principal_mismatches")
+                        results.append(lokahi_authzen.error_response(
+                            "principal_mismatch", request_id=request_id,
+                        ))
+                        bump("refusals")
+                        continue
                     try:
                         entry_result = lokahi_authzen.evaluate(
                             gateway, entry_request, relations=relations_config,
@@ -2136,6 +2321,7 @@ def make_handler(
                         entry_response = lokahi_authzen.decision_response(
                             entry_result, entry_request, request_id=request_id,
                             policy_version=_policy_version() or None,
+                            pep=identity["pep"] if identity is not None else None,
                         )
                     except Exception:  # noqa: BLE001 - one entry never fails the batch
                         bump("errors")
@@ -2166,7 +2352,7 @@ def make_handler(
             is not a decision) and never touches the gateway.
             """
             bump("requests")
-            _pep_consumer, auth_headers, auth_error, auth_status = self._auth_consumer()
+            identity, auth_headers, auth_error, auth_status = self._auth_identity()
             if auth_status is not None:
                 self._json(auth_status, auth_error or {"error": "unauthorized"}, extra_headers=auth_headers)
                 return
@@ -2230,6 +2416,17 @@ def make_handler(
                            extra_headers=rid_headers)
                 return
 
+            asserted_principal = (
+                plan_request.subject_id
+                if plan_request.subject_id is not None
+                else plan_request.principal
+            )
+            mismatch = self._principal_binding_error(identity, asserted_principal)
+            if mismatch is not None:
+                bump("principal_mismatches")
+                self._json(403, mismatch, extra_headers=rid_headers)
+                return
+
             try:
                 plan = lokahi_planner.plan_resources(
                     planner_ir,
@@ -2264,6 +2461,8 @@ def make_handler(
 
             if plan_request.subject_id is not None:
                 body["context"] = {"consumer": plan_request.subject_id}
+            if identity is not None and identity["pep"] is not None:
+                body.setdefault("context", {})["pep"] = identity["pep"]
             if request_id is not None:
                 body.setdefault("context", {})["request_id"] = request_id
             self._json(200, body, extra_headers=rid_headers)
@@ -2509,6 +2708,10 @@ def build_server(
     path: str = DEFAULT_PATH,
     bearer_tokens: Optional[list[str]] = None,
     oauth_verifier=None,
+    principal_binding: str = "auto",
+    trusted_pep_clients=None,
+    trusted_pep_tokens=None,
+    bearer_principals=None,
     resource_metadata=None,
     approval_link_key: Optional[bytes] = None,
     decision_log_enabled: bool = True,
@@ -2572,6 +2775,10 @@ def build_server(
         path=path,
         bearer_tokens=bearer_tokens,
         oauth_verifier=oauth_verifier,
+        principal_binding=principal_binding,
+        trusted_pep_clients=trusted_pep_clients,
+        trusted_pep_tokens=trusted_pep_tokens,
+        bearer_principals=bearer_principals,
         resource_metadata=resource_metadata,
         approval_link_key=approval_link_key,
         decision_log_enabled=decision_log_enabled,
@@ -2656,6 +2863,10 @@ def serve(
     path: str = DEFAULT_PATH,
     bearer_tokens: Optional[list[str]] = None,
     oauth_verifier=None,
+    principal_binding: str = "auto",
+    trusted_pep_clients=None,
+    trusted_pep_tokens=None,
+    bearer_principals=None,
     resource_metadata=None,
     approval_link_key: Optional[bytes] = None,
     decision_log_enabled: bool = True,
@@ -2708,6 +2919,10 @@ def serve(
         path=path,
         bearer_tokens=bearer_tokens,
         oauth_verifier=oauth_verifier,
+        principal_binding=principal_binding,
+        trusted_pep_clients=trusted_pep_clients,
+        trusted_pep_tokens=trusted_pep_tokens,
+        bearer_principals=bearer_principals,
         resource_metadata=resource_metadata,
         approval_link_key=approval_link_key,
         decision_log_enabled=decision_log_enabled,

@@ -1,0 +1,17 @@
+{
+  "description": "tampered manifest signature fails verification",
+  "expected": {
+    "failed_contains": [
+      "manifest signature"
+    ],
+    "ok": false
+  },
+  "id": "ADV-223",
+  "input": {
+    "mutate": {
+      "op": "flip",
+      "path": "manifest.signature"
+    }
+  },
+  "kind": "evidence"
+}

@@ -1,0 +1,17 @@
+{
+  "description": "deleted receipt fails the missing link check",
+  "expected": {
+    "ok": false,
+    "reasons_contains": [
+      "missing_link:receipt"
+    ]
+  },
+  "id": "ADV-269",
+  "input": {
+    "mutate": {
+      "op": "delete",
+      "path": "receipt"
+    }
+  },
+  "kind": "verdict_chain"
+}

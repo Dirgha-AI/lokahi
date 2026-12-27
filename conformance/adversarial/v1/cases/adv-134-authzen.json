@@ -1,0 +1,30 @@
+{
+  "description": "unknown fields are ignored for forward compatibility",
+  "expected": {
+    "consumer": "agent:ok",
+    "decision": true,
+    "parse_error": false
+  },
+  "id": "ADV-134",
+  "input": {
+    "payload": {
+      "action": {
+        "name": "read_meter",
+        "properties": {
+          "meter_id": "M-1"
+        }
+      },
+      "extra": 1,
+      "resource": {
+        "id": "read_meter",
+        "type": "tool"
+      },
+      "subject": {
+        "id": "agent:ok",
+        "role": "admin",
+        "type": "workload"
+      }
+    }
+  },
+  "kind": "authzen"
+}

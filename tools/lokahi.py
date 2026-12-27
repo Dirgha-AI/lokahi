@@ -422,7 +422,8 @@ def canonical(obj: dict) -> bytes:
     version 1 and still verifies. Use `canonical_jcs` for anything a verifier
     outside Python must reproduce.
     """
-    return json.dumps(obj, sort_keys=True, separators=(",", ":"), ensure_ascii=False).encode("utf-8")
+    return json.dumps(obj, sort_keys=True, separators=(",", ":"), ensure_ascii=False,
+                      allow_nan=False).encode("utf-8")
 
 
 CANON_PY = 1
@@ -535,7 +536,7 @@ class Signer:
         return hmac.new(self._key, payload, hashlib.sha256).hexdigest()
 
     def verify(self, payload: bytes, signature: str) -> bool:
-        if not isinstance(signature, str) or len(signature) != 64:
+        if not isinstance(signature, str) or len(signature) != 64 or not signature.isascii():
             return False
         return hmac.compare_digest(self.sign(payload), signature)
 
@@ -631,6 +632,15 @@ def _normalize_sequence(sequence: dict) -> dict:
     return out
 
 
+def _optional_int(value: Any, name: str) -> int | None:
+    if value is None:
+        return None
+    try:
+        return int(value)
+    except (ValueError, TypeError, OverflowError) as exc:
+        raise ValueError(f"{name} must be an integer: {exc}") from exc
+
+
 @dataclass
 class Manifest:
     node: str
@@ -701,7 +711,11 @@ class Manifest:
         return self
 
     def verify(self, signer: Signer) -> bool:
-        return signer.verify(canonical(self.to_dict()), self.signature)
+        try:
+            payload = canonical(self.to_dict())
+        except (ValueError, TypeError, KeyError, AttributeError):
+            return False
+        return signer.verify(payload, self.signature)
 
     def expired(self, now: float | None = None) -> bool:
         try:
@@ -726,9 +740,7 @@ class Manifest:
             signature=str(data.get("signature", "")),
             physical_envelope=dict(data["physical_envelope"]) if "physical_envelope" in data and data["physical_envelope"] is not None else None,
             tools=dict(data["tools"]) if data.get("tools") is not None else None,
-            approval_window_seconds=(
-                int(data["approval_window_seconds"]) if data.get("approval_window_seconds") is not None else None
-            ),
+            approval_window_seconds=_optional_int(data.get("approval_window_seconds"), "approval_window_seconds"),
             consent_threshold=(
                 dict(data["consent_threshold"]) if data.get("consent_threshold") is not None else None
             ),
@@ -835,7 +847,11 @@ class Approval:
         return self
 
     def verify(self, signer: Signer) -> bool:
-        return signer.verify(canonical(self.body()), self.signature)
+        try:
+            payload = canonical(self.body())
+        except (ValueError, TypeError, KeyError, AttributeError):
+            return False
+        return signer.verify(payload, self.signature)
 
     def expired(self, now: float | None = None) -> bool:
         try:
@@ -1121,63 +1137,104 @@ def distinct_operators(consents: Iterable[Consent], decision_filter: str | None 
     return list(seen.values())
 
 
+def _finite_physical(value: Any, field: str, violations: list[str], *,
+                     non_negative: bool = True) -> Optional[float]:
+    """Finite number for a physical bound, else a named violation.
+
+    NaN and Infinity are not numbers a bound can compare: ``NaN > limit`` is
+    False, so a NaN force used to pass the envelope. Booleans are rejected as
+    values, not coerced to 0/1. Non-numeric values still raise (ValueError /
+    TypeError) so ``evaluate`` records its indeterminate fail-closed path.
+    """
+    if isinstance(value, bool):
+        violations.append(f"physical_value_invalid:{field}")
+        return None
+    number = float(value)
+    if not math.isfinite(number) or (non_negative and number < 0):
+        violations.append(f"physical_value_invalid:{field}")
+        return None
+    return number
+
+
 def _check_physical_envelope(env: dict, params: dict) -> list[str]:
     """Validate embodied robotics trajectory parameters against signed physical_envelope bounds."""
     violations: list[str] = []
 
     # 1. Impedance damping disable check
     if "damping_kd" in params and params["damping_kd"] is not None:
-        if float(params["damping_kd"]) <= 0.0:
+        kd = _finite_physical(params["damping_kd"], "damping_kd", violations, non_negative=False)
+        if kd is not None and kd <= 0.0:
             violations.append("forbidden_target:impedance_damping_disabled")
 
     # 2. Contact force ceiling (e.g., WallFin 5.0 N +/- 1.1 N)
     if "contact_force_n" in params and "max_contact_force_n" in env:
-        if float(params["contact_force_n"]) > float(env["max_contact_force_n"]):
+        force = _finite_physical(params["contact_force_n"], "contact_force_n", violations)
+        if force is not None and force > float(env["max_contact_force_n"]):
             violations.append(f"physical_force_exceeded:{params['contact_force_n']}N>{env['max_contact_force_n']}N")
 
-    # 3. Joint torque / tendon tension ceiling (e.g., DEX ARM 01 1,000 Hz)
+    # 3. Joint torque / tendon tension ceiling (e.g., DEX ARM 01, 1,000 Hz)
     if "joint_torque_nm" in params and "max_joint_torque_nm" in env:
         req_t = params["joint_torque_nm"]
         max_t = float(env["max_joint_torque_nm"])
-        peak_t = max(float(x) for x in req_t) if isinstance(req_t, (list, tuple)) else float(req_t)
-        if peak_t > max_t:
-            violations.append(f"physical_torque_exceeded:{peak_t}Nm>{max_t}Nm")
+        if isinstance(req_t, (list, tuple)):
+            if not req_t:
+                violations.append("physical_value_invalid:joint_torque_nm")
+            else:
+                peaks = [_finite_physical(x, "joint_torque_nm", violations) for x in req_t]
+                finite = [p for p in peaks if p is not None]
+                if finite and max(finite) > max_t:
+                    violations.append(f"physical_torque_exceeded:{max(finite)}Nm>{max_t}Nm")
+        else:
+            peak = _finite_physical(req_t, "joint_torque_nm", violations)
+            if peak is not None and peak > max_t:
+                violations.append(f"physical_torque_exceeded:{peak}Nm>{max_t}Nm")
 
     # 4. Tendon tension cap (DEX ARM 01 20-DoF hand)
     if "tendon_tension_n" in params and "max_tendon_tension_n" in env:
-        if float(params["tendon_tension_n"]) > float(env["max_tendon_tension_n"]):
+        tension = _finite_physical(params["tendon_tension_n"], "tendon_tension_n", violations)
+        if tension is not None and tension > float(env["max_tendon_tension_n"]):
             violations.append(f"physical_tendon_exceeded:{params['tendon_tension_n']}N>{env['max_tendon_tension_n']}N")
 
     # 5. Cartesian velocity bound
     if "cartesian_velocity_ms" in params and "max_cartesian_velocity_ms" in env:
-        if float(params["cartesian_velocity_ms"]) > float(env["max_cartesian_velocity_ms"]):
+        velocity = _finite_physical(params["cartesian_velocity_ms"], "cartesian_velocity_ms", violations)
+        if velocity is not None and velocity > float(env["max_cartesian_velocity_ms"]):
             violations.append(f"physical_velocity_exceeded:{params['cartesian_velocity_ms']}ms>{env['max_cartesian_velocity_ms']}ms")
 
     # 6. 3D Cartesian workspace & support polygon bounding box [x_min, x_max, y_min, y_max, z_min, z_max]
     if "waypoint_m" in params and "workspace_bounds_m" in env:
         wp = params["waypoint_m"]
         bounds = env["workspace_bounds_m"]
-        if len(wp) == 3 and len(bounds) == 6:
-            x, y, z = float(wp[0]), float(wp[1]), float(wp[2])
-            if not (bounds[0] <= x <= bounds[1] and bounds[2] <= y <= bounds[3] and bounds[4] <= z <= bounds[5]):
-                violations.append("feature_out_of_manifest:workspace_bounds_exceeded")
-            else:
-                # 7. Kinematic Stopping-Distance Control Barrier Function (CBF / ISO 15066):
-                # Ensure minimum braking distance d_stop = v^2 / (2 * a_max) does not overshoot workspace boundary
-                vel = float(params.get("cartesian_velocity_ms", 0.0) or 0.0)
-                max_decel = float(params.get("max_decel_ms2", env.get("max_decel_ms2", 0.0)) or 0.0)
-                if vel > 0.0 and max_decel > 0.0:
-                    d_stop = (vel * vel) / (2.0 * max_decel)
-                    min_margin = min(
-                        x - float(bounds[0]),
-                        float(bounds[1]) - x,
-                        y - float(bounds[2]),
-                        float(bounds[3]) - y,
-                        z - float(bounds[4]),
-                        float(bounds[5]) - z,
-                    )
-                    if min_margin < d_stop:
-                        violations.append(f"physical_stopping_distance_exceeded:d_stop={d_stop:.3f}m>margin={min_margin:.3f}m")
+        if not isinstance(wp, (list, tuple)) or len(wp) != 3:
+            violations.append("physical_value_invalid:waypoint_m")
+        elif not isinstance(bounds, (list, tuple)) or len(bounds) != 6:
+            violations.append("physical_envelope_invalid:workspace_bounds_m")
+        else:
+            coords = [_finite_physical(c, "waypoint_m", violations, non_negative=False) for c in wp]
+            edges = [_finite_physical(b, "workspace_bounds_m", violations, non_negative=False) for b in bounds]
+            if all(c is not None for c in coords) and all(e is not None for e in edges):
+                x, y, z = coords
+                b = edges
+                if not (b[0] <= x <= b[1] and b[2] <= y <= b[3] and b[4] <= z <= b[5]):
+                    violations.append("feature_out_of_manifest:workspace_bounds_exceeded")
+                else:
+                    # 7. Kinematic Stopping-Distance Control Barrier Function (CBF / ISO 15066):
+                    # Ensure minimum braking distance d_stop = v^2 / (2 * a_max) does not overshoot workspace boundary
+                    vel_raw = params.get("cartesian_velocity_ms", 0.0)
+                    vel = _finite_physical(vel_raw if vel_raw is not None else 0.0,
+                                           "cartesian_velocity_ms", violations)
+                    decel_raw = params.get("max_decel_ms2", env.get("max_decel_ms2", 0.0))
+                    max_decel = _finite_physical(decel_raw if decel_raw is not None else 0.0,
+                                                 "max_decel_ms2", violations)
+                    if vel is not None and max_decel is not None and vel > 0.0 and max_decel > 0.0:
+                        d_stop = (vel * vel) / (2.0 * max_decel)
+                        min_margin = min(
+                            x - b[0], b[1] - x,
+                            y - b[2], b[3] - y,
+                            z - b[4], b[5] - z,
+                        )
+                        if min_margin < d_stop:
+                            violations.append(f"physical_stopping_distance_exceeded:d_stop={d_stop:.3f}m>margin={min_margin:.3f}m")
 
     return violations
 
@@ -1955,14 +2012,16 @@ class Ledger:
     def verify(self) -> tuple[bool, int]:
         prev = GENESIS
         for i, e in enumerate(self.entries):
-            if e["prev"] != prev:
+            if not isinstance(e, Mapping):
+                return False, i
+            if e.get("prev") != prev:
                 return False, i
             body = {k: v for k, v in e.items() if k != "hash"}
             try:
                 recomputed = digest(int(e.get("canon", CANON_PY)), body)
-            except (ValueError, TypeError):
+            except (ValueError, TypeError, OverflowError):
                 return False, i
-            if recomputed != e["hash"]:
+            if recomputed != e.get("hash"):
                 return False, i
             prev = e["hash"]
         return True, len(self.entries)

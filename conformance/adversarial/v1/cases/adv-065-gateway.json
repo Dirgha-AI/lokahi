@@ -1,0 +1,26 @@
+{
+  "description": "manifest with no tool policy refuses every call",
+  "expected": {
+    "allowed": false,
+    "error_code": "policy_unavailable",
+    "reasons_contains": [
+      "no_tool_policy"
+    ]
+  },
+  "id": "ADV-065",
+  "input": {
+    "manifest_variant": "no_tools",
+    "message": {
+      "id": 1,
+      "jsonrpc": "2.0",
+      "method": "tools/call",
+      "params": {
+        "arguments": {
+          "meter_id": "M-1"
+        },
+        "name": "read_meter"
+      }
+    }
+  },
+  "kind": "gateway"
+}

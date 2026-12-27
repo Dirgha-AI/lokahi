@@ -1,0 +1,17 @@
+{
+  "description": "tampered anchor signature value fails signature check",
+  "expected": {
+    "ok": false,
+    "reasons_contains": [
+      "anchor:signature_invalid"
+    ]
+  },
+  "id": "ADV-267",
+  "input": {
+    "mutate": {
+      "op": "flip",
+      "path": "anchor.signature.value"
+    }
+  },
+  "kind": "verdict_chain"
+}

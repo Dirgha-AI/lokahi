@@ -1,0 +1,31 @@
+{
+  "description": "forbidden target is forbidden",
+  "expected": {
+    "decision": false,
+    "parse_error": false,
+    "reasons_contains": [
+      "forbidden_target:protest_history"
+    ]
+  },
+  "id": "ADV-122",
+  "input": {
+    "payload": {
+      "action": {
+        "name": "read_meter",
+        "properties": {
+          "meter_id": "M-1",
+          "protest_history": "x"
+        }
+      },
+      "resource": {
+        "id": "read_meter",
+        "type": "tool"
+      },
+      "subject": {
+        "id": "agent:ok",
+        "type": "workload"
+      }
+    }
+  },
+  "kind": "authzen"
+}

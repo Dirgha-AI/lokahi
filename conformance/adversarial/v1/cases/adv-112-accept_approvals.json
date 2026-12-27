@@ -1,0 +1,24 @@
+{
+  "description": "truncated signature is rejected",
+  "expected": {
+    "accepted_count": 0
+  },
+  "id": "ADV-112",
+  "input": {
+    "approvals": [
+      {
+        "decision": "yes",
+        "digest": "match",
+        "nonce": "n1",
+        "operator": "op:alice",
+        "scheme": "hmac",
+        "tamper": "truncate_signature"
+      }
+    ],
+    "arguments": {
+      "valve_id": "V-1"
+    },
+    "tool": "cut_valve"
+  },
+  "kind": "accept_approvals"
+}

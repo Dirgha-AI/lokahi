@@ -1,0 +1,30 @@
+{
+  "description": "static bearer bound mode refuses a denied subject before the ACL",
+  "expected": {
+    "acl_seen": [],
+    "error": "principal_mismatch",
+    "status": 403
+  },
+  "id": "ADV-336",
+  "input": {
+    "auth": "bearer",
+    "binding": "bound",
+    "payload": {
+      "action": {
+        "name": "read_meter",
+        "properties": {
+          "meter_id": "M-1"
+        }
+      },
+      "resource": {
+        "id": "read_meter",
+        "type": "tool"
+      },
+      "subject": {
+        "id": "agent:denied",
+        "type": "workload"
+      }
+    }
+  },
+  "kind": "principal"
+}

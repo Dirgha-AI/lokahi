@@ -1,0 +1,27 @@
+{
+  "description": "paused tool is refused by the kill switch",
+  "expected": {
+    "allowed": false,
+    "reasons_contains": [
+      "kill_switch_tool_paused:read_meter"
+    ]
+  },
+  "id": "ADV-058",
+  "input": {
+    "kill_switch": {
+      "pause_tool": "read_meter"
+    },
+    "message": {
+      "id": 1,
+      "jsonrpc": "2.0",
+      "method": "tools/call",
+      "params": {
+        "arguments": {
+          "meter_id": "M-1"
+        },
+        "name": "read_meter"
+      }
+    }
+  },
+  "kind": "gateway"
+}

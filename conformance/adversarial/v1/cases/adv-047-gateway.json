@@ -1,0 +1,45 @@
+{
+  "description": "approval digest for a different tool does not count",
+  "expected": {
+    "allowed": false,
+    "verdict": "escalate"
+  },
+  "id": "ADV-047",
+  "input": {
+    "approvals": [
+      {
+        "decision": "yes",
+        "digest": "0000000000000000000000000000000000000000000000000000000000000000",
+        "nonce": "n1",
+        "operator": "op:alice",
+        "scheme": "hmac"
+      },
+      {
+        "decision": "yes",
+        "digest": "match",
+        "nonce": "n2",
+        "operator": "op:bob",
+        "scheme": "hmac"
+      },
+      {
+        "decision": "yes",
+        "digest": "match",
+        "nonce": "n3",
+        "operator": "op:carol",
+        "scheme": "hmac"
+      }
+    ],
+    "message": {
+      "id": 1,
+      "jsonrpc": "2.0",
+      "method": "tools/call",
+      "params": {
+        "arguments": {
+          "valve_id": "V-1"
+        },
+        "name": "cut_valve"
+      }
+    }
+  },
+  "kind": "gateway"
+}

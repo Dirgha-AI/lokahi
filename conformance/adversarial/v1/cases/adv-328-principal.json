@@ -1,0 +1,33 @@
+{
+  "description": "trusted PEP asserting a denied subject gets a policy deny",
+  "expected": {
+    "consumer": "agent:denied",
+    "decision": false,
+    "pep": "team:water-ops",
+    "status": 200
+  },
+  "id": "ADV-328",
+  "input": {
+    "auth": "oauth",
+    "payload": {
+      "action": {
+        "name": "read_meter",
+        "properties": {
+          "meter_id": "M-1"
+        }
+      },
+      "resource": {
+        "id": "read_meter",
+        "type": "tool"
+      },
+      "subject": {
+        "id": "agent:denied",
+        "type": "workload"
+      }
+    },
+    "trusted_pep_clients": [
+      "team:water-ops"
+    ]
+  },
+  "kind": "principal"
+}

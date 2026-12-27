@@ -1,0 +1,16 @@
+{
+  "description": "null payload fails format validation",
+  "expected": {
+    "error_contains": "PolicyBundleFormatError",
+    "valid": false
+  },
+  "id": "ADV-310",
+  "input": {
+    "mutate": {
+      "op": "set",
+      "path": "payload",
+      "value": null
+    }
+  },
+  "kind": "policy_bundle"
+}

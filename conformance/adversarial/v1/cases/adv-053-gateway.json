@@ -1,0 +1,62 @@
+{
+  "description": "two dissents veto even with three yes votes",
+  "expected": {
+    "allowed": false,
+    "reasons_contains": [
+      "suspended_by_ring"
+    ],
+    "verdict": "forbidden"
+  },
+  "id": "ADV-053",
+  "input": {
+    "approvals": [
+      {
+        "decision": "no",
+        "digest": "match",
+        "nonce": "n1",
+        "operator": "op:alice",
+        "scheme": "hmac"
+      },
+      {
+        "decision": "no",
+        "digest": "match",
+        "nonce": "n2",
+        "operator": "op:bob",
+        "scheme": "hmac"
+      },
+      {
+        "decision": "yes",
+        "digest": "match",
+        "nonce": "n3",
+        "operator": "op:carol",
+        "scheme": "hmac"
+      },
+      {
+        "decision": "yes",
+        "digest": "match",
+        "nonce": "n4",
+        "operator": "op:dave",
+        "scheme": "hmac"
+      },
+      {
+        "decision": "yes",
+        "digest": "match",
+        "nonce": "n5",
+        "operator": "op:erin",
+        "scheme": "hmac"
+      }
+    ],
+    "message": {
+      "id": 1,
+      "jsonrpc": "2.0",
+      "method": "tools/call",
+      "params": {
+        "arguments": {
+          "valve_id": "V-1"
+        },
+        "name": "cut_valve"
+      }
+    }
+  },
+  "kind": "gateway"
+}

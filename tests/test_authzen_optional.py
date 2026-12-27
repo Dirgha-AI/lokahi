@@ -324,7 +324,7 @@ class TestOptionalSurfaceLiveHTTP(unittest.TestCase):
     def setUp(self):
         self.port = self._free_port()
         self.gateway = _gateway()
-        handler = make_handler(self.gateway, bearer_tokens=[TOKEN])
+        handler = make_handler(self.gateway, bearer_tokens=[TOKEN], principal_binding="pep")
         self.server = ThreadingHTTPServer(("127.0.0.1", self.port), handler)
         self.thread = threading.Thread(target=self.server.serve_forever, daemon=True)
         self.thread.start()
@@ -377,6 +377,7 @@ class TestOptionalSurfaceLiveHTTP(unittest.TestCase):
     def test_discovery_document_with_configured_base_url(self):
         handler = make_handler(
             _gateway(), bearer_tokens=[TOKEN],
+            principal_binding="pep",
             authzen_base_url="https://pdp.example.com/",
         )
         port = self._free_port()

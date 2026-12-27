@@ -1,0 +1,16 @@
+{
+  "description": "legacy canonical refuses NaN",
+  "expected": {
+    "error": true,
+    "error_contains": "Out of range float values"
+  },
+  "id": "ADV-207",
+  "input": {
+    "value": {
+      "v": {
+        "$special": "nan"
+      }
+    }
+  },
+  "kind": "canonical"
+}

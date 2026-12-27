@@ -1,0 +1,98 @@
+{
+  "description": "manifest with non-list informational parses but does not verify",
+  "expected": {
+    "error": false,
+    "valid": false
+  },
+  "id": "ADV-182",
+  "input": {
+    "manifest": {
+      "approval_window_seconds": 900,
+      "exceptions": {
+        "safety_critical": 2,
+        "window_hours": 24
+      },
+      "expires": "2030-01-01T00:00:00Z",
+      "forbidden_targets": [
+        "protest_history",
+        "secret_field"
+      ],
+      "informational": "meter_id",
+      "jurisdiction": "IN-DL",
+      "node": "adversarial-v1-node",
+      "physical_envelope": {
+        "max_cartesian_velocity_ms": 0.5,
+        "max_contact_force_n": 6.1,
+        "max_decel_ms2": 1.0,
+        "max_joint_torque_nm": 45.0,
+        "max_tendon_tension_n": 100.0,
+        "workspace_bounds_m": [
+          0.0,
+          2.0,
+          -1.0,
+          1.0,
+          0.2,
+          2.4
+        ]
+      },
+      "residency": [
+        "IN",
+        "IN-DL"
+      ],
+      "steward": "did:web:adversarial-v1.example/steward",
+      "tools": {
+        "arm_move": {
+          "args": {
+            "cartesian_velocity_ms": null,
+            "contact_force_n": null,
+            "damping_kd": null,
+            "joint_torque_nm": null,
+            "max_decel_ms2": null,
+            "tendon_tension_n": null,
+            "waypoint_m": null
+          },
+          "class": "write",
+          "physical": true
+        },
+        "cut_valve": {
+          "args": {
+            "valve_id": "valve_id"
+          },
+          "class": "irreversible"
+        },
+        "move_robot": {
+          "args": {
+            "cartesian_velocity_ms": null,
+            "contact_force_n": null,
+            "waypoint_m": null
+          },
+          "class": "write",
+          "physical": true
+        },
+        "read_meter": {
+          "args": {
+            "meter_id": "meter_id",
+            "usage_liters": "usage_liters"
+          },
+          "class": "read"
+        },
+        "read_region": {
+          "args": {
+            "region": "region"
+          },
+          "class": "read"
+        },
+        "send_to_cloud": {
+          "args": {
+            "meter_id": "meter_id"
+          },
+          "class": "write",
+          "stores_in": [
+            "US"
+          ]
+        }
+      }
+    }
+  },
+  "kind": "manifest"
+}

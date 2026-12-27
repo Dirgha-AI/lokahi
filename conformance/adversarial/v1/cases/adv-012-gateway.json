@@ -1,0 +1,27 @@
+{
+  "description": "__proto__ argument key is refused",
+  "expected": {
+    "allowed": false,
+    "reasons_contains": [
+      "argument_out_of_policy:__proto__"
+    ]
+  },
+  "id": "ADV-012",
+  "input": {
+    "message": {
+      "id": 1,
+      "jsonrpc": "2.0",
+      "method": "tools/call",
+      "params": {
+        "arguments": {
+          "__proto__": {
+            "admin": true
+          },
+          "meter_id": "M-1"
+        },
+        "name": "read_meter"
+      }
+    }
+  },
+  "kind": "gateway"
+}

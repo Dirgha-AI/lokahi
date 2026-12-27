@@ -1,0 +1,18 @@
+{
+  "description": "unknown kid fails envelope structure",
+  "expected": {
+    "failed_contains": [
+      "envelope structure"
+    ],
+    "ok": false
+  },
+  "id": "ADV-244",
+  "input": {
+    "mutate": {
+      "op": "set",
+      "path": "unprotected.kid",
+      "value": "other"
+    }
+  },
+  "kind": "scitt"
+}

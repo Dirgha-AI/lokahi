@@ -1,0 +1,17 @@
+{
+  "description": "torque within the envelope is allowed",
+  "expected": {
+    "allowed": true,
+    "verdict": "compliant"
+  },
+  "id": "ADV-361",
+  "input": {
+    "physical_params": {
+      "joint_torque_nm": [
+        1.0,
+        2.0
+      ]
+    }
+  },
+  "kind": "physical"
+}

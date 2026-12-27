@@ -1,0 +1,27 @@
+{
+  "description": "subject id with a null byte is not an allowed consumer",
+  "expected": {
+    "decision": false,
+    "parse_error": false
+  },
+  "id": "ADV-135",
+  "input": {
+    "payload": {
+      "action": {
+        "name": "read_meter",
+        "properties": {
+          "meter_id": "M-1"
+        }
+      },
+      "resource": {
+        "id": "read_meter",
+        "type": "tool"
+      },
+      "subject": {
+        "id": "agent:ok\u0000",
+        "type": "workload"
+      }
+    }
+  },
+  "kind": "authzen"
+}

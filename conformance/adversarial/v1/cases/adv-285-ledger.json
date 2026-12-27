@@ -1,0 +1,16 @@
+{
+  "description": "null entry fails verification without crashing",
+  "expected": {
+    "bad_index": 0,
+    "valid": false
+  },
+  "id": "ADV-285",
+  "input": {
+    "mutate": {
+      "op": "set",
+      "path": "0",
+      "value": null
+    }
+  },
+  "kind": "ledger"
+}

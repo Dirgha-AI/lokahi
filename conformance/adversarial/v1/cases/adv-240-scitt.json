@@ -1,0 +1,9 @@
+{
+  "description": "untampered SCITT statement verifies",
+  "expected": {
+    "ok": true
+  },
+  "id": "ADV-240",
+  "input": {},
+  "kind": "scitt"
+}

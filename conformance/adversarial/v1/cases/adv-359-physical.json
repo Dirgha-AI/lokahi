@@ -1,0 +1,20 @@
+{
+  "description": "waypoint outside workspace bounds is refused by the engine",
+  "expected": {
+    "allowed": false,
+    "reasons_contains": [
+      "feature_out_of_manifest:workspace_bounds_exceeded"
+    ]
+  },
+  "id": "ADV-359",
+  "input": {
+    "physical_params": {
+      "waypoint_m": [
+        9.0,
+        0.5,
+        0.5
+      ]
+    }
+  },
+  "kind": "physical"
+}

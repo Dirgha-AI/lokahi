@@ -1,0 +1,22 @@
+{
+  "description": "non-string tool name is a malformed call",
+  "expected": {
+    "allowed": false,
+    "reasons_contains": [
+      "malformed_call:missing_tool_name"
+    ]
+  },
+  "id": "ADV-010",
+  "input": {
+    "message": {
+      "id": 1,
+      "jsonrpc": "2.0",
+      "method": "tools/call",
+      "params": {
+        "arguments": {},
+        "name": 5
+      }
+    }
+  },
+  "kind": "gateway"
+}

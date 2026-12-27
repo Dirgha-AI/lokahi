@@ -1,0 +1,18 @@
+{
+  "description": "tampered payload fails digest and signature",
+  "expected": {
+    "failed_contains": [
+      "payload digest",
+      "signature"
+    ],
+    "ok": false
+  },
+  "id": "ADV-241",
+  "input": {
+    "mutate": {
+      "op": "flip",
+      "path": "payload"
+    }
+  },
+  "kind": "scitt"
+}

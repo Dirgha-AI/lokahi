@@ -1,0 +1,24 @@
+{
+  "description": "tampered nonce after signing is rejected",
+  "expected": {
+    "accepted_count": 0
+  },
+  "id": "ADV-110",
+  "input": {
+    "approvals": [
+      {
+        "decision": "yes",
+        "digest": "match",
+        "nonce": "n1",
+        "operator": "op:alice",
+        "scheme": "hmac",
+        "tamper": "nonce"
+      }
+    ],
+    "arguments": {
+      "valve_id": "V-1"
+    },
+    "tool": "cut_valve"
+  },
+  "kind": "accept_approvals"
+}
