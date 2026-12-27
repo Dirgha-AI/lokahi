@@ -1,0 +1,23 @@
+{
+  "description": "missing subject is a parse error",
+  "expected": {
+    "error_contains": "subject must be an object",
+    "parse_error": true
+  },
+  "id": "ADV-126",
+  "input": {
+    "payload": {
+      "action": {
+        "name": "read_meter",
+        "properties": {
+          "meter_id": "M-1"
+        }
+      },
+      "resource": {
+        "id": "read_meter",
+        "type": "tool"
+      }
+    }
+  },
+  "kind": "authzen"
+}

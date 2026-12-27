@@ -1,0 +1,59 @@
+{
+  "description": "approval window timeout without quorum is non_response",
+  "expected": {
+    "allowed": [
+      false,
+      false
+    ],
+    "approval_statuses": [
+      "pending",
+      "timed_out"
+    ],
+    "ledger_entries": 2,
+    "reasons_contains_each": [
+      [
+        "insufficient_disjoint_consent"
+      ],
+      [
+        "non_response"
+      ]
+    ],
+    "verdicts": [
+      "escalate",
+      "forbidden"
+    ]
+  },
+  "id": "ADV-054",
+  "input": {
+    "calls": [
+      {
+        "message": {
+          "id": 1,
+          "jsonrpc": "2.0",
+          "method": "tools/call",
+          "params": {
+            "arguments": {
+              "valve_id": "V-1"
+            },
+            "name": "cut_valve"
+          }
+        }
+      },
+      {
+        "message": {
+          "id": 2,
+          "jsonrpc": "2.0",
+          "method": "tools/call",
+          "params": {
+            "arguments": {
+              "valve_id": "V-1"
+            },
+            "name": "cut_valve"
+          }
+        },
+        "now_offset": 1000
+      }
+    ]
+  },
+  "kind": "gateway_sequence"
+}

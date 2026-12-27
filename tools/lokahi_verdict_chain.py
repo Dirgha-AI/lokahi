@@ -206,6 +206,8 @@ def _verify_signature(verifier: Any, domain: bytes, document: Mapping[str, Any],
                       sig: Any) -> bool:
     if not isinstance(sig, Mapping):
         return False
+    if set(sig) - {"alg", "value"}:
+        return False
     value = sig.get("value")
     if not isinstance(value, str) or not value:
         return False
@@ -874,13 +876,20 @@ def verify_chain(bundle: Any, key: Any = None) -> ChainReport:
     except Exception as exc:  # noqa: malformed manifest fails closed
         report.add("manifest", False, "manifest:malformed", str(exc))
         return report
-    manifest_sig_ok = bool(manifest.signature) and bool(
-        verifier.verify(canonical(_manifest_body(manifest)), manifest.signature)
-    )
+    try:
+        manifest_sig_ok = bool(manifest.signature) and bool(
+            verifier.verify(canonical(_manifest_body(manifest)), manifest.signature)
+        )
+    except (ValueError, TypeError, KeyError, AttributeError):
+        manifest_sig_ok = False
     report.add("manifest signature", manifest_sig_ok,
                "manifest:signature_invalid",
                "manifest signature verifies" if manifest_sig_ok else "manifest signature does not verify")
     if not manifest_sig_ok:
+        return report
+    if bundle["manifest"] != _manifest_document(manifest):
+        report.add("manifest", False, "manifest:malformed",
+                   "stored manifest does not match its normalised form")
         return report
     policy_digest = _jcs_digest(_manifest_body(manifest))
 
@@ -892,6 +901,10 @@ def verify_chain(bundle: Any, key: Any = None) -> ChainReport:
         tool_call_digest = _jcs_digest(normalized_call)
     except Exception as exc:  # noqa: malformed call fails closed
         report.add("tool call", False, "tool_call:malformed", str(exc))
+        return report
+    if bundle["tool_call"] != normalized_call:
+        report.add("tool call", False, "tool_call:tampered",
+                   "stored tool call does not match its normalised form")
         return report
     report.add("tool call", True, detail=tool_call_digest)
 
@@ -907,7 +920,13 @@ def verify_chain(bundle: Any, key: Any = None) -> ChainReport:
     else:
         report.add("decision action", True, detail="action matches tool call")
     round_nonce = decision.get("round_nonce", "")
-    expected_action_digest = compute_action_digest(manifest, action, round_nonce if isinstance(round_nonce, str) else "")
+    try:
+        expected_action_digest = compute_action_digest(
+            manifest, action, round_nonce if isinstance(round_nonce, str) else ""
+        )
+    except (ValueError, TypeError, KeyError, AttributeError) as exc:
+        report.add("action digest", False, "decision:malformed", str(exc))
+        return report
     if decision.get("action_digest") != expected_action_digest:
         report.add("action digest", False, "decision:action_digest_mismatch",
                    "decision.action_digest does not recompute from manifest, action and nonce")
@@ -963,6 +982,12 @@ def verify_chain(bundle: Any, key: Any = None) -> ChainReport:
                    "receipt v/kind is not the expected receipt envelope")
     else:
         report.add("receipt envelope", True, detail=f"v{RECEIPT_FORMAT_VERSION}/{RECEIPT_KIND}")
+    receipt_unknown = sorted(set(receipt) - {"v", "seq", "prev", "kind", "payload", "hash", "sig"})
+    if receipt_unknown:
+        report.add("receipt fields", False, "receipt:malformed",
+                   "receipt carries unexpected field(s): " + ", ".join(receipt_unknown))
+    else:
+        report.add("receipt fields", True, detail="no unexpected receipt fields")
     if receipt.get("seq") != 0 or receipt.get("prev") != RECEIPT_GENESIS:
         report.add("receipt chain", False, "receipt:chain_broken",
                    "receipt is not the genesis link of its hash chain")
@@ -1051,7 +1076,16 @@ def verify_chain(bundle: Any, key: Any = None) -> ChainReport:
                    "proof leaf hash does not match the verdict record")
     else:
         report.add("verdict leaf", True, detail=expected_leaf[:12])
-    if proof.get("leaf_index") != 0 or proof.get("tree_size") != 1:
+    proof_unknown = sorted(set(proof) - {"leaf_hash", "leaf_index", "tree_size", "audit_path"})
+    if proof_unknown:
+        report.add("proof fields", False, "verdict:inclusion_invalid",
+                   "proof carries unexpected field(s): " + ", ".join(proof_unknown))
+    else:
+        report.add("proof fields", True, detail="no unexpected proof fields")
+    if not isinstance(proof.get("audit_path"), list):
+        report.add("verdict inclusion", False, "verdict:inclusion_invalid",
+                   "proof audit_path must be a list")
+    elif proof.get("leaf_index") != 0 or proof.get("tree_size") != 1:
         report.add("verdict inclusion", False, "verdict:inclusion_invalid",
                    "single-verdict chain proof must name leaf 0 of a 1-leaf tree")
     else:

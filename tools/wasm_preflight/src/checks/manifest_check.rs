@@ -32,6 +32,9 @@ pub fn manifest_check(manifest: &Value) -> CheckResult {
         Some(Value::String(s)) => s,
         _ => return CheckResult::Refuse("missing_expires".to_string()),
     };
+    if !expires.is_ascii() {
+        return CheckResult::Refuse("malformed_expires".to_string());
+    }
 
     // Must end with Z (UTC) or contain a timezone offset (+HH:MM / -HH:MM).
     // Hyphens in the date portion (YYYY-MM-DD) do not count as timezone offsets.
@@ -66,6 +69,15 @@ pub fn manifest_check(manifest: &Value) -> CheckResult {
 mod tests {
     use super::*;
     use serde_json::json;
+
+    #[test]
+    fn non_ascii_expiry_is_refused_not_panicking() {
+        let result = manifest_check(&json!({
+            "signature": "a".repeat(64),
+            "expires": "2030-01-0\u{e9}T00:00:00Z"
+        }));
+        assert_eq!(result, CheckResult::Refuse("malformed_expires".to_string()));
+    }
 
     #[test]
     fn valid_manifest_passes() {

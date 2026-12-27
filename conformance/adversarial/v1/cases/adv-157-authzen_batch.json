@@ -1,0 +1,16 @@
+{
+  "description": "empty evaluations array yields no evaluations",
+  "expected": {
+    "decisions": [],
+    "errors": [],
+    "evaluation_count": 0,
+    "parse_error": false
+  },
+  "id": "ADV-157",
+  "input": {
+    "payload": {
+      "evaluations": []
+    }
+  },
+  "kind": "authzen_batch"
+}

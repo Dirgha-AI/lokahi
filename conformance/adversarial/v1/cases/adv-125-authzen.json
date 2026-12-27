@@ -1,0 +1,31 @@
+{
+  "description": "irreversible tool without approval is refused",
+  "expected": {
+    "decision": false,
+    "outcome": "REFUSED",
+    "parse_error": false,
+    "reasons_contains": [
+      "insufficient_disjoint_consent"
+    ]
+  },
+  "id": "ADV-125",
+  "input": {
+    "payload": {
+      "action": {
+        "name": "cut_valve",
+        "properties": {
+          "valve_id": "V-1"
+        }
+      },
+      "resource": {
+        "id": "cut_valve",
+        "type": "tool"
+      },
+      "subject": {
+        "id": "agent:ok",
+        "type": "workload"
+      }
+    }
+  },
+  "kind": "authzen"
+}

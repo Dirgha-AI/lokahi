@@ -1,0 +1,40 @@
+{
+  "description": "batch entry subject override is evaluated",
+  "expected": {
+    "decisions": [
+      true,
+      false
+    ],
+    "evaluation_count": 2,
+    "parse_error": false
+  },
+  "id": "ADV-156",
+  "input": {
+    "payload": {
+      "action": {
+        "name": "read_meter",
+        "properties": {
+          "meter_id": "M-1"
+        }
+      },
+      "evaluations": [
+        {},
+        {
+          "subject": {
+            "id": "agent:denied",
+            "type": "workload"
+          }
+        }
+      ],
+      "resource": {
+        "id": "read_meter",
+        "type": "tool"
+      },
+      "subject": {
+        "id": "agent:ok",
+        "type": "workload"
+      }
+    }
+  },
+  "kind": "authzen_batch"
+}

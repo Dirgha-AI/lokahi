@@ -1,0 +1,17 @@
+{
+  "description": "non-object statement fails without crashing",
+  "expected": {
+    "ok": false
+  },
+  "id": "ADV-249",
+  "input": {
+    "mutate": {
+      "op": "set",
+      "path": "format",
+      "value": [
+        "x"
+      ]
+    }
+  },
+  "kind": "scitt"
+}

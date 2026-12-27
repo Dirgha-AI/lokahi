@@ -1,0 +1,15 @@
+{
+  "description": "tampered signature fails verification",
+  "expected": {
+    "error_contains": "UntrustedBundleKeyError",
+    "valid": false
+  },
+  "id": "ADV-303",
+  "input": {
+    "mutate": {
+      "op": "flip",
+      "path": "signatures[0].signature"
+    }
+  },
+  "kind": "policy_bundle"
+}

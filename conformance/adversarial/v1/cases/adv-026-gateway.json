@@ -1,0 +1,22 @@
+{
+  "description": "physical tool with no physical parameters is refused",
+  "expected": {
+    "allowed": false,
+    "reasons_contains": [
+      "physical_params_missing"
+    ]
+  },
+  "id": "ADV-026",
+  "input": {
+    "message": {
+      "id": 1,
+      "jsonrpc": "2.0",
+      "method": "tools/call",
+      "params": {
+        "arguments": {},
+        "name": "move_robot"
+      }
+    }
+  },
+  "kind": "gateway"
+}

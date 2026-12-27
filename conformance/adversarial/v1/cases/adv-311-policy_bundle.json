@@ -1,0 +1,16 @@
+{
+  "description": "unknown bundle field fails format validation",
+  "expected": {
+    "error_contains": "unknown field",
+    "valid": false
+  },
+  "id": "ADV-311",
+  "input": {
+    "mutate": {
+      "op": "set",
+      "path": "extra",
+      "value": 1
+    }
+  },
+  "kind": "policy_bundle"
+}

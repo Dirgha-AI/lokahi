@@ -1,0 +1,9 @@
+{
+  "description": "untampered signed policy bundle verifies",
+  "expected": {
+    "valid": true
+  },
+  "id": "ADV-300",
+  "input": {},
+  "kind": "policy_bundle"
+}

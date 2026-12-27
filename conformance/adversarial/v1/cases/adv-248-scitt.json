@@ -1,0 +1,18 @@
+{
+  "description": "non-object unprotected header fails envelope structure",
+  "expected": {
+    "failed_contains": [
+      "envelope structure"
+    ],
+    "ok": false
+  },
+  "id": "ADV-248",
+  "input": {
+    "mutate": {
+      "op": "set",
+      "path": "unprotected",
+      "value": "x"
+    }
+  },
+  "kind": "scitt"
+}

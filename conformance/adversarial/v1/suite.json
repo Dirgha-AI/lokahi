@@ -1,0 +1,33 @@
+{
+  "case_count": 268,
+  "cases_dir": "conformance/adversarial/v1/cases",
+  "categories": {
+    "approval_digest_binding": "digest/operator/decision/expiry/nonce/signature/key tampering, duplicate operators, conflict-of-interest, 3-of-3 and 2-of-3 quorums, dissent veto, timeout",
+    "fail_closed": "unsigned/expired/wrong-key/no-tools/no-envelope manifests, missing signer, raising preflight, fail-secure lock, kill switch, ACL deny",
+    "gate_bypass": "unknown tools, forbidden targets, argument policy, control metadata, malformed JSON-RPC, prototype keys, unicode/null tool names, residency, physical envelope, physical params",
+    "parser_edges": "AuthZEN single/batch, planner, manifest, canonical JSON (legacy + RFC 8785 JCS), non-finite numbers, deep nesting, oversized ids",
+    "principal_binding": "OAuth sub/client_id binding, cross-workspace refusal, trusted PEP allowlists, static bearer bound/pep modes, forged/expired tokens",
+    "replay_forgery": "approval/decision replay, ledger tamper, evidence pack tamper, SCITT tamper, verdict chain tamper, policy bundle tamper"
+  },
+  "kinds": [
+    "accept_approvals",
+    "authzen",
+    "authzen_batch",
+    "canonical",
+    "evidence",
+    "gateway",
+    "gateway_sequence",
+    "ledger",
+    "manifest",
+    "physical",
+    "planner",
+    "policy_bundle",
+    "principal",
+    "scitt",
+    "verdict_chain"
+  ],
+  "runner": "conformance/adversarial/v1/runner.py",
+  "status": "adversarial conformance corpus (SANC-306 / SW02)",
+  "suite": "lokahi-adversarial",
+  "version": "v1"
+}

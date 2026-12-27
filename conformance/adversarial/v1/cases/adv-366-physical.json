@@ -1,0 +1,20 @@
+{
+  "description": "physical parameters within the envelope are allowed",
+  "expected": {
+    "allowed": true,
+    "verdict": "compliant"
+  },
+  "id": "ADV-366",
+  "input": {
+    "physical_params": {
+      "cartesian_velocity_ms": 0.1,
+      "contact_force_n": 1.0,
+      "waypoint_m": [
+        0.5,
+        0.5,
+        0.5
+      ]
+    }
+  },
+  "kind": "physical"
+}

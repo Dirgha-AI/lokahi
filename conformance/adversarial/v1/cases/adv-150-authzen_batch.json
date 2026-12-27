@@ -1,0 +1,55 @@
+{
+  "description": "batch of two allowed evaluations",
+  "expected": {
+    "decisions": [
+      true,
+      true
+    ],
+    "errors": [
+      "",
+      ""
+    ],
+    "evaluation_count": 2,
+    "parse_error": false
+  },
+  "id": "ADV-150",
+  "input": {
+    "payload": {
+      "evaluations": [
+        {
+          "action": {
+            "name": "read_meter",
+            "properties": {
+              "meter_id": "M-1"
+            }
+          },
+          "resource": {
+            "id": "read_meter",
+            "type": "tool"
+          },
+          "subject": {
+            "id": "agent:ok",
+            "type": "workload"
+          }
+        },
+        {
+          "action": {
+            "name": "read_meter",
+            "properties": {
+              "meter_id": "M-1"
+            }
+          },
+          "resource": {
+            "id": "read_meter",
+            "type": "tool"
+          },
+          "subject": {
+            "id": "agent:ok",
+            "type": "workload"
+          }
+        }
+      ]
+    }
+  },
+  "kind": "authzen_batch"
+}

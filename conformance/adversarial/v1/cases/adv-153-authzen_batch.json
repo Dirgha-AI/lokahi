@@ -1,0 +1,21 @@
+{
+  "description": "incomplete batch entry rejects the whole batch",
+  "expected": {
+    "error_contains": "after top-level defaults",
+    "parse_error": true
+  },
+  "id": "ADV-153",
+  "input": {
+    "payload": {
+      "evaluations": [
+        {
+          "subject": {
+            "id": "agent:ok",
+            "type": "workload"
+          }
+        }
+      ]
+    }
+  },
+  "kind": "authzen_batch"
+}

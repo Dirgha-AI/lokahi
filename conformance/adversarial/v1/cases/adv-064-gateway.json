@@ -1,0 +1,26 @@
+{
+  "description": "manifest signed by the wrong key refuses every call",
+  "expected": {
+    "allowed": false,
+    "error_code": "signature_invalid",
+    "reasons_contains": [
+      "unverifiable_manifest"
+    ]
+  },
+  "id": "ADV-064",
+  "input": {
+    "manifest_variant": "wrong_key",
+    "message": {
+      "id": 1,
+      "jsonrpc": "2.0",
+      "method": "tools/call",
+      "params": {
+        "arguments": {
+          "meter_id": "M-1"
+        },
+        "name": "read_meter"
+      }
+    }
+  },
+  "kind": "gateway"
+}

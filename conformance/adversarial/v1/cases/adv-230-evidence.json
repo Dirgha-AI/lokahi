@@ -1,0 +1,18 @@
+{
+  "description": "wrong format fails verification",
+  "expected": {
+    "failed_contains": [
+      "format"
+    ],
+    "ok": false
+  },
+  "id": "ADV-230",
+  "input": {
+    "mutate": {
+      "op": "set",
+      "path": "format",
+      "value": "bogus"
+    }
+  },
+  "kind": "evidence"
+}

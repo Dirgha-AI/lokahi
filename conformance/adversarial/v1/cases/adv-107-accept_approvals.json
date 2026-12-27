@@ -1,0 +1,23 @@
+{
+  "description": "decision other than yes/no is rejected",
+  "expected": {
+    "accepted_count": 0
+  },
+  "id": "ADV-107",
+  "input": {
+    "approvals": [
+      {
+        "decision": "maybe",
+        "digest": "match",
+        "nonce": "n1",
+        "operator": "op:alice",
+        "scheme": "hmac"
+      }
+    ],
+    "arguments": {
+      "valve_id": "V-1"
+    },
+    "tool": "cut_valve"
+  },
+  "kind": "accept_approvals"
+}

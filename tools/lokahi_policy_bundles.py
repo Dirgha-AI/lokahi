@@ -498,7 +498,11 @@ class _BundleAuthVerifier:
         self._marker = marker
 
     def verify(self, payload: bytes, signature: str) -> bool:
-        return isinstance(signature, str) and hmac.compare_digest(signature, self._marker)
+        return (
+            isinstance(signature, str)
+            and signature.isascii()
+            and hmac.compare_digest(signature, self._marker)
+        )
 
 
 def _action_from_input(spec: Any) -> Action:
@@ -781,7 +785,7 @@ def replay_snapshot_token(
 def _read_json_file(path: Path, *, what: str) -> Any:
     try:
         raw = path.read_bytes()
-    except OSError as exc:
+    except (OSError, ValueError) as exc:
         raise PolicyBundleIOError(f"{what} {path} is unreadable: {exc}") from exc
     if len(raw) > MAX_BUNDLE_BYTES:
         raise PolicyBundleFormatError(f"{what} {path} exceeds {MAX_BUNDLE_BYTES} bytes")

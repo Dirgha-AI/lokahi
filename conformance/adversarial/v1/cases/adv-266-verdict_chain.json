@@ -1,0 +1,18 @@
+{
+  "description": "tampered anchor merkle root fails anchor checks",
+  "expected": {
+    "ok": false,
+    "reasons_contains": [
+      "anchor:root_mismatch",
+      "anchor:signature_invalid"
+    ]
+  },
+  "id": "ADV-266",
+  "input": {
+    "mutate": {
+      "op": "flip",
+      "path": "anchor.merkle_root"
+    }
+  },
+  "kind": "verdict_chain"
+}

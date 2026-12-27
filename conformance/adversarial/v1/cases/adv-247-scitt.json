@@ -1,0 +1,18 @@
+{
+  "description": "null protected header fails envelope structure",
+  "expected": {
+    "failed_contains": [
+      "envelope structure"
+    ],
+    "ok": false
+  },
+  "id": "ADV-247",
+  "input": {
+    "mutate": {
+      "op": "set",
+      "path": "protected",
+      "value": null
+    }
+  },
+  "kind": "scitt"
+}

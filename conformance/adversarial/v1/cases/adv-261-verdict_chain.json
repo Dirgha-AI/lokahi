@@ -1,0 +1,19 @@
+{
+  "description": "tampered tool call argument fails replay",
+  "expected": {
+    "ok": false,
+    "reasons_contains": [
+      "tool_call:tampered",
+      "decision:replay_mismatch"
+    ]
+  },
+  "id": "ADV-261",
+  "input": {
+    "mutate": {
+      "op": "set",
+      "path": "tool_call.arguments.meter_id",
+      "value": "M-999"
+    }
+  },
+  "kind": "verdict_chain"
+}

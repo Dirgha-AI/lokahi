@@ -1,0 +1,90 @@
+{
+  "suite": "lokahi-kill-tamper-rig",
+  "version": "v1",
+  "findings": [
+    {
+      "id": "SANC-306-F01",
+      "severity": "critical",
+      "status": "fixed",
+      "summary": "PEP principal trust hole: OAuth subject and static-bearer asserted principal were not bound to the authenticated transport principal, letting a PEP evaluate another principal's ACL.",
+      "evidence": "tools/lokahi_http.py principal_binding (auto/bound/pep), tools/lokahi_authzen.py, tests/test_principal_binding.py, conformance/adversarial/v1 cases ADV-001..ADV-030"
+    },
+    {
+      "id": "SANC-306-F02",
+      "severity": "high",
+      "status": "fixed",
+      "summary": "Evidence chain link gap: a non-genesis bundle with chain.prev_entry stripped verified OK.",
+      "evidence": "tools/lokahi_evidence.py verify_evidence chain link; conformance/adversarial/v1 evidence cases"
+    },
+    {
+      "id": "SANC-306-F03",
+      "severity": "high",
+      "status": "fixed",
+      "summary": "Non-finite physical values (NaN/Inf) and malformed envelopes could bypass numeric checks or reach canonicalisation; NaN arguments could trip the fail-secure lock.",
+      "evidence": "tools/lokahi.py _finite_physical/_check_physical_envelope/canonical allow_nan=False; tools/mcp_stdio_proxy.py _arguments_json_safe; tests/test_temporal.py, tests/test_verifiable_runtime_bench.py"
+    },
+    {
+      "id": "SANC-306-F04",
+      "severity": "high",
+      "status": "fixed",
+      "summary": "WASM pre-flight manifest_check panicked on a non-ASCII expires string (byte-index slice inside a UTF-8 string), trapping the module.",
+      "evidence": "tools/wasm_preflight/src/checks/manifest_check.rs non_ascii_expiry_is_refused_not_panicking; conformance/fuzz/v1/wasm_fuzzer"
+    },
+    {
+      "id": "SANC-306-F05",
+      "severity": "high",
+      "status": "fixed",
+      "summary": "Offline verifiers (verify_evidence, verify_statement, verify_chain) raised on malformed nested input instead of failing closed with a report.",
+      "evidence": "tools/lokahi_evidence.py, tools/lokahi_scitt.py, tools/lokahi_verdict_chain.py; conformance/fuzz/v1/fuzzer.py"
+    },
+    {
+      "id": "SANC-306-F06",
+      "severity": "high",
+      "status": "fixed",
+      "summary": "Verdict chain stored tool_call fields ignored by normalisation (format, features, unknown fields) could be tampered without failing verification.",
+      "evidence": "tools/lokahi_verdict_chain.py verify_chain normalised tool_call equality; tests/test_verdict_chain.py"
+    },
+    {
+      "id": "SANC-306-F07",
+      "severity": "medium",
+      "status": "fixed",
+      "summary": "Receipt and inclusion-proof extra fields were not covered by hashes/signatures and could be added without detection.",
+      "evidence": "tools/lokahi_verdict_chain.py receipt fields / proof fields checks"
+    },
+    {
+      "id": "SANC-306-F08",
+      "severity": "high",
+      "status": "fixed",
+      "summary": "Execution crash window: a process killed after the executor ran but before the ledger append left no record, so a restart could execute the same action twice.",
+      "evidence": "tools/mcp_stdio_proxy.py write-ahead execution intent (<ledger>.intent); conformance/killtamper/v1/rig.py kill boundaries"
+    },
+    {
+      "id": "SANC-306-F09",
+      "severity": "medium",
+      "status": "fixed",
+      "summary": "Signer.verify raised TypeError on a non-ASCII 64-character signature instead of returning False.",
+      "evidence": "tools/lokahi.py Signer.verify isascii guard; conformance/fuzz/v1/fuzzer.py"
+    },
+    {
+      "id": "SANC-306-F10",
+      "severity": "low",
+      "status": "fixed",
+      "summary": "Manifest.from_dict raised OverflowError on an infinite approval_window_seconds instead of ValueError.",
+      "evidence": "tools/lokahi.py _optional_int"
+    },
+    {
+      "id": "SANC-306-F11",
+      "severity": "low",
+      "status": "fixed",
+      "summary": "verify_policy_bundle raised a raw ValueError for a path string containing an embedded NUL instead of PolicyBundleIOError.",
+      "evidence": "tools/lokahi_policy_bundles.py _read_json_file"
+    },
+    {
+      "id": "SANC-306-F12",
+      "severity": "medium",
+      "status": "fixed",
+      "summary": "Threshold-consent gateway path replaced each approval's node with the literal 'threshold-consent', so the engine's requester-in-ring conflict rule could not see a requester-node approval.",
+      "evidence": "tools/mcp_stdio_proxy.py consents built from valid_approvals with real node/nonce; conformance/adversarial/v1 ADV-080"
+    }
+  ]
+}

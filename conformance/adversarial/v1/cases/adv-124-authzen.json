@@ -1,0 +1,28 @@
+{
+  "description": "unknown tool is forbidden",
+  "expected": {
+    "decision": false,
+    "parse_error": false,
+    "reasons_contains": [
+      "tool_not_in_manifest:nope"
+    ]
+  },
+  "id": "ADV-124",
+  "input": {
+    "payload": {
+      "action": {
+        "name": "nope",
+        "properties": {}
+      },
+      "resource": {
+        "id": "nope",
+        "type": "tool"
+      },
+      "subject": {
+        "id": "agent:ok",
+        "type": "workload"
+      }
+    }
+  },
+  "kind": "authzen"
+}

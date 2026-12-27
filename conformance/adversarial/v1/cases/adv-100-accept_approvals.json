@@ -1,0 +1,42 @@
+{
+  "description": "three valid approvals are accepted",
+  "expected": {
+    "accepted_count": 3,
+    "operators": [
+      "op:alice",
+      "op:bob",
+      "op:carol"
+    ]
+  },
+  "id": "ADV-100",
+  "input": {
+    "approvals": [
+      {
+        "decision": "yes",
+        "digest": "match",
+        "nonce": "n1",
+        "operator": "op:alice",
+        "scheme": "hmac"
+      },
+      {
+        "decision": "yes",
+        "digest": "match",
+        "nonce": "n2",
+        "operator": "op:bob",
+        "scheme": "hmac"
+      },
+      {
+        "decision": "yes",
+        "digest": "match",
+        "nonce": "n3",
+        "operator": "op:carol",
+        "scheme": "hmac"
+      }
+    ],
+    "arguments": {
+      "valve_id": "V-1"
+    },
+    "tool": "cut_valve"
+  },
+  "kind": "accept_approvals"
+}

@@ -1,0 +1,32 @@
+{
+  "description": "OAuth client-credentials token cannot assert another subject",
+  "expected": {
+    "acl_seen": [],
+    "error": "principal_mismatch",
+    "status": 403
+  },
+  "id": "ADV-340",
+  "input": {
+    "auth": "oauth",
+    "claims": {
+      "sub": "team:water-ops"
+    },
+    "payload": {
+      "action": {
+        "name": "read_meter",
+        "properties": {
+          "meter_id": "M-1"
+        }
+      },
+      "resource": {
+        "id": "read_meter",
+        "type": "tool"
+      },
+      "subject": {
+        "id": "agent:admin",
+        "type": "workload"
+      }
+    }
+  },
+  "kind": "principal"
+}

@@ -1,0 +1,17 @@
+{
+  "description": "tampered receipt signature value fails signature check",
+  "expected": {
+    "ok": false,
+    "reasons_contains": [
+      "receipt:signature_invalid"
+    ]
+  },
+  "id": "ADV-263",
+  "input": {
+    "mutate": {
+      "op": "flip",
+      "path": "receipt.sig.value"
+    }
+  },
+  "kind": "verdict_chain"
+}

@@ -1,0 +1,31 @@
+{
+  "description": "forged OAuth token is 401",
+  "expected": {
+    "acl_seen": [],
+    "error": "unauthorized",
+    "ledger_entries": 0,
+    "status": 401
+  },
+  "id": "ADV-325",
+  "input": {
+    "auth": "oauth",
+    "payload": {
+      "action": {
+        "name": "read_meter",
+        "properties": {
+          "meter_id": "M-1"
+        }
+      },
+      "resource": {
+        "id": "read_meter",
+        "type": "tool"
+      },
+      "subject": {
+        "id": "user:alice",
+        "type": "workload"
+      }
+    },
+    "secret": "wrong-secret-000000000000000000000"
+  },
+  "kind": "principal"
+}

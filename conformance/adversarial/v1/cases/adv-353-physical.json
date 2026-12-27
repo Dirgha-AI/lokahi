@@ -1,0 +1,16 @@
+{
+  "description": "negative contact force is refused by the engine",
+  "expected": {
+    "allowed": false,
+    "reasons_contains": [
+      "physical_value_invalid:contact_force_n"
+    ]
+  },
+  "id": "ADV-353",
+  "input": {
+    "physical_params": {
+      "contact_force_n": -1.0
+    }
+  },
+  "kind": "physical"
+}

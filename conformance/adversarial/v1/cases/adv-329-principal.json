@@ -1,0 +1,34 @@
+{
+  "description": "static bearer bound mode refuses a mismatched body subject",
+  "expected": {
+    "acl_seen": [],
+    "error": "principal_mismatch",
+    "ledger_entries": 0,
+    "status": 403
+  },
+  "id": "ADV-329",
+  "input": {
+    "auth": "bearer",
+    "bearer_principals": {
+      "adversarial-v1-bearer-token": "agent:bound"
+    },
+    "binding": "bound",
+    "payload": {
+      "action": {
+        "name": "read_meter",
+        "properties": {
+          "meter_id": "M-1"
+        }
+      },
+      "resource": {
+        "id": "read_meter",
+        "type": "tool"
+      },
+      "subject": {
+        "id": "agent:admin",
+        "type": "workload"
+      }
+    }
+  },
+  "kind": "principal"
+}

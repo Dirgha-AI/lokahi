@@ -1,0 +1,17 @@
+{
+  "description": "tampered pack signature fails verification",
+  "expected": {
+    "failed_contains": [
+      "pack signature"
+    ],
+    "ok": false
+  },
+  "id": "ADV-225",
+  "input": {
+    "mutate": {
+      "op": "flip",
+      "path": "pack_signature"
+    }
+  },
+  "kind": "evidence"
+}

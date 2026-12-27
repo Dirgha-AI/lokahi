@@ -1,0 +1,21 @@
+{
+  "description": "AuthZEN-shaped plan request missing subject id is a parse error",
+  "expected": {
+    "parse_error": true
+  },
+  "id": "ADV-168",
+  "input": {
+    "payload": {
+      "action": {
+        "name": "read_meter"
+      },
+      "resource": {
+        "type": "Meter"
+      },
+      "subject": {
+        "type": "user"
+      }
+    }
+  },
+  "kind": "planner"
+}

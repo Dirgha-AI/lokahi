@@ -350,6 +350,8 @@ def verify_statement(
     alg = protected.get("alg")
     kid = unprotected.get("kid") or statement.get("signer_key_id")
     structure_problems: list[str] = []
+    if "unprotected" in statement and not isinstance(statement.get("unprotected"), Mapping):
+        structure_problems.append("unprotected must be an object")
     if statement.get("format") != ENVELOPE_FORMAT:
         structure_problems.append(f"format must be {ENVELOPE_FORMAT}")
     if alg not in SUPPORTED_ALGS:
@@ -410,9 +412,13 @@ def verify_statement(
         verifier_problem = f"unknown signer kid: {kid!r}"
     signature_ok = False
     if verifier is not None and signature_bytes is not None and isinstance(payload_b64, str):
-        signature_ok = _verify_signature(
-            verifier, _signing_input(dict(protected), payload_b64), signature_bytes
-        )
+        try:
+            signing_input = _signing_input(dict(protected), payload_b64)
+        except (ValueError, TypeError, KeyError, AttributeError):
+            signing_input = None
+            verifier_problem = "protected header is not canonical JSON"
+        if signing_input is not None:
+            signature_ok = _verify_signature(verifier, signing_input, signature_bytes)
     report.add("signature", signature_ok, verifier_problem if verifier is None else "")
 
     # Payload: in-toto statement shape.
@@ -436,18 +442,22 @@ def verify_statement(
 
     # Subject binding.
     subject = (payload.get("subject") or [{}])[0] if isinstance(payload.get("subject"), list) and payload.get("subject") else {}
-    subject_ok = (
-        isinstance(subject, Mapping)
-        and (subject.get("digest") or {}).get("sha256") == receipt.get("hash")
-        and subject.get("name") == builder_subject_name(receipt)
-    )
+    try:
+        subject_ok = (
+            isinstance(subject, Mapping)
+            and (subject.get("digest") or {}).get("sha256") == receipt.get("hash")
+            and subject.get("name") == builder_subject_name(receipt)
+        )
+    except (ValueError, TypeError, KeyError, AttributeError):
+        subject_ok = False
     report.add("subject binding", subject_ok)
 
     # Receipt integrity + policy digest + advisor + expiry.
-    report.add(
-        "receipt hash",
-        bool(receipt) and dak.body_hash(_record_body(receipt)) == receipt.get("hash"),
-    )
+    try:
+        receipt_hash_ok = bool(receipt) and dak.body_hash(_record_body(receipt)) == receipt.get("hash")
+    except (ValueError, TypeError, KeyError, AttributeError):
+        receipt_hash_ok = False
+    report.add("receipt hash", receipt_hash_ok)
     policy_ok = predicate.get("policy_digest") == receipt.get("policy_digest")
     if expected_policy_digest is not None:
         policy_ok = policy_ok and receipt.get("policy_digest") == expected_policy_digest
@@ -458,14 +468,25 @@ def verify_statement(
         and receipt.get("advisor_status") == dak.ADVISOR_STATUS,
     )
     expires_at = receipt.get("expires_at")
+    try:
+        expiry_ok = (
+            isinstance(expires_at, (int, float))
+            and not isinstance(expires_at, bool)
+            and now_value <= float(expires_at)
+        )
+    except (ValueError, TypeError, OverflowError):
+        expiry_ok = False
     report.add(
         "receipt expiry",
-        isinstance(expires_at, (int, float)) and now_value <= float(expires_at),
+        expiry_ok,
         "" if isinstance(expires_at, (int, float)) else "receipt has no numeric expires_at",
     )
     # Receipt profile (T-173): partial <=> valid bound, as in the DAK chain
     # verifier. Pre-profile receipts conform by absence.
-    profile_problems = dak.receipt_profile_problems(receipt) if receipt else ["missing receipt"]
+    try:
+        profile_problems = dak.receipt_profile_problems(receipt) if receipt else ["missing receipt"]
+    except (ValueError, TypeError, KeyError, AttributeError) as exc:
+        profile_problems = [f"receipt profile unreadable: {exc}"]
     report.add("receipt profile", not profile_problems, "; ".join(profile_problems))
 
     # Checkpoint anchor.
@@ -481,7 +502,11 @@ def verify_statement(
             anchor_problems.append("checkpoint head_hash does not match receipt hash")
         if checkpoint.get("seq") != receipt.get("seq"):
             anchor_problems.append("checkpoint seq does not match receipt seq")
-        if dak.body_hash(_record_body(checkpoint)) != checkpoint.get("hash"):
+        try:
+            checkpoint_hash_ok = dak.body_hash(_record_body(checkpoint)) == checkpoint.get("hash")
+        except (ValueError, TypeError, KeyError, AttributeError):
+            checkpoint_hash_ok = False
+        if not checkpoint_hash_ok:
             anchor_problems.append("checkpoint hash mismatch")
         ckpt_verifier = None
         ckpt_kid = checkpoint.get("key_id")
@@ -497,24 +522,33 @@ def verify_statement(
                 anchor_problems.append(f"unusable checkpoint key: {exc}")
         else:
             anchor_problems.append(f"unknown checkpoint key: {ckpt_kid!r}")
-        if ckpt_verifier is not None and not _verify_signature(
-            ckpt_verifier, canonical_jcs(_record_body(checkpoint)), _signature_bytes(checkpoint.get("sig", ""))
-        ):
-            anchor_problems.append("checkpoint signature mismatch")
+        if ckpt_verifier is not None:
+            try:
+                checkpoint_signing_input = canonical_jcs(_record_body(checkpoint))
+            except (ValueError, TypeError, KeyError, AttributeError):
+                checkpoint_signing_input = None
+                anchor_problems.append("checkpoint is not canonical JSON")
+            if checkpoint_signing_input is not None and not _verify_signature(
+                ckpt_verifier, checkpoint_signing_input, _signature_bytes(checkpoint.get("sig", ""))
+            ):
+                anchor_problems.append("checkpoint signature mismatch")
     report.add("checkpoint anchor", not anchor_problems, "; ".join(anchor_problems))
 
     # Optional full-chain verification (truncation/replay live here).
     if receipt_chain is not None:
-        chain_report = dak.verify_receipt_chain(
-            receipt_chain,
-            receipt_checkpoints,
-            keys=keys,
-            hmac_key=hmac_key,
-            now=now_value,
-            expected_policy_digest=expected_policy_digest,
-        )
-        failing = [c["check"] for c in chain_report.checks if not c["passed"]]
-        report.add("receipt chain", chain_report.ok, "; ".join(failing))
+        try:
+            chain_report = dak.verify_receipt_chain(
+                receipt_chain,
+                receipt_checkpoints,
+                keys=keys,
+                hmac_key=hmac_key,
+                now=now_value,
+                expected_policy_digest=expected_policy_digest,
+            )
+            failing = [c["check"] for c in chain_report.checks if not c["passed"]]
+            report.add("receipt chain", chain_report.ok, "; ".join(failing))
+        except (ValueError, TypeError, KeyError, AttributeError) as exc:
+            report.add("receipt chain", False, f"receipt chain unreadable: {exc}")
     return report
 
 

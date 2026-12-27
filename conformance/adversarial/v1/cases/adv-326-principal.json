@@ -1,0 +1,32 @@
+{
+  "description": "expired OAuth token is 401",
+  "expected": {
+    "acl_seen": [],
+    "error": "unauthorized",
+    "status": 401
+  },
+  "id": "ADV-326",
+  "input": {
+    "auth": "oauth",
+    "claims": {
+      "exp": 1
+    },
+    "payload": {
+      "action": {
+        "name": "read_meter",
+        "properties": {
+          "meter_id": "M-1"
+        }
+      },
+      "resource": {
+        "id": "read_meter",
+        "type": "tool"
+      },
+      "subject": {
+        "id": "user:alice",
+        "type": "workload"
+      }
+    }
+  },
+  "kind": "principal"
+}

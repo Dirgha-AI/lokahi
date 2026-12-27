@@ -1,0 +1,18 @@
+{
+  "description": "replaced entry breaks the chain",
+  "expected": {
+    "bad_index": 0,
+    "valid": false
+  },
+  "id": "ADV-289",
+  "input": {
+    "mutate": {
+      "op": "set",
+      "path": "0",
+      "value": {
+        "seq": 0
+      }
+    }
+  },
+  "kind": "ledger"
+}

@@ -1,0 +1,17 @@
+{
+  "description": "JCS canonical refuses Infinity",
+  "expected": {
+    "error": true,
+    "error_contains": "RFC 8785 forbids NaN and Infinity"
+  },
+  "id": "ADV-205",
+  "input": {
+    "jcs": true,
+    "value": {
+      "v": {
+        "$special": "inf"
+      }
+    }
+  },
+  "kind": "canonical"
+}

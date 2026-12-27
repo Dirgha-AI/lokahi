@@ -1,0 +1,16 @@
+{
+  "description": "tampered prev link breaks the chain at the next entry",
+  "expected": {
+    "bad_index": 1,
+    "valid": false
+  },
+  "id": "ADV-283",
+  "input": {
+    "mutate": {
+      "op": "set",
+      "path": "1.prev",
+      "value": "0000000000000000000000000000000000000000000000000000000000000000"
+    }
+  },
+  "kind": "ledger"
+}

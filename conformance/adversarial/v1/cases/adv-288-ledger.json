@@ -1,0 +1,15 @@
+{
+  "description": "tampered timestamp breaks the chain",
+  "expected": {
+    "bad_index": 0,
+    "valid": false
+  },
+  "id": "ADV-288",
+  "input": {
+    "mutate": {
+      "op": "flip",
+      "path": "0.ts"
+    }
+  },
+  "kind": "ledger"
+}

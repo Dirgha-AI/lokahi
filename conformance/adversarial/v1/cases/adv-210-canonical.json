@@ -1,0 +1,16 @@
+{
+  "description": "canonical refuses a lone surrogate",
+  "expected": {
+    "error": true,
+    "error_contains": "surrogates not allowed"
+  },
+  "id": "ADV-210",
+  "input": {
+    "value": {
+      "v": {
+        "$special": "lone_surrogate"
+      }
+    }
+  },
+  "kind": "canonical"
+}

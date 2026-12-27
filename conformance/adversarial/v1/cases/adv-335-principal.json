@@ -1,0 +1,31 @@
+{
+  "description": "static bearer auto mode defaults to pep mode",
+  "expected": {
+    "consumer": "agent:admin",
+    "decision": true,
+    "pep": "bearer:f3bf2ddc430446a5",
+    "status": 200
+  },
+  "id": "ADV-335",
+  "input": {
+    "auth": "bearer",
+    "binding": "auto",
+    "payload": {
+      "action": {
+        "name": "read_meter",
+        "properties": {
+          "meter_id": "M-1"
+        }
+      },
+      "resource": {
+        "id": "read_meter",
+        "type": "tool"
+      },
+      "subject": {
+        "id": "agent:admin",
+        "type": "workload"
+      }
+    }
+  },
+  "kind": "principal"
+}

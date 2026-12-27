@@ -1,0 +1,17 @@
+{
+  "description": "deleted protected header fails envelope structure",
+  "expected": {
+    "failed_contains": [
+      "envelope structure"
+    ],
+    "ok": false
+  },
+  "id": "ADV-246",
+  "input": {
+    "mutate": {
+      "op": "delete",
+      "path": "protected"
+    }
+  },
+  "kind": "scitt"
+}

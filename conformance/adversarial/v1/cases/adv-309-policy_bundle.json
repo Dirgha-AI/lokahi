@@ -1,0 +1,16 @@
+{
+  "description": "wrong format fails format validation",
+  "expected": {
+    "error_contains": "PolicyBundleFormatError",
+    "valid": false
+  },
+  "id": "ADV-309",
+  "input": {
+    "mutate": {
+      "op": "set",
+      "path": "format",
+      "value": "bogus"
+    }
+  },
+  "kind": "policy_bundle"
+}

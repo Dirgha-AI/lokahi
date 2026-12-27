@@ -1,0 +1,49 @@
+{
+  "description": "expired approval does not count and is named",
+  "expected": {
+    "allowed": false,
+    "reasons_contains": [
+      "approval_expired"
+    ],
+    "verdict": "escalate"
+  },
+  "id": "ADV-041",
+  "input": {
+    "approvals": [
+      {
+        "decision": "yes",
+        "digest": "match",
+        "expires_in": -10,
+        "nonce": "n1",
+        "operator": "op:alice",
+        "scheme": "hmac"
+      },
+      {
+        "decision": "yes",
+        "digest": "match",
+        "nonce": "n2",
+        "operator": "op:bob",
+        "scheme": "hmac"
+      },
+      {
+        "decision": "yes",
+        "digest": "match",
+        "nonce": "n3",
+        "operator": "op:carol",
+        "scheme": "hmac"
+      }
+    ],
+    "message": {
+      "id": 1,
+      "jsonrpc": "2.0",
+      "method": "tools/call",
+      "params": {
+        "arguments": {
+          "valve_id": "V-1"
+        },
+        "name": "cut_valve"
+      }
+    }
+  },
+  "kind": "gateway"
+}

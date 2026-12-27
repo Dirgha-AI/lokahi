@@ -1,0 +1,16 @@
+{
+  "description": "legacy canonical refuses Infinity",
+  "expected": {
+    "error": true,
+    "error_contains": "Out of range float values"
+  },
+  "id": "ADV-208",
+  "input": {
+    "value": {
+      "v": {
+        "$special": "inf"
+      }
+    }
+  },
+  "kind": "canonical"
+}

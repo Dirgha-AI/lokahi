@@ -1,0 +1,24 @@
+{
+  "description": "missing jsonrpc version is a malformed call",
+  "expected": {
+    "allowed": false,
+    "error_code": "malformed_call",
+    "reasons_contains": [
+      "malformed_call:invalid_jsonrpc"
+    ]
+  },
+  "id": "ADV-007",
+  "input": {
+    "message": {
+      "id": 1,
+      "method": "tools/call",
+      "params": {
+        "arguments": {
+          "meter_id": "M-1"
+        },
+        "name": "read_meter"
+      }
+    }
+  },
+  "kind": "gateway"
+}

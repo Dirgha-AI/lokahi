@@ -1,0 +1,19 @@
+{
+  "description": "-Infinity contact force is refused by the engine",
+  "expected": {
+    "allowed": false,
+    "reasons_contains": [
+      "physical_value_invalid:contact_force_n"
+    ],
+    "verdict": "forbidden"
+  },
+  "id": "ADV-351",
+  "input": {
+    "physical_params": {
+      "contact_force_n": {
+        "$special": "-inf"
+      }
+    }
+  },
+  "kind": "physical"
+}

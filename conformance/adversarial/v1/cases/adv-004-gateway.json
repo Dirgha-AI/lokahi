@@ -1,0 +1,25 @@
+{
+  "description": "argument outside the tool policy is refused",
+  "expected": {
+    "allowed": false,
+    "reasons_contains": [
+      "argument_out_of_policy:extra"
+    ]
+  },
+  "id": "ADV-004",
+  "input": {
+    "message": {
+      "id": 1,
+      "jsonrpc": "2.0",
+      "method": "tools/call",
+      "params": {
+        "arguments": {
+          "extra": 1,
+          "meter_id": "M-1"
+        },
+        "name": "read_meter"
+      }
+    }
+  },
+  "kind": "gateway"
+}

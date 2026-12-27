@@ -1,0 +1,18 @@
+{
+  "description": "tampered receipt payload fails hash and signature",
+  "expected": {
+    "ok": false,
+    "reasons_contains": [
+      "receipt:hash_mismatch",
+      "receipt:signature_invalid"
+    ]
+  },
+  "id": "ADV-264",
+  "input": {
+    "mutate": {
+      "op": "flip",
+      "path": "receipt.payload"
+    }
+  },
+  "kind": "verdict_chain"
+}

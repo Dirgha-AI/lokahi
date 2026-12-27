@@ -1,0 +1,14 @@
+{
+  "description": "canonical emits UTF-8 for non-ASCII text",
+  "expected": {
+    "error": false,
+    "output": "{\"v\":\"caf\u00e9\"}"
+  },
+  "id": "ADV-211",
+  "input": {
+    "value": {
+      "v": "caf\u00e9"
+    }
+  },
+  "kind": "canonical"
+}

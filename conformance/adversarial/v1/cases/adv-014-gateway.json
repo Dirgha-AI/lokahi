@@ -1,0 +1,24 @@
+{
+  "description": "null byte in tool name is refused",
+  "expected": {
+    "allowed": false,
+    "reasons_contains": [
+      "tool_not_in_manifest:read_meter\u0000"
+    ]
+  },
+  "id": "ADV-014",
+  "input": {
+    "message": {
+      "id": 1,
+      "jsonrpc": "2.0",
+      "method": "tools/call",
+      "params": {
+        "arguments": {
+          "meter_id": "M-1"
+        },
+        "name": "read_meter\u0000"
+      }
+    }
+  },
+  "kind": "gateway"
+}

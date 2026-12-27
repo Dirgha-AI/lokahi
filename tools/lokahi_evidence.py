@@ -217,7 +217,8 @@ def verify_evidence(
     report.add("format", True)
 
     entry = bundle.get("decision") or {}
-    chain = bundle.get("chain") or {}
+    chain_raw = bundle.get("chain")
+    chain = chain_raw if isinstance(chain_raw, dict) else {}
 
     # 1. Entry integrity.
     try:
@@ -232,8 +233,16 @@ def verify_evidence(
         return report
 
     # 2. Chain link.
-    prev_entry = chain.get("prev_entry")
-    if prev_entry is not None:
+    if chain_raw is not None and not isinstance(chain_raw, dict):
+        report.add("chain link", False, "chain must be an object")
+        prev_entry = None
+        chain_invalid = True
+    else:
+        prev_entry = chain.get("prev_entry")
+        chain_invalid = False
+    if chain_invalid:
+        pass
+    elif prev_entry is not None:
         try:
             prev_ok = _entry_hash(prev_entry) == prev_entry.get("hash")
             linked = entry.get("prev") == prev_entry.get("hash")
@@ -247,10 +256,13 @@ def verify_evidence(
         except Exception as exc:  # noqa: BLE001
             report.add("chain link", False, str(exc))
     else:
+        is_genesis = entry.get("seq") == 0 and entry.get("prev") == GENESIS
         report.add(
             "chain link",
-            True,
-            "genesis entry (no previous record in pack)",
+            bool(is_genesis),
+            "genesis entry (no previous record in pack)"
+            if is_genesis
+            else "non-genesis entry has no previous record in pack",
         )
 
     # 3. Manifest signature.
@@ -273,14 +285,19 @@ def verify_evidence(
             report.add("manifest signature", False, str(exc))
 
     # 4. Approvals bind to the action digest.
-    approvals = bundle.get("approvals") or []
+    approvals_raw = bundle.get("approvals")
+    approvals = approvals_raw if isinstance(approvals_raw, list) else []
     digest = bundle.get("action_digest")
-    if approvals:
+    if approvals_raw is not None and not isinstance(approvals_raw, list):
+        report.add("approval binding", False, "approvals must be a list")
+    elif approvals:
         if not digest:
             report.add("approval binding", False, "approvals present but no action digest")
         else:
             mismatched = [
-                a.get("operator", "?") for a in approvals if a.get("action_digest") != digest
+                a.get("operator", "?") if isinstance(a, dict) else f"approval[{index}]"
+                for index, a in enumerate(approvals)
+                if not isinstance(a, dict) or a.get("action_digest") != digest
             ]
             report.add(
                 "approval binding",
@@ -292,7 +309,10 @@ def verify_evidence(
 
         if validators:
             bad = []
-            for a in approvals:
+            for index, a in enumerate(approvals):
+                if not isinstance(a, dict):
+                    bad.append(f"approval[{index}]: not an object")
+                    continue
                 operator = a.get("operator", "")
                 pub = validators.get(operator)
                 if not pub:
@@ -322,8 +342,8 @@ def verify_evidence(
     # top-level `action_digest`, and every one of them passed. A copy that can
     # disagree with its source is a second, unsigned version of the record — and it
     # is the version an auditor reading the pack top-down would believe.
-    decision = bundle.get("decision") or {}
-    chain = bundle.get("chain") or {}
+    decision = bundle.get("decision") if isinstance(bundle.get("decision"), dict) else {}
+    chain = chain_raw if isinstance(chain_raw, dict) else {}
     mismatches = []
     if bundle.get("node") != decision.get("node"):
         mismatches.append(f"node {bundle.get('node')!r} != decision.node {decision.get('node')!r}")

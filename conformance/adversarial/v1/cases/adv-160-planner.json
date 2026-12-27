@@ -1,0 +1,25 @@
+{
+  "description": "AuthZEN-shaped plan request parses",
+  "expected": {
+    "action": "Action::read_meter",
+    "parse_error": false,
+    "resource_type": "Meter",
+    "subject_id": "User::alice"
+  },
+  "id": "ADV-160",
+  "input": {
+    "payload": {
+      "action": {
+        "name": "Action::read_meter"
+      },
+      "resource": {
+        "type": "Meter"
+      },
+      "subject": {
+        "id": "User::alice",
+        "type": "user"
+      }
+    }
+  },
+  "kind": "planner"
+}

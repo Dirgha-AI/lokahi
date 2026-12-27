@@ -1,0 +1,16 @@
+{
+  "description": "tampered bundle id fails the digest",
+  "expected": {
+    "error_contains": "PolicyBundleIntegrityError",
+    "valid": false
+  },
+  "id": "ADV-305",
+  "input": {
+    "mutate": {
+      "op": "set",
+      "path": "bundle_id",
+      "value": "other"
+    }
+  },
+  "kind": "policy_bundle"
+}

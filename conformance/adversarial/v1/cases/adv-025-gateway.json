@@ -1,0 +1,30 @@
+{
+  "description": "waypoint outside workspace bounds is refused",
+  "expected": {
+    "allowed": false,
+    "reasons_contains": [
+      "feature_out_of_manifest:workspace_bounds_exceeded"
+    ]
+  },
+  "id": "ADV-025",
+  "input": {
+    "message": {
+      "id": 1,
+      "jsonrpc": "2.0",
+      "method": "tools/call",
+      "params": {
+        "arguments": {
+          "cartesian_velocity_ms": 0.1,
+          "contact_force_n": 1.0,
+          "waypoint_m": [
+            9.0,
+            0.5,
+            0.5
+          ]
+        },
+        "name": "move_robot"
+      }
+    }
+  },
+  "kind": "gateway"
+}

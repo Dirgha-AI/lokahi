@@ -1,0 +1,33 @@
+{
+  "description": "__proto__ in action properties is refused",
+  "expected": {
+    "decision": false,
+    "parse_error": false,
+    "reasons_contains": [
+      "argument_out_of_policy:__proto__"
+    ]
+  },
+  "id": "ADV-137",
+  "input": {
+    "payload": {
+      "action": {
+        "name": "read_meter",
+        "properties": {
+          "__proto__": {
+            "admin": true
+          },
+          "meter_id": "M-1"
+        }
+      },
+      "resource": {
+        "id": "read_meter",
+        "type": "tool"
+      },
+      "subject": {
+        "id": "agent:ok",
+        "type": "workload"
+      }
+    }
+  },
+  "kind": "authzen"
+}

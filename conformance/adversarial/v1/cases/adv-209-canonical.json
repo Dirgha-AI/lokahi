@@ -1,0 +1,16 @@
+{
+  "description": "legacy canonical keeps -0.0 as documented v1 divergence",
+  "expected": {
+    "error": false,
+    "output": "{\"v\":-0.0}"
+  },
+  "id": "ADV-209",
+  "input": {
+    "value": {
+      "v": {
+        "$special": "neg_zero"
+      }
+    }
+  },
+  "kind": "canonical"
+}

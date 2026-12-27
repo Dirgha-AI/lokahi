@@ -1,0 +1,30 @@
+{
+  "description": "OAuth cross-workspace principal is refused 403",
+  "expected": {
+    "acl_seen": [],
+    "error": "principal_mismatch",
+    "ledger_entries": 0,
+    "status": 403
+  },
+  "id": "ADV-322",
+  "input": {
+    "auth": "oauth",
+    "payload": {
+      "action": {
+        "name": "read_meter",
+        "properties": {
+          "meter_id": "M-1"
+        }
+      },
+      "resource": {
+        "id": "read_meter",
+        "type": "tool"
+      },
+      "subject": {
+        "id": "agent:other-workspace",
+        "type": "workload"
+      }
+    }
+  },
+  "kind": "principal"
+}

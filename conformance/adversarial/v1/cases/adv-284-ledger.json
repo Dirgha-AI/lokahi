@@ -1,0 +1,15 @@
+{
+  "description": "deleted first entry breaks the chain",
+  "expected": {
+    "bad_index": 0,
+    "valid": false
+  },
+  "id": "ADV-284",
+  "input": {
+    "mutate": {
+      "op": "delete",
+      "path": "0"
+    }
+  },
+  "kind": "ledger"
+}

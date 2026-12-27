@@ -1,0 +1,49 @@
+{
+  "description": "approval window timeout with quorum still allows",
+  "expected": {
+    "allowed": true,
+    "reasons_contains": [
+      "quorum_met"
+    ],
+    "verdict": "compliant"
+  },
+  "id": "ADV-055",
+  "input": {
+    "approvals": [
+      {
+        "decision": "yes",
+        "digest": "match",
+        "nonce": "n1",
+        "operator": "op:alice",
+        "scheme": "hmac"
+      },
+      {
+        "decision": "yes",
+        "digest": "match",
+        "nonce": "n2",
+        "operator": "op:bob",
+        "scheme": "hmac"
+      },
+      {
+        "decision": "yes",
+        "digest": "match",
+        "nonce": "n3",
+        "operator": "op:carol",
+        "scheme": "hmac"
+      }
+    ],
+    "message": {
+      "id": 1,
+      "jsonrpc": "2.0",
+      "method": "tools/call",
+      "params": {
+        "arguments": {
+          "valve_id": "V-1"
+        },
+        "name": "cut_valve"
+      }
+    },
+    "now_offset": 1000
+  },
+  "kind": "gateway"
+}

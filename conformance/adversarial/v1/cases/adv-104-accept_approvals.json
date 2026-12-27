@@ -1,0 +1,24 @@
+{
+  "description": "approval signed by the wrong key is rejected",
+  "expected": {
+    "accepted_count": 0
+  },
+  "id": "ADV-104",
+  "input": {
+    "approvals": [
+      {
+        "decision": "yes",
+        "digest": "match",
+        "key": "other",
+        "nonce": "n1",
+        "operator": "op:alice",
+        "scheme": "hmac"
+      }
+    ],
+    "arguments": {
+      "valve_id": "V-1"
+    },
+    "tool": "cut_valve"
+  },
+  "kind": "accept_approvals"
+}

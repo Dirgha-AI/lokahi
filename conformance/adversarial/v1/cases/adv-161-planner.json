@@ -1,0 +1,16 @@
+{
+  "description": "shortcut plan request parses",
+  "expected": {
+    "parse_error": false,
+    "subject_id": "User::alice"
+  },
+  "id": "ADV-161",
+  "input": {
+    "payload": {
+      "action": "Action::read_meter",
+      "principal": "User::alice",
+      "resource_type": "Meter"
+    }
+  },
+  "kind": "planner"
+}

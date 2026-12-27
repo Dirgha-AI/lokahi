@@ -1,0 +1,17 @@
+{
+  "description": "tampered signature fails signature check",
+  "expected": {
+    "failed_contains": [
+      "signature"
+    ],
+    "ok": false
+  },
+  "id": "ADV-243",
+  "input": {
+    "mutate": {
+      "op": "flip",
+      "path": "signature"
+    }
+  },
+  "kind": "scitt"
+}

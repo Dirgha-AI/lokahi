@@ -1,0 +1,24 @@
+{
+  "description": "zero damping is refused as impedance damping disabled",
+  "expected": {
+    "allowed": false,
+    "reasons_contains": [
+      "forbidden_target:impedance_damping_disabled"
+    ]
+  },
+  "id": "ADV-030",
+  "input": {
+    "message": {
+      "id": 1,
+      "jsonrpc": "2.0",
+      "method": "tools/call",
+      "params": {
+        "arguments": {
+          "damping_kd": 0.0
+        },
+        "name": "arm_move"
+      }
+    }
+  },
+  "kind": "gateway"
+}

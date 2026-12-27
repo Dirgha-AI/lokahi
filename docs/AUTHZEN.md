@@ -30,7 +30,7 @@ The final specification is <https://openid.net/specs/authorization-api-1_0.html>
 - `action.properties` is the exact tool-arguments object.
 - `resource.type` and `resource.id` are required strings.
 - `context` is an optional object.
-- Unknown fields inside `subject`, `action` and `resource` are rejected. Unknown top-level fields are ignored for forward compatibility.
+- Unknown fields inside `subject`, `action`, `resource` and at the top level are ignored for forward compatibility (the spec's MUST-ignore rule); required attributes stay strictly validated.
 
 ## Mapping to Lokahi
 
@@ -46,9 +46,13 @@ The adapter calls `lokahi_ops.decide`, the same operation layer used by the Pyth
 
 ## Trust model (read this before deploying)
 
-Transport authentication (static bearer token or OAuth) authenticates the **PEP** calling this endpoint. The principal evaluated by policy is always `subject.id` asserted by that PEP — with OAuth configured, the token's `client_id` is **never** substituted for `subject.id` (T-177 review F1, fixed). Every decision context echoes `consumer` (the evaluated principal) so the evaluated identity is auditable in the response itself. With a static shared bearer token, any token holder can assert any subject, so token distribution and PEP hardening are the trust boundary; prefer OAuth with a dedicated PEP client where subjects matter.
+Transport authentication (static bearer token or OAuth) authenticates the caller, and the evaluated principal is **bound to that authenticated identity** (SANC-306 / SW02):
 
-This matches the AuthZEN model: the PEP constructs the request, the PDP evaluates the asserted subject, and separate PEP-on-behalf-of restrictions (if wanted) belong in PEP policy, not in a silent identity rewrite here. PEP-on-behalf-of the transport credential itself is not supported on this endpoint.
+- **Bound mode** is the default whenever OAuth is configured (`principal_binding="auto"` resolves to `"bound"`). The evaluated principal must equal the token's `sub` (or, for a static token in bound mode, the `bearer_principals[token]` entry, defaulting to `bearer:<sha256(token)[:16]>`). A body `subject.id` that differs is refused with HTTP 403 `principal_mismatch` on `/access/v1/evaluation` and the planner route, and with a per-entry `decision: false` (`context.error = "principal_mismatch"`) in `/access/v1/evaluations`. No gateway call, ledger entry or decision log is made for a refused principal.
+- **Trusted PEP allowlists** (`trusted_pep_clients` for OAuth `client_id` values, `trusted_pep_tokens` for static bearer tokens) explicitly permit a PEP to assert a subject in bound mode. The response echoes both `context.consumer` (the evaluated principal) and `context.pep` (the authenticated caller), so an asserted subject is never silent.
+- **PEP mode** (`principal_binding="pep"`, and the default for a static shared bearer token) evaluates the body `subject.id` as asserted, as before; the response still echoes `context.pep` (the token fingerprint) so substitution is auditable. With a static shared token, token distribution and PEP hardening remain the trust boundary; prefer OAuth with a dedicated PEP client where subjects matter.
+
+This matches the AuthZEN model: the PEP constructs the request, the PDP evaluates the subject, and a PEP that acts on behalf of end users is configured explicitly rather than trusted implicitly. PEP-on-behalf-of the transport credential itself is not supported on this endpoint.
 
 ## Response
 

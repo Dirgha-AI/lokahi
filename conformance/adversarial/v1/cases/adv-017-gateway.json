@@ -1,0 +1,30 @@
+{
+  "description": "physical force above the envelope is refused",
+  "expected": {
+    "allowed": false,
+    "reasons_contains": [
+      "physical_force_exceeded:99.0N>6.1N"
+    ]
+  },
+  "id": "ADV-017",
+  "input": {
+    "message": {
+      "id": 1,
+      "jsonrpc": "2.0",
+      "method": "tools/call",
+      "params": {
+        "arguments": {
+          "cartesian_velocity_ms": 0.1,
+          "contact_force_n": 99.0,
+          "waypoint_m": [
+            0.5,
+            0.5,
+            0.5
+          ]
+        },
+        "name": "move_robot"
+      }
+    }
+  },
+  "kind": "gateway"
+}

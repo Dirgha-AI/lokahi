@@ -1,0 +1,51 @@
+{
+  "description": "batch of one denied and one allowed evaluation",
+  "expected": {
+    "decisions": [
+      false,
+      true
+    ],
+    "evaluation_count": 2,
+    "parse_error": false
+  },
+  "id": "ADV-151",
+  "input": {
+    "payload": {
+      "evaluations": [
+        {
+          "action": {
+            "name": "read_meter",
+            "properties": {
+              "meter_id": "M-1"
+            }
+          },
+          "resource": {
+            "id": "read_meter",
+            "type": "tool"
+          },
+          "subject": {
+            "id": "agent:denied",
+            "type": "workload"
+          }
+        },
+        {
+          "action": {
+            "name": "read_meter",
+            "properties": {
+              "meter_id": "M-1"
+            }
+          },
+          "resource": {
+            "id": "read_meter",
+            "type": "tool"
+          },
+          "subject": {
+            "id": "agent:ok",
+            "type": "workload"
+          }
+        }
+      ]
+    }
+  },
+  "kind": "authzen_batch"
+}

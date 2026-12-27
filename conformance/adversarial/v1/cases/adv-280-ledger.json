@@ -1,0 +1,9 @@
+{
+  "description": "untampered ledger verifies",
+  "expected": {
+    "valid": true
+  },
+  "id": "ADV-280",
+  "input": {},
+  "kind": "ledger"
+}

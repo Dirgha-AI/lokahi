@@ -1,0 +1,34 @@
+{
+  "description": "static bearer bound mode trusted PEP reaches the ACL deny",
+  "expected": {
+    "consumer": "agent:denied",
+    "decision": false,
+    "pep": "bearer:f3bf2ddc430446a5",
+    "status": 200
+  },
+  "id": "ADV-338",
+  "input": {
+    "auth": "bearer",
+    "binding": "bound",
+    "payload": {
+      "action": {
+        "name": "read_meter",
+        "properties": {
+          "meter_id": "M-1"
+        }
+      },
+      "resource": {
+        "id": "read_meter",
+        "type": "tool"
+      },
+      "subject": {
+        "id": "agent:denied",
+        "type": "workload"
+      }
+    },
+    "trusted_pep_tokens": [
+      "adversarial-v1-bearer-token"
+    ]
+  },
+  "kind": "principal"
+}

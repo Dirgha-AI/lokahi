@@ -1,0 +1,43 @@
+{
+  "description": "expired threshold approval does not count",
+  "expected": {
+    "allowed": false,
+    "reasons_contains": [
+      "approval_expired"
+    ],
+    "verdict": "escalate"
+  },
+  "id": "ADV-072",
+  "input": {
+    "approvals": [
+      {
+        "decision": "yes",
+        "digest": "match",
+        "expires_in": -10,
+        "nonce": "n1",
+        "operator": "op:alice",
+        "scheme": "ed25519"
+      },
+      {
+        "decision": "yes",
+        "digest": "match",
+        "nonce": "n2",
+        "operator": "op:bob",
+        "scheme": "ed25519"
+      }
+    ],
+    "manifest_variant": "consent",
+    "message": {
+      "id": 1,
+      "jsonrpc": "2.0",
+      "method": "tools/call",
+      "params": {
+        "arguments": {
+          "valve_id": "V-1"
+        },
+        "name": "cut_valve"
+      }
+    }
+  },
+  "kind": "gateway"
+}

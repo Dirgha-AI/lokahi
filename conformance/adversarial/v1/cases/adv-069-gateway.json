@@ -1,0 +1,33 @@
+{
+  "description": "one yes is below the 2-of-3 threshold",
+  "expected": {
+    "allowed": false,
+    "approval_status": "pending",
+    "verdict": "escalate"
+  },
+  "id": "ADV-069",
+  "input": {
+    "approvals": [
+      {
+        "decision": "yes",
+        "digest": "match",
+        "nonce": "n1",
+        "operator": "op:alice",
+        "scheme": "ed25519"
+      }
+    ],
+    "manifest_variant": "consent",
+    "message": {
+      "id": 1,
+      "jsonrpc": "2.0",
+      "method": "tools/call",
+      "params": {
+        "arguments": {
+          "valve_id": "V-1"
+        },
+        "name": "cut_valve"
+      }
+    }
+  },
+  "kind": "gateway"
+}

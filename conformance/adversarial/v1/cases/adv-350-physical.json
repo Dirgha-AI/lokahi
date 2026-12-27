@@ -1,0 +1,19 @@
+{
+  "description": "NaN contact force is refused by the engine",
+  "expected": {
+    "allowed": false,
+    "reasons_contains": [
+      "physical_value_invalid:contact_force_n"
+    ],
+    "verdict": "forbidden"
+  },
+  "id": "ADV-350",
+  "input": {
+    "physical_params": {
+      "contact_force_n": {
+        "$special": "nan"
+      }
+    }
+  },
+  "kind": "physical"
+}

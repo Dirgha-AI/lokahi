@@ -1,0 +1,29 @@
+{
+  "description": "NaN torque element is refused as non-JSON",
+  "expected": {
+    "allowed": false,
+    "reasons_contains": [
+      "malformed_arguments:non_json_value"
+    ]
+  },
+  "id": "ADV-028",
+  "input": {
+    "message": {
+      "id": 1,
+      "jsonrpc": "2.0",
+      "method": "tools/call",
+      "params": {
+        "arguments": {
+          "joint_torque_nm": [
+            1.0,
+            {
+              "$special": "nan"
+            }
+          ]
+        },
+        "name": "arm_move"
+      }
+    }
+  },
+  "kind": "gateway"
+}

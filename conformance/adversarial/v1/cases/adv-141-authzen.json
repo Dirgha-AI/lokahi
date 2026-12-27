@@ -1,0 +1,28 @@
+{
+  "description": "subject id whitespace is stripped before the ACL",
+  "expected": {
+    "consumer": "agent:ok",
+    "decision": true,
+    "parse_error": false
+  },
+  "id": "ADV-141",
+  "input": {
+    "payload": {
+      "action": {
+        "name": "read_meter",
+        "properties": {
+          "meter_id": "M-1"
+        }
+      },
+      "resource": {
+        "id": "read_meter",
+        "type": "tool"
+      },
+      "subject": {
+        "id": "  agent:ok  ",
+        "type": "workload"
+      }
+    }
+  },
+  "kind": "authzen"
+}

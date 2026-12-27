@@ -1,0 +1,21 @@
+{
+  "description": "NaN torque element is refused by the engine",
+  "expected": {
+    "allowed": false,
+    "reasons_contains": [
+      "physical_value_invalid:joint_torque_nm"
+    ]
+  },
+  "id": "ADV-360",
+  "input": {
+    "physical_params": {
+      "joint_torque_nm": [
+        1.0,
+        {
+          "$special": "nan"
+        }
+      ]
+    }
+  },
+  "kind": "physical"
+}

@@ -1,0 +1,40 @@
+{
+  "description": "threshold approval signed by the wrong key does not count",
+  "expected": {
+    "allowed": false,
+    "verdict": "escalate"
+  },
+  "id": "ADV-074",
+  "input": {
+    "approvals": [
+      {
+        "decision": "yes",
+        "digest": "match",
+        "key": "other",
+        "nonce": "n1",
+        "operator": "op:alice",
+        "scheme": "ed25519"
+      },
+      {
+        "decision": "yes",
+        "digest": "match",
+        "nonce": "n2",
+        "operator": "op:bob",
+        "scheme": "ed25519"
+      }
+    ],
+    "manifest_variant": "consent",
+    "message": {
+      "id": 1,
+      "jsonrpc": "2.0",
+      "method": "tools/call",
+      "params": {
+        "arguments": {
+          "valve_id": "V-1"
+        },
+        "name": "cut_valve"
+      }
+    }
+  },
+  "kind": "gateway"
+}

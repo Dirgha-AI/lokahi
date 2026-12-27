@@ -1,0 +1,33 @@
+{
+  "description": "OAuth client-credentials token binds to its own subject",
+  "expected": {
+    "consumer": "team:water-ops",
+    "decision": true,
+    "pep": "team:water-ops",
+    "status": 200
+  },
+  "id": "ADV-339",
+  "input": {
+    "auth": "oauth",
+    "claims": {
+      "sub": "team:water-ops"
+    },
+    "payload": {
+      "action": {
+        "name": "read_meter",
+        "properties": {
+          "meter_id": "M-1"
+        }
+      },
+      "resource": {
+        "id": "read_meter",
+        "type": "tool"
+      },
+      "subject": {
+        "id": "team:water-ops",
+        "type": "workload"
+      }
+    }
+  },
+  "kind": "principal"
+}

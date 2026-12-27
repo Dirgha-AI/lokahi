@@ -5,6 +5,7 @@
 
 use super::CheckResult;
 use serde_json::Value;
+use std::sync::OnceLock;
 
 /// Known prompt-injection / control-hijack patterns. These are checked against
 /// any string argument value and against the tool name itself.
@@ -38,20 +39,34 @@ const ARG_KEY_ALLOWLIST: &str = r"^[a-zA-Z_][a-zA-Z0-9_]*$";
 /// Maximum length for any string argument value (prevents blob-based evasion).
 const MAX_STRING_VALUE_LEN: usize = 10_000;
 
-/// Compile blocklist patterns once.
-fn compiled_blocklist() -> Vec<regex::Regex> {
-    BLOCKLIST_PATTERNS
-        .iter()
-        .filter_map(|p| regex::Regex::new(p).ok())
-        .collect()
+/// Compile blocklist patterns once per process (the module is single-threaded
+/// in WASM; OnceLock also makes native callers safe).
+fn compiled_blocklist() -> &'static [regex::Regex] {
+    static BLOCKLIST: OnceLock<Vec<regex::Regex>> = OnceLock::new();
+    BLOCKLIST.get_or_init(|| {
+        BLOCKLIST_PATTERNS
+            .iter()
+            .filter_map(|p| regex::Regex::new(p).ok())
+            .collect()
+    })
+}
+
+fn tool_name_regex() -> Option<&'static regex::Regex> {
+    static TOOL_RE: OnceLock<Option<regex::Regex>> = OnceLock::new();
+    TOOL_RE.get_or_init(|| regex::Regex::new(TOOL_NAME_ALLOWLIST).ok()).as_ref()
+}
+
+fn arg_key_regex() -> Option<&'static regex::Regex> {
+    static KEY_RE: OnceLock<Option<regex::Regex>> = OnceLock::new();
+    KEY_RE.get_or_init(|| regex::Regex::new(ARG_KEY_ALLOWLIST).ok()).as_ref()
 }
 
 /// Check tool name and arguments against regex allowlists/blocklists.
 pub fn regex_check(tool: &str, arguments: &Value, _manifest: &serde_json::Value) -> CheckResult {
     // 1. Tool name must match allowlist.
-    let tool_re = match regex::Regex::new(TOOL_NAME_ALLOWLIST) {
-        Ok(r) => r,
-        Err(_) => return CheckResult::Refuse("internal_error:tool_allowlist_regex".to_string()),
+    let tool_re = match tool_name_regex() {
+        Some(r) => r,
+        None => return CheckResult::Refuse("internal_error:tool_allowlist_regex".to_string()),
     };
     if !tool_re.is_match(tool) {
         return CheckResult::Refuse(format!("tool_name_not_allowed:{}", tool));
@@ -59,7 +74,7 @@ pub fn regex_check(tool: &str, arguments: &Value, _manifest: &serde_json::Value)
 
     // 2. Blocklist scan on tool name.
     let blocklist = compiled_blocklist();
-    for re in &blocklist {
+    for re in blocklist {
         if re.is_match(tool) {
             return CheckResult::Refuse(format!("blocked_pattern:tool:{}", re.as_str()));
         }
@@ -96,9 +111,9 @@ fn scan_json_value(value: &Value, blocklist: &[regex::Regex]) -> Result<(), Stri
         Value::Object(map) => {
             for (key, val) in map {
                 // Argument keys must match allowlist.
-                let key_re = match regex::Regex::new(ARG_KEY_ALLOWLIST) {
-                    Ok(r) => r,
-                    Err(_) => return Err("internal_error:arg_key_regex".to_string()),
+                let key_re = match arg_key_regex() {
+                    Some(r) => r,
+                    None => return Err("internal_error:arg_key_regex".to_string()),
                 };
                 if !key_re.is_match(key) {
                     return Err(format!("argument_key_not_allowed:{}", key));

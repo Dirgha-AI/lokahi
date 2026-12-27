@@ -1,0 +1,15 @@
+{
+  "description": "missing resource_type is a parse error",
+  "expected": {
+    "error_contains": "resource_type must be a non-empty string",
+    "parse_error": true
+  },
+  "id": "ADV-165",
+  "input": {
+    "payload": {
+      "action": "read_meter",
+      "principal": "User::alice"
+    }
+  },
+  "kind": "planner"
+}

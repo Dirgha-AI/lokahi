@@ -1,0 +1,17 @@
+{
+  "description": "tampered previous entry hash fails the chain link",
+  "expected": {
+    "failed_contains": [
+      "chain link"
+    ],
+    "ok": false
+  },
+  "id": "ADV-224",
+  "input": {
+    "mutate": {
+      "op": "flip",
+      "path": "chain.prev_entry.hash"
+    }
+  },
+  "kind": "evidence"
+}

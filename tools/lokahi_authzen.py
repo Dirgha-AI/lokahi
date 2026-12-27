@@ -55,13 +55,18 @@ for that evaluation only. A relation denial is FORBIDDEN and never reaches
 the gateway (so no compliant ledger entry is written for it); a relation
 pass still has to survive the gateway decision -- the gate only narrows.
 
-Trust model (explicit, T-177 review F1): the caller is a trusted PEP. Bearer or
-OAuth authentication proves the *PEP's* credentials; ``subject.id`` is the
-principal the PEP asserts and is always the ACL principal evaluated - it is
-never replaced by the transport credential's client id. With a static shared
-bearer token, any token holder can assert any subject, so token distribution
-is the trust boundary. Every decision context echoes ``consumer`` (the
-evaluated principal) so a substitution can never be silent.
+Trust model (SANC-306 / SW02, superseding T-177 F1): transport authentication
+proves the caller's identity, and the evaluated principal is bound to it. In
+bound mode (the default whenever OAuth is configured) the evaluated principal
+must equal the authenticated transport principal -- the OAuth token's ``sub``,
+or a static token's configured principal / fingerprint -- and a body
+``subject.id`` that differs is refused 403 ``principal_mismatch`` before the
+gateway is called. An explicitly configured trusted PEP (``trusted_pep_clients``
+/ ``trusted_pep_tokens``) may still assert a subject; in PEP mode (the default
+for a static shared bearer token) the asserted subject is evaluated as before.
+Every decision context echoes ``consumer`` (the evaluated principal) and, when
+a transport identity exists, ``pep`` (the authenticated caller) so an asserted
+subject is never silent.
 
 Outcome vocabulary (T-164): AuthZEN's top-level ``decision`` is a boolean and
 cannot say *why* access failed. The context therefore also carries
@@ -595,6 +600,7 @@ def decision_response(
     policy_version: Optional[str] = None,
     determining_policies: Any = None,
     relations_evidence: Any = None,
+    pep: Optional[str] = None,
 ) -> dict[str, Any]:
     """Render an AuthZEN Decision, failing closed on every non-compliant path.
 
@@ -642,6 +648,8 @@ def decision_response(
         context["trace"] = dict(result.trace)
     if request_id is not None:
         context["request_id"] = request_id
+    if pep is not None:
+        context["pep"] = pep
     if isinstance(evidence, Mapping):
         context["relations"] = dict(evidence)
     context["xacml"] = xacml

@@ -1,0 +1,17 @@
+{
+  "description": "tampered action digest fails field consistency",
+  "expected": {
+    "failed_contains": [
+      "field consistency"
+    ],
+    "ok": false
+  },
+  "id": "ADV-234",
+  "input": {
+    "mutate": {
+      "op": "flip",
+      "path": "decision.action_digest"
+    }
+  },
+  "kind": "evidence"
+}

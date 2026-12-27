@@ -1,0 +1,27 @@
+{
+  "description": "empty resource id is a parse error",
+  "expected": {
+    "error_contains": "resource.id must be a non-empty string",
+    "parse_error": true
+  },
+  "id": "ADV-132",
+  "input": {
+    "payload": {
+      "action": {
+        "name": "read_meter",
+        "properties": {
+          "meter_id": "M-1"
+        }
+      },
+      "resource": {
+        "id": "",
+        "type": "tool"
+      },
+      "subject": {
+        "id": "agent:ok",
+        "type": "workload"
+      }
+    }
+  },
+  "kind": "authzen"
+}

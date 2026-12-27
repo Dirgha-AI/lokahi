@@ -1,0 +1,17 @@
+{
+  "description": "deleted decision fails verification",
+  "expected": {
+    "failed_contains": [
+      "decision hash"
+    ],
+    "ok": false
+  },
+  "id": "ADV-226",
+  "input": {
+    "mutate": {
+      "op": "delete",
+      "path": "decision"
+    }
+  },
+  "kind": "evidence"
+}

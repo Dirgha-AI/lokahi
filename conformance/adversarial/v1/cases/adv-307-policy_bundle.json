@@ -1,0 +1,16 @@
+{
+  "description": "empty signatures fail format validation",
+  "expected": {
+    "error_contains": "PolicyBundleFormatError",
+    "valid": false
+  },
+  "id": "ADV-307",
+  "input": {
+    "mutate": {
+      "op": "set",
+      "path": "signatures",
+      "value": []
+    }
+  },
+  "kind": "policy_bundle"
+}

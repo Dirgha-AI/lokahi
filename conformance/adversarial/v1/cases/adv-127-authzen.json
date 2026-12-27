@@ -1,0 +1,27 @@
+{
+  "description": "empty subject id is a parse error",
+  "expected": {
+    "error_contains": "subject.id must be a non-empty string",
+    "parse_error": true
+  },
+  "id": "ADV-127",
+  "input": {
+    "payload": {
+      "action": {
+        "name": "read_meter",
+        "properties": {
+          "meter_id": "M-1"
+        }
+      },
+      "resource": {
+        "id": "read_meter",
+        "type": "tool"
+      },
+      "subject": {
+        "id": "",
+        "type": "workload"
+      }
+    }
+  },
+  "kind": "authzen"
+}

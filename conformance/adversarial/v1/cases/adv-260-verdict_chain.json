@@ -1,0 +1,9 @@
+{
+  "description": "untampered verdict chain verifies",
+  "expected": {
+    "ok": true
+  },
+  "id": "ADV-260",
+  "input": {},
+  "kind": "verdict_chain"
+}

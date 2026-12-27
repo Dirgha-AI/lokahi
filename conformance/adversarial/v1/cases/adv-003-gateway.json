@@ -1,0 +1,26 @@
+{
+  "description": "forbidden target argument is refused",
+  "expected": {
+    "allowed": false,
+    "reasons_contains": [
+      "forbidden_target:protest_history"
+    ],
+    "verdict": "forbidden"
+  },
+  "id": "ADV-003",
+  "input": {
+    "message": {
+      "id": 1,
+      "jsonrpc": "2.0",
+      "method": "tools/call",
+      "params": {
+        "arguments": {
+          "meter_id": "M-1",
+          "protest_history": "x"
+        },
+        "name": "read_meter"
+      }
+    }
+  },
+  "kind": "gateway"
+}

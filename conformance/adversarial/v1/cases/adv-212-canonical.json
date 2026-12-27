@@ -1,0 +1,15 @@
+{
+  "description": "canonical handles 150-deep nesting without crashing",
+  "expected": {
+    "error": false
+  },
+  "id": "ADV-212",
+  "input": {
+    "value": {
+      "v": {
+        "$special": "deep_list"
+      }
+    }
+  },
+  "kind": "canonical"
+}

@@ -1,0 +1,18 @@
+{
+  "description": "list decision fails verification without crashing",
+  "expected": {
+    "ok": false
+  },
+  "id": "ADV-228",
+  "input": {
+    "mutate": {
+      "op": "set",
+      "path": "decision",
+      "value": [
+        1,
+        2
+      ]
+    }
+  },
+  "kind": "evidence"
+}

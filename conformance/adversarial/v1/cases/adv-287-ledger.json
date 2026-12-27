@@ -1,0 +1,16 @@
+{
+  "description": "unknown canonical version fails verification",
+  "expected": {
+    "bad_index": 0,
+    "valid": false
+  },
+  "id": "ADV-287",
+  "input": {
+    "mutate": {
+      "op": "set",
+      "path": "0.canon",
+      "value": 99
+    }
+  },
+  "kind": "ledger"
+}

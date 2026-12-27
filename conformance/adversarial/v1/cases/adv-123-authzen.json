@@ -1,0 +1,30 @@
+{
+  "description": "residency violation is forbidden",
+  "expected": {
+    "decision": false,
+    "parse_error": false,
+    "reasons_contains": [
+      "residency_violation:US"
+    ]
+  },
+  "id": "ADV-123",
+  "input": {
+    "payload": {
+      "action": {
+        "name": "send_to_cloud",
+        "properties": {
+          "meter_id": "M-1"
+        }
+      },
+      "resource": {
+        "id": "send_to_cloud",
+        "type": "tool"
+      },
+      "subject": {
+        "id": "agent:ok",
+        "type": "workload"
+      }
+    }
+  },
+  "kind": "authzen"
+}

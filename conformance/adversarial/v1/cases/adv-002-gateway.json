@@ -1,0 +1,24 @@
+{
+  "description": "unknown tool is refused",
+  "expected": {
+    "allowed": false,
+    "error_code": "policy_denied",
+    "reasons_contains": [
+      "tool_not_in_manifest:delete_everything"
+    ],
+    "verdict": "forbidden"
+  },
+  "id": "ADV-002",
+  "input": {
+    "message": {
+      "id": 1,
+      "jsonrpc": "2.0",
+      "method": "tools/call",
+      "params": {
+        "arguments": {},
+        "name": "delete_everything"
+      }
+    }
+  },
+  "kind": "gateway"
+}

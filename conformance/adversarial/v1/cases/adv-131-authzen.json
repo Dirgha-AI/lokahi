@@ -1,0 +1,23 @@
+{
+  "description": "missing resource is a parse error",
+  "expected": {
+    "error_contains": "resource must be an object",
+    "parse_error": true
+  },
+  "id": "ADV-131",
+  "input": {
+    "payload": {
+      "action": {
+        "name": "read_meter",
+        "properties": {
+          "meter_id": "M-1"
+        }
+      },
+      "subject": {
+        "id": "agent:ok",
+        "type": "workload"
+      }
+    }
+  },
+  "kind": "authzen"
+}
