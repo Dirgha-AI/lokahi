@@ -10,6 +10,8 @@ Dirgha Guard is the policy module of Dirgha. Every agent action gets a rule, an 
 
 This repository is the module's source. It installs as `lokahi`, and the same gate ships inside Dirgha as the module `guard`.
 
+**Status:** Apache-2.0. The core rule engine has zero runtime dependencies; the Ed25519 and consent paths need `pip install "lokahi[signatures]"`. Test counts and the commit they were measured at are in the generated [`STATUS.md`](STATUS.md); known limits and fixed defects are in [`BUGS.md`](BUGS.md); releases are in [`CHANGELOG.md`](CHANGELOG.md).
+
 ## What it is
 
 Dirgha Guard sits between an agent and the tools or actuators it invokes. Before an action executes, the gate checks it against a signed JSON manifest, requires human approval on irreversible actions, and appends the decision to a hash-chained log that verifies offline.
