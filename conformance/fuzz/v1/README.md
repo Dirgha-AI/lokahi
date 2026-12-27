@@ -32,8 +32,9 @@ Run from the repository root:
 python conformance/fuzz/v1/fuzzer.py --cases 10000000 --workers 4 --seed 306 --json-out /tmp/fuzz.json
 ```
 
-The campaign run for SANC-306 executed **10,000,000 cases** across 4 workers in
-148.8 s (67,203 cases/s) with **0 findings** after the hardening fixes.
+The final campaign run for SANC-306 executed **10,000,000 cases** across 4
+workers in 139.8 s (71,533 cases/s) with **0 findings** after the hardening
+fixes.
 
 ## Rust/WASM campaign — `wasm_fuzzer/`
 
@@ -48,8 +49,8 @@ cd conformance/fuzz/v1/wasm_fuzzer
 cargo run --release -- --cases 5000000 --threads 4 --seed 306 --json-out /tmp/wasm-fuzz.json
 ```
 
-The campaign run for SANC-306 executed **5,000,000 cases** across 4 threads in
-26.5 s (189,013 cases/s) with **0 findings** after the fixes. The first run
+The final campaign run for SANC-306 executed **5,000,000 cases** across 4
+threads in 21.6 s (231,636 cases/s) with **0 findings** after the fixes. The first run
 found a real panic in `manifest_check` (non-ASCII `expires` string sliced by
 byte index); the fix and its Rust regression test are in
 `tools/wasm_preflight/src/checks/manifest_check.rs`.
