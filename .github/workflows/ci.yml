@@ -101,8 +101,6 @@ jobs:
     name: Witness conformance and determinism
     runs-on: ubuntu-latest
     timeout-minutes: 20
-    env:
-      PYTHONPATH: tools
 
     steps:
     - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
@@ -126,12 +124,18 @@ jobs:
       run: python -m pytest tests/witness -q
 
     - name: IR conformance vectors (16/16)
+      env:
+        PYTHONPATH: tools
       run: python -m witness.conformance.run --vectors tools/witness/conformance/vectors
 
     - name: Attestation conformance vectors (47/47)
+      env:
+        PYTHONPATH: tools
       run: python -m witness.conformance.run_attestations --vectors tools/witness/conformance/attestation_vectors
 
     - name: Verdict determinism, Python vs Node (1,000/1,000)
+      env:
+        PYTHONPATH: tools
       run: python -m witness.verdict.cli check --seed 20261219 --count 1000
 
     - name: Build the wheel and smoke the installed CLI
