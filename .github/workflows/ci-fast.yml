@@ -1,0 +1,167 @@
+name: CI fast
+
+# Blocking pull-request gate for the autonomous auto-merge rail. Target: under
+# five minutes. The full suite matrix, the witness conformance, the policy and
+# OPA dry run, the L7 corpus, the receipt path, the WASM kernel, cargo-audit,
+# packaging and the adversarial/fuzz rig run post-merge in ci-heavy.yml.
+
+on:
+  pull_request:
+    types: [opened, synchronize, reopened, ready_for_review]
+  merge_group:
+  workflow_dispatch:
+
+concurrency:
+  group: ci-fast-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+env:
+  PIP_DISABLE_PIP_VERSION_CHECK: "1"
+  PYTHONDONTWRITEBYTECODE: "1"
+
+jobs:
+  lint:
+    name: lint
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+    - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+
+    - name: Set up Python 3.12
+      uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7
+      with:
+        python-version: "3.12"
+
+    - name: Compile check (syntax floor for tools and tests)
+      run: python -m compileall -q tools tests
+
+    - name: Policy format check
+      run: python tools/lokahi_policy_cli.py policy fmt --check examples/opa-parity/water-board.rego
+
+  unit:
+    name: unit
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+    - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+
+    - name: Set up Python 3.12
+      uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7
+      with:
+        python-version: "3.12"
+
+    - name: Install fast test dependencies
+      run: |
+        python -m pip install --upgrade pip
+        python -m pip install "pytest>=7.0" "cryptography>=42.0" "blake3>=1.0.10" "jsonschema>=4.26.0" "hypothesis>=6.0"
+
+    # The fast unit floor: the decision engine, the fail-closed corpus, the
+    # request schema, the policy frontends, the exit codes and the doc/version
+    # claims. The full 757-test suite and the witness suite run post-merge.
+    - name: Fast unit suite
+      run: >-
+        python -m pytest -q
+        tests/test_core.py
+        tests/test_decisions.py
+        tests/test_request_schema.py
+        tests/test_fail_closed_corpus.py
+        tests/test_doc_claims.py
+        tests/test_version_consistency.py
+        tests/test_dependency_discipline.py
+        tests/test_exit_codes.py
+        tests/test_policy_frontends.py
+
+  dak-rust:
+    name: dak-rust
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+    - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+
+    - uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # stable
+
+    # The dak Rust workspace (facts, policy, monitor, evidence, sandbox,
+    # gateway). The V-00 test drops the direct client to uid `nobody`, which
+    # needs root; the suite runs as root and the step asserts the root-only
+    # test actually ran. A non-root run fails closed with a named reason
+    # instead of a false pass.
+    - name: Test the dak workspace as root (V-00 drops to uid nobody)
+      working-directory: dak
+      run: |
+        set -euo pipefail
+        sudo env "PATH=$PATH" "CARGO_HOME=${CARGO_HOME:-$HOME/.cargo}" "RUSTUP_HOME=${RUSTUP_HOME:-$HOME/.rustup}" \
+          cargo test --workspace --locked | tee dak-test.log
+        grep -q 'test v00_direct_call_from_nobody_fails_gateway_path_succeeds ... ok' dak-test.log
+
+  drift:
+    name: drift
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+    - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+
+    - name: Set up Python 3.12
+      uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7
+      with:
+        python-version: "3.12"
+
+    - name: pyproject parses and declares a version
+      run: python -c "import tomllib; d=tomllib.load(open('pyproject.toml','rb')); print('lokahi', d['project']['version'])"
+
+    - name: Check shipped manifests and example policy
+      run: |
+        set -euo pipefail
+        python tools/lokahi_policy_cli.py policy check \
+          policies/editorial/editorial-desk.manifest.json \
+          policies/hospital/clinical-board.manifest.json \
+          policies/utility/water-board.manifest.json \
+          policies/dak-coding-agent-mcp.json \
+          examples/opa-parity/water-board.rego \
+          examples/opa-parity/board-roles.cedar
+
+    - name: Run the example policy tests
+      run: |
+        set -euo pipefail
+        python tools/lokahi_policy_cli.py policy test \
+          examples/opa-parity/water-board.rego \
+          --cases examples/opa-parity/cases.json
+
+  secret-scan:
+    name: secret-scan
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+    - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+      with:
+        fetch-depth: 0
+
+    - name: Scan the added lines for secret-shaped strings
+      env:
+        BASE_REF: ${{ github.base_ref || 'main' }}
+      run: |
+        set -euo pipefail
+        git fetch --no-tags origin "$BASE_REF"
+        node scripts/secret-scan.mjs --base "origin/$BASE_REF"
+
+  review-guard:
+    name: review-guard
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      pull-requests: read
+    steps:
+    - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+      with:
+        sparse-checkout: scripts
+
+    - name: Deterministic review guard (scope, tests, founder gate, blast radius)
+      env:
+        GH_TOKEN: ${{ github.token }}
+        REPO: ${{ github.repository }}
+        PR_NUMBER: ${{ github.event.pull_request.number }}
+        HEAD_SHA: ${{ github.event.merge_group.head_commit.id }}
+      run: node scripts/auto-merge-guard.mjs --mode review --pr "$PR_NUMBER" --sha "$HEAD_SHA" --repo "$REPO"

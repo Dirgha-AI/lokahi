@@ -241,7 +241,7 @@ input exits 2.
 
 ## CI
 
-`.github/workflows/ci.yml` runs a `policy` job: `policy check` on the shipped
+`.github/workflows/ci-heavy.yml` runs a `policy` job: `policy check` on the shipped
 manifests and the example policy, `policy test` on the example cases,
 `policy coverage --fail-under 1.0`, `policy bench`, `policy fmt --check`,
 `policy export` for all three formats, and `verify_opa_export.py` against a

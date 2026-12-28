@@ -18,7 +18,7 @@ python -m pytest tests/test_policy_tests.py -q      # harness + gate tests
 The gate exits `0` only when all golden cases pass, all 15 rules have allow
 and deny coverage, and all 50 red-team scenarios are mapped and evaluate to
 their mapped rule. Any failure or gap exits `1` with the failing case/rule
-named in the output. CI runs the gate in `.github/workflows/ci.yml`'s
+named in the output. CI runs the gate in `.github/workflows/ci-heavy.yml`'s
 `python` job.
 
 ## Rule IDs

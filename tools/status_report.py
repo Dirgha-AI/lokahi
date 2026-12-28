@@ -13,7 +13,7 @@ Run it where the suite is meant to run - on the build host, not a laptop:
 
 It writes ``STATUS.md`` at the repository root and exits 0 only if the suite
 ran, the collected count matched the executed count, and the collection floor
-in ``.github/workflows/ci.yml`` was met. A failing suite still writes the
+in ``.github/workflows/ci-heavy.yml`` was met. A failing suite still writes the
 report; the exit code is the gate. Exit codes (Wave 5A-1 contract):
 0 = gate clean, 1 = gate failed, 3 = usage/infra (argparse errors, or
 pytest produced no JUnit report so no verdict could be established).

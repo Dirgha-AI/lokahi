@@ -48,7 +48,7 @@ Fix only what is verifiably wrong; everything else is reported unchanged.
 | `project.urls` Homepage/Repository | `https://github.com/Dirgha-AI/lokahi` | unchanged | Matches the `origin` remote and the PyPI 1.3.0 project URLs. |
 | `project.urls` Issues | *(absent)* | `https://github.com/Dirgha-AI/lokahi/issues` | The one verifiably missing URL of the Homepage/Repository/Issues set. |
 | `project.urls` Documentation/Changelog | present | unchanged | Already point at the GitHub repo. |
-| `requires-python` | `>=3.10` | unchanged | Matches the 3.10 floor of the CI matrix in `.github/workflows/ci.yml`. |
+| `requires-python` | `>=3.10` | unchanged | Matches the 3.10 floor of the CI matrix in `.github/workflows/ci-heavy.yml`. |
 | `dependencies` | `[]` | unchanged | Core is stdlib-only by design (stated in README/optional-dependency comments); nothing to pin. |
 | optional dependencies | lower bounds (`cryptography>=42.0`, `wasmtime>=15.0`, `fastmcp>=2.12`, …); `coal`/`pin`/`ruckig` bare | `xml = ["defusedxml>=0.7"]` added; `all` includes it | Hardened XML parsing for URDF and JUnit reports; the stdlib fallback refuses DTD/ENTITY declarations, so the core stays zero-install. |
 | `classifiers` | *(absent)* | unchanged | Optional; the SPDX `license` expression supersedes a license classifier. The build + `twine check` proof below is the gate. |
