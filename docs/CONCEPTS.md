@@ -315,6 +315,7 @@ refusal that names the extra — never a silent pass:
 | `vla-replan` | `ruckig` | `ruckig` | Time-optimal stop profiles |
 | `slm` | `onnxruntime`, `llama-cpp-python`, `mlx-lm` | `onnxruntime`, `llama_cpp`, `mlx`, `mlx_lm` | Optional SLM backends |
 | `decisions` | `numpy`, `scikit-learn`, `jsonschema` | `numpy`, `sklearn`, `jsonschema` | Offline decisions-tier tooling only; never imported by the runtime |
+| `witness` | `blake3`, `cryptography`, `jsonschema` | `blake3`, `cryptography`, `jsonschema` | Dirgha Witness (`tools/witness/`): BLAKE3 hashing, Ed25519 signing, JSON-schema validation; verification falls back to stdlib BLAKE3/Ed25519 when absent |
 | `safety-gymnasium` | `safety-gymnasium` | `safety_gymnasium` | Benchmark runner only (lazy import in `benchmarks/`) |
 | `dev` | `pytest`, `hypothesis`, `tomli` | — | Tests only |
 
