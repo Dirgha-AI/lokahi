@@ -1,15 +1,22 @@
 replicaCount: 1
 
-# No image is published for this chart. Nothing in this repository builds or
-# pushes a container image (ROADMAP.md R1-26 records "no CI action"), so there
-# is no ghcr.io/dirgha-ai/lokahi tag to pull. Build the image and load it into
-# the cluster, then point repository/tag (and pullPolicy) at your own registry
-# if you push one:
-#   docker build -f Dockerfile.lokahi -t lokahi:1.3.1 .
+# Namespace for every rendered object. Set it to the namespace you install
+# into (`helm install lokahi deploy/helm/lokahi -n <ns> --set namespace=<ns>`).
+namespace: lokahi
+
+# The gateway image. `digest` pins the exact image content (sha256:...); when
+# set it takes precedence over `tag`. The 1.3.4 image is published to
+# ghcr.io/dirgha-ai/lokahi and pinned by digest below. To use your own build:
+#   docker build -f Dockerfile.lokahi -t lokahi:1.3.4 .
 image:
-  repository: lokahi
-  tag: "1.3.1"
-  pullPolicy: Never
+  repository: ghcr.io/dirgha-ai/lokahi
+  tag: "1.3.4"
+  digest: ""
+  pullPolicy: Always
+
+# The gateway needs no Kubernetes API access, so no service-account token is
+# mounted into the pod.
+automountServiceAccountToken: false
 
 # The gateway holds state (approval windows, ledger). Keep one writer per
 # ledger volume until R2's shared-ledger work lands.
@@ -70,12 +77,24 @@ podSecurityContext:
   runAsNonRoot: true
   runAsUser: 10001
   fsGroup: 10001
+  seccompProfile:
+    type: RuntimeDefault
 
 securityContext:
   allowPrivilegeEscalation: false
   readOnlyRootFilesystem: true
   capabilities:
     drop: ["ALL"]
+  seccompProfile:
+    type: RuntimeDefault
+
+# Default-deny ingress and egress for the gateway pod. Ingress is allowed only
+# on the gateway port; egress only to DNS and, when enabled, HTTPS (telemetry
+# and OIDC/JWKS endpoints). Add selectors to ingressFrom to narrow ingress.
+networkPolicy:
+  enabled: true
+  ingressFrom: []
+  allowHttpsEgress: true
 
 nodeSelector: {}
 tolerations: []

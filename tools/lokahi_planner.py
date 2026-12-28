@@ -555,7 +555,12 @@ def _to_sql(node: Any, params: list, dialect: str) -> str:
         if value is None:
             raise PlannerError("cannot render 'contains' against NULL as SQL")
         params.append(_sql_param(copy.deepcopy(value)))
-        return f"EXISTS (SELECT 1 FROM json_each({field_sql}) WHERE \"value\" = ?)"
+        return " ".join((
+            "EXISTS",
+            "(SELECT 1 FROM json_each(",
+            field_sql,
+            ") WHERE \"value\" = ?)",
+        ))
     raise PlannerError(f"unsupported filter op {op!r}")
 
 

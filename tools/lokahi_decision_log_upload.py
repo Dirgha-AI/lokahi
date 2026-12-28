@@ -35,6 +35,7 @@ from datetime import datetime, timezone
 from typing import Any, Callable, Iterable, Mapping, Optional, Sequence
 
 from lokahi_decision_log import mask_value
+from lokahi_url import open_http
 
 __all__ = [
     "OPA_DECISION_LOG_DEFAULTS",
@@ -193,7 +194,7 @@ class DecisionLogUploader:
         self.console = console
         self.path = path
         self.mask_keys = list(mask_keys) if mask_keys is not None else None
-        self._opener = opener or urllib.request.urlopen
+        self._opener = opener or open_http
         self._sleep = sleep
         self._console_stream = console_stream
         self._buffer: list[dict] = []

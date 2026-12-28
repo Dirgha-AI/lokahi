@@ -1,5 +1,5 @@
 # -*- coding: utf-8 -*-
-"""Lokahi v1.3.0 reference core (with Kinetic Ahimsa physical-envelope interlocks
+"""Lokahi v1.3.4 reference core (with Kinetic Ahimsa physical-envelope interlocks
 and stateful Ledger sliding-window exception tracking).
 
 Three pieces, in the order a request moves through them:
@@ -62,7 +62,7 @@ from dataclasses import dataclass, field, replace
 from decimal import Decimal
 from typing import Any, Callable, Iterable, Mapping, Sequence
 
-__version__ = "1.3.3"
+__version__ = "1.3.4"
 
 COMPLIANT = "compliant"
 ESCALATE = "escalate"
