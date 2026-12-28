@@ -11,7 +11,7 @@ namespace: lokahi
 image:
   repository: ghcr.io/dirgha-ai/lokahi
   tag: "1.3.4"
-  digest: ""
+  digest: "sha256:a6308ce777c8766947e7cb558ee06a9650adcd86566247d5f68d5a13030a8dcc"
   pullPolicy: Always
 
 # The gateway needs no Kubernetes API access, so no service-account token is
