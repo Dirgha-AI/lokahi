@@ -258,14 +258,14 @@ before the GitHub release was created:
 
 ```text
 python -m pytest tests -q -p no:cacheprovider
-2369 passed, 17 skipped, 1160 subtests passed in 112.44s
+2388 passed, 17 skipped, 1160 subtests passed (2405 collected)
 
 python tools/conformance.py
 51/51 checks passed
 
 python -m build (twice, SOURCE_DATE_EPOCH=<commit time>) + scripts/normalize_sdist.py
-wheel  sha256 0be6af0f282a3dc4c36c3cffd6339f530c6bdd2091a4bb190bba91a16f026239  (identical in both builds)
-sdist  sha256 2358f49d07558d1fe9d298d43a7240e89b2a4aadec5391c087cff7680d18764d  (identical in both builds)
+wheel  sha256 5bc1f896ac067ba59b3a4ba7ea3be56e0d339902f8ff62c9b5f36a07fc7866d5  (identical in both builds)
+sdist  sha256 fa1363516ad0ef3b8475018e83493c75a852807017ed9bc62887e7819a0364d0  (identical in both builds)
 python -m twine check dist/*
 lokahi-1.3.4-py3-none-any.whl: PASSED
 lokahi-1.3.4.tar.gz: PASSED
