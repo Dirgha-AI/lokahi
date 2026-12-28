@@ -2,6 +2,9 @@
 
 ## [Unreleased]
 
+### Added
+- **Drift gate workflow.** `.github/workflows/drift-gate.yml` calls the org-wide reusable gate (`Dirgha-AI/.github/.github/workflows/drift-gate.yml`, pinned to a commit SHA) on every pull request and push to `main`; it fails on version, manifest, naming and doc drift for this repository.
+
 ### Security
 - **PEP principal binding (SANC-306 / SW02):** AuthZEN and planner routes now
   bind the evaluated principal to the authenticated transport credential.
