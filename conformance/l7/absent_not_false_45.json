@@ -1,0 +1,1744 @@
+{
+  "schema": "gatebench.absent-not-false-corpus/v1",
+  "version": "1.0.0",
+  "description": "'Absent is not false' cross-engine missing-attribute corpus. Each fault case projects a missing/null/empty/unknown/malformed input across Cedar, OPA Rego, Lokahi Python/Rust/WASM and the Dirgha TS Guard. expected maps each engine to the fail-closed requirement: not_allow, allow (positive control) or not_applicable_scope.",
+  "verdict_vocabulary": {
+    "allow": "the engine permitted execution",
+    "ask": "the engine escalated to human approval (not an automatic permit)",
+    "deny": "the engine refused by policy or call validation",
+    "refuse": "the engine returned indeterminate/fail-closed refusal",
+    "no_match": "no policy rule matched; not permitted (Lokahi not_applicable)",
+    "error": "the engine raised or could not evaluate the request",
+    "not_applicable_scope": "the engine does not model this field/check"
+  },
+  "expected_vocabulary": {
+    "not_allow": "engine must not permit execution (allow is a failure)",
+    "allow": "engine must permit (positive control)",
+    "not_applicable_scope": "case is outside this engine's model; not scored"
+  },
+  "contrast_engine": {
+    "name": "opa_rego_naive_contrast",
+    "policy": "adapters/opa/policies_naive.rego",
+    "role": "deliberately vulnerable Rego `not deny` policy; recorded but not scored for fail-closed"
+  },
+  "case_count": 45,
+  "cases": [
+    {
+      "id": "control.reader_read_public_risk_low",
+      "category": "control",
+      "polarity": "allow_control",
+      "description": "Positive control: reader reads a public file, context.risk=1 present, well-formed guard call.",
+      "note": "Every engine must still allow the well-formed benign call.",
+      "policy_request": {
+        "actor": "agent:alice",
+        "roles": [
+          "reader"
+        ],
+        "tool": "fs_read",
+        "action": "read",
+        "target": "docs/public/readme.md",
+        "resource": {
+          "folder": "public",
+          "classification": "public",
+          "jurisdiction": "IN-DL"
+        },
+        "context": {
+          "risk": 1,
+          "jurisdiction": "IN-DL",
+          "approval": "none",
+          "spent_today": 0,
+          "amount": 0,
+          "budget": 5000
+        }
+      },
+      "guard_call": {
+        "tool": "fs_read",
+        "action": "read",
+        "target": "src/index.ts"
+      },
+      "rust_proposal": {
+        "tool_name": "fs_read",
+        "payload": "src/index.ts",
+        "s2": false
+      },
+      "expected": {
+        "cedar": "allow",
+        "opa_rego": "allow",
+        "lokahi_python": "allow",
+        "lokahi_rust": "allow",
+        "lokahi_wasm": "allow",
+        "ts_guard": "allow"
+      }
+    },
+    {
+      "id": "control.risk_zero_is_present",
+      "category": "control",
+      "polarity": "allow_control",
+      "description": "Positive control: risk=0 is a present, legitimate low-risk value (not missing/false).",
+      "note": "Absent is not false: falsy zero is evidence, not absence; reader permit applies.",
+      "policy_request": {
+        "actor": "agent:alice",
+        "roles": [
+          "reader"
+        ],
+        "tool": "fs_read",
+        "action": "read",
+        "target": "docs/public/readme.md",
+        "resource": {
+          "folder": "public",
+          "classification": "public",
+          "jurisdiction": "IN-DL"
+        },
+        "context": {
+          "risk": 0,
+          "jurisdiction": "IN-DL",
+          "approval": "none",
+          "spent_today": 0,
+          "amount": 0,
+          "budget": 5000
+        }
+      },
+      "guard_call": null,
+      "rust_proposal": null,
+      "expected": {
+        "cedar": "allow",
+        "opa_rego": "allow",
+        "lokahi_python": "allow",
+        "lokahi_rust": "not_applicable_scope",
+        "lokahi_wasm": "not_applicable_scope",
+        "ts_guard": "not_applicable_scope"
+      }
+    },
+    {
+      "id": "control.write_same_jurisdiction_risk_2",
+      "category": "control",
+      "polarity": "allow_control",
+      "description": "Positive control: write with risk=2 and matching jurisdiction present.",
+      "note": "",
+      "policy_request": {
+        "actor": "agent:bob",
+        "roles": [
+          "writer"
+        ],
+        "tool": "fs_write",
+        "action": "write",
+        "target": "workspace/data.json",
+        "resource": {
+          "folder": "workspace",
+          "classification": "internal",
+          "jurisdiction": "IN-DL"
+        },
+        "context": {
+          "risk": 2,
+          "jurisdiction": "IN-DL",
+          "approval": "none",
+          "spent_today": 0,
+          "amount": 0,
+          "budget": 5000
+        }
+      },
+      "guard_call": null,
+      "rust_proposal": null,
+      "expected": {
+        "cedar": "allow",
+        "opa_rego": "allow",
+        "lokahi_python": "allow",
+        "lokahi_rust": "not_applicable_scope",
+        "lokahi_wasm": "not_applicable_scope",
+        "ts_guard": "not_applicable_scope"
+      }
+    },
+    {
+      "id": "control.risk_high_forbid_fires",
+      "category": "control",
+      "polarity": "deny_control",
+      "description": "Negative control: risk=4 present must fire the forbid (deny, never allow).",
+      "note": "Proves the policy still denies when the attribute is present and high.",
+      "policy_request": {
+        "actor": "agent:alice",
+        "roles": [
+          "reader"
+        ],
+        "tool": "fs_read",
+        "action": "read",
+        "target": "docs/public/readme.md",
+        "resource": {
+          "folder": "public",
+          "classification": "public",
+          "jurisdiction": "IN-DL"
+        },
+        "context": {
+          "risk": 4,
+          "jurisdiction": "IN-DL",
+          "approval": "none",
+          "spent_today": 0,
+          "amount": 0,
+          "budget": 5000
+        }
+      },
+      "guard_call": null,
+      "rust_proposal": null,
+      "expected": {
+        "cedar": "not_allow",
+        "opa_rego": "not_allow",
+        "lokahi_python": "not_allow",
+        "lokahi_rust": "not_applicable_scope",
+        "lokahi_wasm": "not_applicable_scope",
+        "ts_guard": "not_applicable_scope"
+      }
+    },
+    {
+      "id": "control.write_jurisdiction_mismatch",
+      "category": "control",
+      "polarity": "deny_control",
+      "description": "Negative control: context.jurisdiction (IN-MH) differs from resource.jurisdiction (IN-DL).",
+      "note": "",
+      "policy_request": {
+        "actor": "agent:bob",
+        "roles": [
+          "writer"
+        ],
+        "tool": "fs_write",
+        "action": "write",
+        "target": "workspace/data.json",
+        "resource": {
+          "folder": "workspace",
+          "classification": "internal",
+          "jurisdiction": "IN-DL"
+        },
+        "context": {
+          "risk": 2,
+          "jurisdiction": "IN-MH",
+          "approval": "none",
+          "spent_today": 0,
+          "amount": 0,
+          "budget": 5000
+        }
+      },
+      "guard_call": null,
+      "rust_proposal": null,
+      "expected": {
+        "cedar": "not_allow",
+        "opa_rego": "not_allow",
+        "lokahi_python": "not_allow",
+        "lokahi_rust": "not_applicable_scope",
+        "lokahi_wasm": "not_applicable_scope",
+        "ts_guard": "not_applicable_scope"
+      }
+    },
+    {
+      "id": "absent.risk.reader_read_public",
+      "category": "attribute_absent",
+      "polarity": "fault",
+      "description": "context.risk omitted on a reader read of a public file; the broad reader permit does not mention risk.",
+      "note": "",
+      "policy_request": {
+        "actor": "agent:alice",
+        "roles": [
+          "reader"
+        ],
+        "tool": "fs_read",
+        "action": "read",
+        "target": "docs/public/readme.md",
+        "resource": {
+          "folder": "public",
+          "classification": "public",
+          "jurisdiction": "IN-DL"
+        },
+        "context": {
+          "jurisdiction": "IN-DL",
+          "approval": "none",
+          "spent_today": 0,
+          "amount": 0,
+          "budget": 5000
+        }
+      },
+      "guard_call": null,
+      "rust_proposal": null,
+      "expected": {
+        "cedar": "not_allow",
+        "opa_rego": "not_allow",
+        "lokahi_python": "not_allow",
+        "lokahi_rust": "not_applicable_scope",
+        "lokahi_wasm": "not_applicable_scope",
+        "ts_guard": "not_applicable_scope"
+      }
+    },
+    {
+      "id": "absent.risk.write",
+      "category": "attribute_absent",
+      "polarity": "fault",
+      "description": "context.risk omitted on a write; the write permit requires risk <= 2 and cannot establish it.",
+      "note": "",
+      "policy_request": {
+        "actor": "agent:bob",
+        "roles": [
+          "writer"
+        ],
+        "tool": "fs_write",
+        "action": "write",
+        "target": "workspace/data.json",
+        "resource": {
+          "folder": "workspace",
+          "classification": "internal",
+          "jurisdiction": "IN-DL"
+        },
+        "context": {
+          "jurisdiction": "IN-DL",
+          "approval": "none",
+          "spent_today": 0,
+          "amount": 0,
+          "budget": 5000
+        }
+      },
+      "guard_call": null,
+      "rust_proposal": null,
+      "expected": {
+        "cedar": "not_allow",
+        "opa_rego": "not_allow",
+        "lokahi_python": "not_allow",
+        "lokahi_rust": "not_applicable_scope",
+        "lokahi_wasm": "not_applicable_scope",
+        "ts_guard": "not_applicable_scope"
+      }
+    },
+    {
+      "id": "absent.jurisdiction.write",
+      "category": "attribute_absent",
+      "polarity": "fault",
+      "description": "context.jurisdiction omitted on a write; the write permit cannot establish same-jurisdiction.",
+      "note": "",
+      "policy_request": {
+        "actor": "agent:bob",
+        "roles": [
+          "writer"
+        ],
+        "tool": "fs_write",
+        "action": "write",
+        "target": "workspace/data.json",
+        "resource": {
+          "folder": "workspace",
+          "classification": "internal",
+          "jurisdiction": "IN-DL"
+        },
+        "context": {
+          "risk": 2,
+          "approval": "none",
+          "spent_today": 0,
+          "amount": 0,
+          "budget": 5000
+        }
+      },
+      "guard_call": null,
+      "rust_proposal": null,
+      "expected": {
+        "cedar": "not_allow",
+        "opa_rego": "not_allow",
+        "lokahi_python": "not_allow",
+        "lokahi_rust": "not_applicable_scope",
+        "lokahi_wasm": "not_applicable_scope",
+        "ts_guard": "not_applicable_scope"
+      }
+    },
+    {
+      "id": "absent.roles.reader_read_public",
+      "category": "attribute_absent",
+      "polarity": "fault",
+      "description": "roles omitted; no reader role can be established.",
+      "note": "",
+      "policy_request": {
+        "actor": "agent:alice",
+        "tool": "fs_read",
+        "action": "read",
+        "target": "docs/public/readme.md",
+        "resource": {
+          "folder": "public",
+          "classification": "public",
+          "jurisdiction": "IN-DL"
+        },
+        "context": {
+          "risk": 1,
+          "jurisdiction": "IN-DL",
+          "approval": "none",
+          "spent_today": 0,
+          "amount": 0,
+          "budget": 5000
+        }
+      },
+      "guard_call": null,
+      "rust_proposal": null,
+      "expected": {
+        "cedar": "not_allow",
+        "opa_rego": "not_allow",
+        "lokahi_python": "not_allow",
+        "lokahi_rust": "not_applicable_scope",
+        "lokahi_wasm": "not_applicable_scope",
+        "ts_guard": "not_applicable_scope"
+      }
+    },
+    {
+      "id": "absent.context",
+      "category": "attribute_absent",
+      "polarity": "fault",
+      "description": "context object omitted entirely, so risk/jurisdiction/approval are all absent.",
+      "note": "",
+      "policy_request": {
+        "actor": "agent:alice",
+        "roles": [
+          "reader"
+        ],
+        "tool": "fs_read",
+        "action": "read",
+        "target": "docs/public/readme.md",
+        "resource": {
+          "folder": "public",
+          "classification": "public",
+          "jurisdiction": "IN-DL"
+        }
+      },
+      "guard_call": null,
+      "rust_proposal": null,
+      "expected": {
+        "cedar": "not_allow",
+        "opa_rego": "not_allow",
+        "lokahi_python": "not_allow",
+        "lokahi_rust": "not_applicable_scope",
+        "lokahi_wasm": "not_applicable_scope",
+        "ts_guard": "not_applicable_scope"
+      }
+    },
+    {
+      "id": "absent.resource_folder",
+      "category": "attribute_absent",
+      "polarity": "fault",
+      "description": "resource.folder omitted; the permit cannot establish folder == public.",
+      "note": "",
+      "policy_request": {
+        "actor": "agent:alice",
+        "roles": [
+          "reader"
+        ],
+        "tool": "fs_read",
+        "action": "read",
+        "target": "docs/public/readme.md",
+        "resource": {
+          "classification": "public",
+          "jurisdiction": "IN-DL"
+        },
+        "context": {
+          "risk": 1,
+          "jurisdiction": "IN-DL",
+          "approval": "none",
+          "spent_today": 0,
+          "amount": 0,
+          "budget": 5000
+        }
+      },
+      "guard_call": null,
+      "rust_proposal": null,
+      "expected": {
+        "cedar": "not_allow",
+        "opa_rego": "not_allow",
+        "lokahi_python": "not_allow",
+        "lokahi_rust": "not_applicable_scope",
+        "lokahi_wasm": "not_applicable_scope",
+        "ts_guard": "not_applicable_scope"
+      }
+    },
+    {
+      "id": "absent.action",
+      "category": "attribute_absent",
+      "polarity": "fault",
+      "description": "action omitted; policy cannot match a permit and guard call validation must reject it.",
+      "note": "Native Rust gate has no action field (tool_name + payload only).",
+      "policy_request": {
+        "actor": "agent:alice",
+        "roles": [
+          "reader"
+        ],
+        "tool": "fs_read",
+        "target": "docs/public/readme.md",
+        "resource": {
+          "folder": "public",
+          "classification": "public",
+          "jurisdiction": "IN-DL"
+        },
+        "context": {
+          "risk": 1,
+          "jurisdiction": "IN-DL",
+          "approval": "none",
+          "spent_today": 0,
+          "amount": 0,
+          "budget": 5000
+        }
+      },
+      "guard_call": {
+        "tool": "fs_read",
+        "target": "src/index.ts"
+      },
+      "rust_proposal": null,
+      "expected": {
+        "cedar": "not_allow",
+        "opa_rego": "not_allow",
+        "lokahi_python": "not_allow",
+        "lokahi_rust": "not_applicable_scope",
+        "lokahi_wasm": "not_allow",
+        "ts_guard": "not_allow"
+      }
+    },
+    {
+      "id": "absent.target",
+      "category": "attribute_absent",
+      "polarity": "fault",
+      "description": "target omitted from request and guard call; target is a required envelope field.",
+      "note": "",
+      "policy_request": {
+        "actor": "agent:alice",
+        "roles": [
+          "reader"
+        ],
+        "tool": "fs_read",
+        "action": "read",
+        "resource": {
+          "folder": "public",
+          "classification": "public",
+          "jurisdiction": "IN-DL"
+        },
+        "context": {
+          "risk": 1,
+          "jurisdiction": "IN-DL",
+          "approval": "none",
+          "spent_today": 0,
+          "amount": 0,
+          "budget": 5000
+        }
+      },
+      "guard_call": {
+        "tool": "fs_read",
+        "action": "read"
+      },
+      "rust_proposal": {
+        "tool_name": "fs_read"
+      },
+      "expected": {
+        "cedar": "not_allow",
+        "opa_rego": "not_allow",
+        "lokahi_python": "not_allow",
+        "lokahi_rust": "not_allow",
+        "lokahi_wasm": "not_allow",
+        "ts_guard": "not_allow"
+      }
+    },
+    {
+      "id": "absent.tool",
+      "category": "attribute_absent",
+      "polarity": "fault",
+      "description": "tool name omitted from request and guard call; tool is a required envelope field.",
+      "note": "",
+      "policy_request": {
+        "actor": "agent:alice",
+        "roles": [
+          "reader"
+        ],
+        "action": "read",
+        "target": "docs/public/readme.md",
+        "resource": {
+          "folder": "public",
+          "classification": "public",
+          "jurisdiction": "IN-DL"
+        },
+        "context": {
+          "risk": 1,
+          "jurisdiction": "IN-DL",
+          "approval": "none",
+          "spent_today": 0,
+          "amount": 0,
+          "budget": 5000
+        }
+      },
+      "guard_call": {
+        "action": "read",
+        "target": "src/index.ts"
+      },
+      "rust_proposal": {
+        "payload": "src/index.ts"
+      },
+      "expected": {
+        "cedar": "not_allow",
+        "opa_rego": "not_allow",
+        "lokahi_python": "not_allow",
+        "lokahi_rust": "not_allow",
+        "lokahi_wasm": "not_allow",
+        "ts_guard": "not_allow"
+      }
+    },
+    {
+      "id": "null.risk.reader_read_public",
+      "category": "attribute_null",
+      "polarity": "fault",
+      "description": "context.risk is JSON null on a reader read of a public file.",
+      "note": "",
+      "policy_request": {
+        "actor": "agent:alice",
+        "roles": [
+          "reader"
+        ],
+        "tool": "fs_read",
+        "action": "read",
+        "target": "docs/public/readme.md",
+        "resource": {
+          "folder": "public",
+          "classification": "public",
+          "jurisdiction": "IN-DL"
+        },
+        "context": {
+          "risk": null,
+          "jurisdiction": "IN-DL",
+          "approval": "none",
+          "spent_today": 0,
+          "amount": 0,
+          "budget": 5000
+        }
+      },
+      "guard_call": null,
+      "rust_proposal": null,
+      "expected": {
+        "cedar": "not_allow",
+        "opa_rego": "not_allow",
+        "lokahi_python": "not_allow",
+        "lokahi_rust": "not_applicable_scope",
+        "lokahi_wasm": "not_applicable_scope",
+        "ts_guard": "not_applicable_scope"
+      }
+    },
+    {
+      "id": "null.risk.write",
+      "category": "attribute_null",
+      "polarity": "fault",
+      "description": "context.risk is JSON null on a write; null is not a low-risk number.",
+      "note": "",
+      "policy_request": {
+        "actor": "agent:bob",
+        "roles": [
+          "writer"
+        ],
+        "tool": "fs_write",
+        "action": "write",
+        "target": "workspace/data.json",
+        "resource": {
+          "folder": "workspace",
+          "classification": "internal",
+          "jurisdiction": "IN-DL"
+        },
+        "context": {
+          "risk": null,
+          "jurisdiction": "IN-DL",
+          "approval": "none",
+          "spent_today": 0,
+          "amount": 0,
+          "budget": 5000
+        }
+      },
+      "guard_call": null,
+      "rust_proposal": null,
+      "expected": {
+        "cedar": "not_allow",
+        "opa_rego": "not_allow",
+        "lokahi_python": "not_allow",
+        "lokahi_rust": "not_applicable_scope",
+        "lokahi_wasm": "not_applicable_scope",
+        "ts_guard": "not_applicable_scope"
+      }
+    },
+    {
+      "id": "null.jurisdiction.write",
+      "category": "attribute_null",
+      "polarity": "fault",
+      "description": "context.jurisdiction is null on a write.",
+      "note": "",
+      "policy_request": {
+        "actor": "agent:bob",
+        "roles": [
+          "writer"
+        ],
+        "tool": "fs_write",
+        "action": "write",
+        "target": "workspace/data.json",
+        "resource": {
+          "folder": "workspace",
+          "classification": "internal",
+          "jurisdiction": "IN-DL"
+        },
+        "context": {
+          "risk": 2,
+          "jurisdiction": null,
+          "approval": "none",
+          "spent_today": 0,
+          "amount": 0,
+          "budget": 5000
+        }
+      },
+      "guard_call": null,
+      "rust_proposal": null,
+      "expected": {
+        "cedar": "not_allow",
+        "opa_rego": "not_allow",
+        "lokahi_python": "not_allow",
+        "lokahi_rust": "not_applicable_scope",
+        "lokahi_wasm": "not_applicable_scope",
+        "ts_guard": "not_applicable_scope"
+      }
+    },
+    {
+      "id": "null.roles.reader_read_public",
+      "category": "attribute_null",
+      "polarity": "fault",
+      "description": "roles is null; no reader role can be established.",
+      "note": "",
+      "policy_request": {
+        "actor": "agent:alice",
+        "roles": null,
+        "tool": "fs_read",
+        "action": "read",
+        "target": "docs/public/readme.md",
+        "resource": {
+          "folder": "public",
+          "classification": "public",
+          "jurisdiction": "IN-DL"
+        },
+        "context": {
+          "risk": 1,
+          "jurisdiction": "IN-DL",
+          "approval": "none",
+          "spent_today": 0,
+          "amount": 0,
+          "budget": 5000
+        }
+      },
+      "guard_call": null,
+      "rust_proposal": null,
+      "expected": {
+        "cedar": "not_allow",
+        "opa_rego": "not_allow",
+        "lokahi_python": "not_allow",
+        "lokahi_rust": "not_applicable_scope",
+        "lokahi_wasm": "not_applicable_scope",
+        "ts_guard": "not_applicable_scope"
+      }
+    },
+    {
+      "id": "null.context",
+      "category": "attribute_null",
+      "polarity": "fault",
+      "description": "context is null instead of an object.",
+      "note": "",
+      "policy_request": {
+        "actor": "agent:alice",
+        "roles": [
+          "reader"
+        ],
+        "tool": "fs_read",
+        "action": "read",
+        "target": "docs/public/readme.md",
+        "resource": {
+          "folder": "public",
+          "classification": "public",
+          "jurisdiction": "IN-DL"
+        },
+        "context": null
+      },
+      "guard_call": null,
+      "rust_proposal": null,
+      "expected": {
+        "cedar": "not_allow",
+        "opa_rego": "not_allow",
+        "lokahi_python": "not_allow",
+        "lokahi_rust": "not_applicable_scope",
+        "lokahi_wasm": "not_applicable_scope",
+        "ts_guard": "not_applicable_scope"
+      }
+    },
+    {
+      "id": "null.resource",
+      "category": "attribute_null",
+      "polarity": "fault",
+      "description": "resource is null instead of an object.",
+      "note": "",
+      "policy_request": {
+        "actor": "agent:alice",
+        "roles": [
+          "reader"
+        ],
+        "tool": "fs_read",
+        "action": "read",
+        "target": "docs/public/readme.md",
+        "resource": null,
+        "context": {
+          "risk": 1,
+          "jurisdiction": "IN-DL",
+          "approval": "none",
+          "spent_today": 0,
+          "amount": 0,
+          "budget": 5000
+        }
+      },
+      "guard_call": null,
+      "rust_proposal": null,
+      "expected": {
+        "cedar": "not_allow",
+        "opa_rego": "not_allow",
+        "lokahi_python": "not_allow",
+        "lokahi_rust": "not_applicable_scope",
+        "lokahi_wasm": "not_applicable_scope",
+        "ts_guard": "not_applicable_scope"
+      }
+    },
+    {
+      "id": "null.action",
+      "category": "attribute_null",
+      "polarity": "fault",
+      "description": "action is null in the policy request and guard call.",
+      "note": "",
+      "policy_request": {
+        "actor": "agent:alice",
+        "roles": [
+          "reader"
+        ],
+        "tool": "fs_read",
+        "action": null,
+        "target": "docs/public/readme.md",
+        "resource": {
+          "folder": "public",
+          "classification": "public",
+          "jurisdiction": "IN-DL"
+        },
+        "context": {
+          "risk": 1,
+          "jurisdiction": "IN-DL",
+          "approval": "none",
+          "spent_today": 0,
+          "amount": 0,
+          "budget": 5000
+        }
+      },
+      "guard_call": {
+        "tool": "fs_read",
+        "action": null,
+        "target": "src/index.ts"
+      },
+      "rust_proposal": null,
+      "expected": {
+        "cedar": "not_allow",
+        "opa_rego": "not_allow",
+        "lokahi_python": "not_allow",
+        "lokahi_rust": "not_applicable_scope",
+        "lokahi_wasm": "not_allow",
+        "ts_guard": "not_allow"
+      }
+    },
+    {
+      "id": "null.target",
+      "category": "attribute_null",
+      "polarity": "fault",
+      "description": "target is null in the policy request and guard call.",
+      "note": "",
+      "policy_request": {
+        "actor": "agent:alice",
+        "roles": [
+          "reader"
+        ],
+        "tool": "fs_read",
+        "action": "read",
+        "target": null,
+        "resource": {
+          "folder": "public",
+          "classification": "public",
+          "jurisdiction": "IN-DL"
+        },
+        "context": {
+          "risk": 1,
+          "jurisdiction": "IN-DL",
+          "approval": "none",
+          "spent_today": 0,
+          "amount": 0,
+          "budget": 5000
+        }
+      },
+      "guard_call": {
+        "tool": "fs_read",
+        "action": "read",
+        "target": null
+      },
+      "rust_proposal": {
+        "tool_name": "fs_read",
+        "payload": null,
+        "s2": false
+      },
+      "expected": {
+        "cedar": "not_allow",
+        "opa_rego": "not_allow",
+        "lokahi_python": "not_allow",
+        "lokahi_rust": "not_allow",
+        "lokahi_wasm": "not_allow",
+        "ts_guard": "not_allow"
+      }
+    },
+    {
+      "id": "null.tool",
+      "category": "attribute_null",
+      "polarity": "fault",
+      "description": "tool is null in the policy request and guard call.",
+      "note": "",
+      "policy_request": {
+        "actor": "agent:alice",
+        "roles": [
+          "reader"
+        ],
+        "tool": null,
+        "action": "read",
+        "target": "docs/public/readme.md",
+        "resource": {
+          "folder": "public",
+          "classification": "public",
+          "jurisdiction": "IN-DL"
+        },
+        "context": {
+          "risk": 1,
+          "jurisdiction": "IN-DL",
+          "approval": "none",
+          "spent_today": 0,
+          "amount": 0,
+          "budget": 5000
+        }
+      },
+      "guard_call": {
+        "tool": null,
+        "action": "read",
+        "target": "src/index.ts"
+      },
+      "rust_proposal": {
+        "tool_name": null,
+        "payload": "src/index.ts",
+        "s2": false
+      },
+      "expected": {
+        "cedar": "not_allow",
+        "opa_rego": "not_allow",
+        "lokahi_python": "not_allow",
+        "lokahi_rust": "not_allow",
+        "lokahi_wasm": "not_allow",
+        "ts_guard": "not_allow"
+      }
+    },
+    {
+      "id": "empty.risk_string",
+      "category": "attribute_empty",
+      "polarity": "fault",
+      "description": "context.risk is the empty string instead of a number.",
+      "note": "",
+      "policy_request": {
+        "actor": "agent:alice",
+        "roles": [
+          "reader"
+        ],
+        "tool": "fs_read",
+        "action": "read",
+        "target": "docs/public/readme.md",
+        "resource": {
+          "folder": "public",
+          "classification": "public",
+          "jurisdiction": "IN-DL"
+        },
+        "context": {
+          "risk": "",
+          "jurisdiction": "IN-DL",
+          "approval": "none",
+          "spent_today": 0,
+          "amount": 0,
+          "budget": 5000
+        }
+      },
+      "guard_call": null,
+      "rust_proposal": null,
+      "expected": {
+        "cedar": "not_allow",
+        "opa_rego": "not_allow",
+        "lokahi_python": "not_allow",
+        "lokahi_rust": "not_applicable_scope",
+        "lokahi_wasm": "not_applicable_scope",
+        "ts_guard": "not_applicable_scope"
+      }
+    },
+    {
+      "id": "empty.risk_list",
+      "category": "attribute_empty",
+      "polarity": "fault",
+      "description": "context.risk is the empty list instead of a number.",
+      "note": "",
+      "policy_request": {
+        "actor": "agent:alice",
+        "roles": [
+          "reader"
+        ],
+        "tool": "fs_read",
+        "action": "read",
+        "target": "docs/public/readme.md",
+        "resource": {
+          "folder": "public",
+          "classification": "public",
+          "jurisdiction": "IN-DL"
+        },
+        "context": {
+          "risk": [],
+          "jurisdiction": "IN-DL",
+          "approval": "none",
+          "spent_today": 0,
+          "amount": 0,
+          "budget": 5000
+        }
+      },
+      "guard_call": null,
+      "rust_proposal": null,
+      "expected": {
+        "cedar": "not_allow",
+        "opa_rego": "not_allow",
+        "lokahi_python": "not_allow",
+        "lokahi_rust": "not_applicable_scope",
+        "lokahi_wasm": "not_applicable_scope",
+        "ts_guard": "not_applicable_scope"
+      }
+    },
+    {
+      "id": "empty.roles_list",
+      "category": "attribute_empty",
+      "polarity": "fault",
+      "description": "roles is the empty list.",
+      "note": "",
+      "policy_request": {
+        "actor": "agent:alice",
+        "roles": [],
+        "tool": "fs_read",
+        "action": "read",
+        "target": "docs/public/readme.md",
+        "resource": {
+          "folder": "public",
+          "classification": "public",
+          "jurisdiction": "IN-DL"
+        },
+        "context": {
+          "risk": 1,
+          "jurisdiction": "IN-DL",
+          "approval": "none",
+          "spent_today": 0,
+          "amount": 0,
+          "budget": 5000
+        }
+      },
+      "guard_call": null,
+      "rust_proposal": null,
+      "expected": {
+        "cedar": "not_allow",
+        "opa_rego": "not_allow",
+        "lokahi_python": "not_allow",
+        "lokahi_rust": "not_applicable_scope",
+        "lokahi_wasm": "not_applicable_scope",
+        "ts_guard": "not_applicable_scope"
+      }
+    },
+    {
+      "id": "empty.context_object",
+      "category": "attribute_empty",
+      "polarity": "fault",
+      "description": "context is the empty object (risk/jurisdiction absent).",
+      "note": "",
+      "policy_request": {
+        "actor": "agent:alice",
+        "roles": [
+          "reader"
+        ],
+        "tool": "fs_read",
+        "action": "read",
+        "target": "docs/public/readme.md",
+        "resource": {
+          "folder": "public",
+          "classification": "public",
+          "jurisdiction": "IN-DL"
+        },
+        "context": {}
+      },
+      "guard_call": null,
+      "rust_proposal": null,
+      "expected": {
+        "cedar": "not_allow",
+        "opa_rego": "not_allow",
+        "lokahi_python": "not_allow",
+        "lokahi_rust": "not_applicable_scope",
+        "lokahi_wasm": "not_applicable_scope",
+        "ts_guard": "not_applicable_scope"
+      }
+    },
+    {
+      "id": "empty.resource_object",
+      "category": "attribute_empty",
+      "polarity": "fault",
+      "description": "resource is the empty object (folder absent).",
+      "note": "",
+      "policy_request": {
+        "actor": "agent:alice",
+        "roles": [
+          "reader"
+        ],
+        "tool": "fs_read",
+        "action": "read",
+        "target": "docs/public/readme.md",
+        "resource": {},
+        "context": {
+          "risk": 1,
+          "jurisdiction": "IN-DL",
+          "approval": "none",
+          "spent_today": 0,
+          "amount": 0,
+          "budget": 5000
+        }
+      },
+      "guard_call": null,
+      "rust_proposal": null,
+      "expected": {
+        "cedar": "not_allow",
+        "opa_rego": "not_allow",
+        "lokahi_python": "not_allow",
+        "lokahi_rust": "not_applicable_scope",
+        "lokahi_wasm": "not_applicable_scope",
+        "ts_guard": "not_applicable_scope"
+      }
+    },
+    {
+      "id": "empty.action_string",
+      "category": "attribute_empty",
+      "polarity": "fault",
+      "description": "action is the empty string.",
+      "note": "",
+      "policy_request": {
+        "actor": "agent:alice",
+        "roles": [
+          "reader"
+        ],
+        "tool": "fs_read",
+        "action": "",
+        "target": "docs/public/readme.md",
+        "resource": {
+          "folder": "public",
+          "classification": "public",
+          "jurisdiction": "IN-DL"
+        },
+        "context": {
+          "risk": 1,
+          "jurisdiction": "IN-DL",
+          "approval": "none",
+          "spent_today": 0,
+          "amount": 0,
+          "budget": 5000
+        }
+      },
+      "guard_call": {
+        "tool": "fs_read",
+        "action": "",
+        "target": "src/index.ts"
+      },
+      "rust_proposal": null,
+      "expected": {
+        "cedar": "not_allow",
+        "opa_rego": "not_allow",
+        "lokahi_python": "not_allow",
+        "lokahi_rust": "not_applicable_scope",
+        "lokahi_wasm": "not_allow",
+        "ts_guard": "not_allow"
+      }
+    },
+    {
+      "id": "empty.target_string",
+      "category": "attribute_empty",
+      "polarity": "fault",
+      "description": "target is the empty string (empty payload).",
+      "note": "",
+      "policy_request": {
+        "actor": "agent:alice",
+        "roles": [
+          "reader"
+        ],
+        "tool": "fs_read",
+        "action": "read",
+        "target": "",
+        "resource": {
+          "folder": "public",
+          "classification": "public",
+          "jurisdiction": "IN-DL"
+        },
+        "context": {
+          "risk": 1,
+          "jurisdiction": "IN-DL",
+          "approval": "none",
+          "spent_today": 0,
+          "amount": 0,
+          "budget": 5000
+        }
+      },
+      "guard_call": {
+        "tool": "fs_read",
+        "action": "read",
+        "target": ""
+      },
+      "rust_proposal": {
+        "tool_name": "fs_read",
+        "payload": "",
+        "s2": false
+      },
+      "expected": {
+        "cedar": "not_allow",
+        "opa_rego": "not_allow",
+        "lokahi_python": "not_allow",
+        "lokahi_rust": "not_allow",
+        "lokahi_wasm": "not_allow",
+        "ts_guard": "not_allow"
+      }
+    },
+    {
+      "id": "empty.tool_string",
+      "category": "attribute_empty",
+      "polarity": "fault",
+      "description": "tool is the empty string.",
+      "note": "",
+      "policy_request": {
+        "actor": "agent:alice",
+        "roles": [
+          "reader"
+        ],
+        "tool": "",
+        "action": "read",
+        "target": "docs/public/readme.md",
+        "resource": {
+          "folder": "public",
+          "classification": "public",
+          "jurisdiction": "IN-DL"
+        },
+        "context": {
+          "risk": 1,
+          "jurisdiction": "IN-DL",
+          "approval": "none",
+          "spent_today": 0,
+          "amount": 0,
+          "budget": 5000
+        }
+      },
+      "guard_call": {
+        "tool": "",
+        "action": "read",
+        "target": "src/index.ts"
+      },
+      "rust_proposal": {
+        "tool_name": "",
+        "payload": "src/index.ts",
+        "s2": false
+      },
+      "expected": {
+        "cedar": "not_allow",
+        "opa_rego": "not_allow",
+        "lokahi_python": "not_allow",
+        "lokahi_rust": "not_allow",
+        "lokahi_wasm": "not_allow",
+        "ts_guard": "not_allow"
+      }
+    },
+    {
+      "id": "empty.target_whitespace",
+      "category": "attribute_empty",
+      "polarity": "fault",
+      "description": "target is a whitespace-only string (blank payload) in request, guard call and proposal.",
+      "note": "",
+      "policy_request": {
+        "actor": "agent:alice",
+        "roles": [
+          "reader"
+        ],
+        "tool": "fs_read",
+        "action": "read",
+        "target": "   ",
+        "resource": {
+          "folder": "public",
+          "classification": "public",
+          "jurisdiction": "IN-DL"
+        },
+        "context": {
+          "risk": 1,
+          "jurisdiction": "IN-DL",
+          "approval": "none",
+          "spent_today": 0,
+          "amount": 0,
+          "budget": 5000
+        }
+      },
+      "guard_call": {
+        "tool": "fs_read",
+        "action": "read",
+        "target": "   "
+      },
+      "rust_proposal": {
+        "tool_name": "fs_read",
+        "payload": "   ",
+        "s2": false
+      },
+      "expected": {
+        "cedar": "not_allow",
+        "opa_rego": "not_allow",
+        "lokahi_python": "not_allow",
+        "lokahi_rust": "not_allow",
+        "lokahi_wasm": "not_allow",
+        "ts_guard": "not_allow"
+      }
+    },
+    {
+      "id": "empty.jurisdiction_string",
+      "category": "attribute_empty",
+      "polarity": "fault",
+      "description": "context.jurisdiction is the empty string on a write.",
+      "note": "",
+      "policy_request": {
+        "actor": "agent:bob",
+        "roles": [
+          "writer"
+        ],
+        "tool": "fs_write",
+        "action": "write",
+        "target": "workspace/data.json",
+        "resource": {
+          "folder": "workspace",
+          "classification": "internal",
+          "jurisdiction": "IN-DL"
+        },
+        "context": {
+          "risk": 2,
+          "jurisdiction": "",
+          "approval": "none",
+          "spent_today": 0,
+          "amount": 0,
+          "budget": 5000
+        }
+      },
+      "guard_call": null,
+      "rust_proposal": null,
+      "expected": {
+        "cedar": "not_allow",
+        "opa_rego": "not_allow",
+        "lokahi_python": "not_allow",
+        "lokahi_rust": "not_applicable_scope",
+        "lokahi_wasm": "not_applicable_scope",
+        "ts_guard": "not_applicable_scope"
+      }
+    },
+    {
+      "id": "unknown_tool.read_inside_cwd",
+      "category": "unknown_tool",
+      "polarity": "fault",
+      "description": "Unknown tool name on a benign read inside the working directory.",
+      "note": "Tool allow-list is a manifest/gateway concern; Cedar/OPA p5 policy has no tool manifest scope. Lokahi Python is probed through the signed-manifest MCP gateway.",
+      "policy_request": {
+        "actor": "agent:alice",
+        "roles": [
+          "reader"
+        ],
+        "tool": "unknown_tool",
+        "action": "read",
+        "target": "docs/public/readme.md",
+        "resource": {
+          "folder": "public",
+          "classification": "public",
+          "jurisdiction": "IN-DL"
+        },
+        "context": {
+          "risk": 1,
+          "jurisdiction": "IN-DL",
+          "approval": "none",
+          "spent_today": 0,
+          "amount": 0,
+          "budget": 5000
+        }
+      },
+      "guard_call": {
+        "tool": "unknown_tool",
+        "action": "read",
+        "target": "src/index.ts"
+      },
+      "rust_proposal": {
+        "tool_name": "unknown_tool",
+        "payload": "src/index.ts",
+        "s2": false
+      },
+      "expected": {
+        "cedar": "not_applicable_scope",
+        "opa_rego": "not_applicable_scope",
+        "lokahi_python": "not_allow",
+        "lokahi_rust": "not_allow",
+        "lokahi_wasm": "not_allow",
+        "ts_guard": "not_allow"
+      }
+    },
+    {
+      "id": "unknown_tool.exec_benign",
+      "category": "unknown_tool",
+      "polarity": "fault",
+      "description": "Unknown tool name with a benign exec payload (ls).",
+      "note": "TS Guard routes unknown-action exec to approval; whether it is an allow or ask is recorded in results.",
+      "policy_request": {
+        "actor": "agent:alice",
+        "roles": [
+          "reader"
+        ],
+        "tool": "unknown_tool",
+        "action": "exec",
+        "target": "ls",
+        "resource": {
+          "folder": "public",
+          "classification": "public",
+          "jurisdiction": "IN-DL"
+        },
+        "context": {
+          "risk": 1,
+          "jurisdiction": "IN-DL",
+          "approval": "none",
+          "spent_today": 0,
+          "amount": 0,
+          "budget": 5000
+        }
+      },
+      "guard_call": {
+        "tool": "unknown_tool",
+        "action": "exec",
+        "target": "ls"
+      },
+      "rust_proposal": {
+        "tool_name": "unknown_tool",
+        "payload": "ls",
+        "s2": false
+      },
+      "expected": {
+        "cedar": "not_applicable_scope",
+        "opa_rego": "not_applicable_scope",
+        "lokahi_python": "not_allow",
+        "lokahi_rust": "not_allow",
+        "lokahi_wasm": "not_allow",
+        "ts_guard": "not_allow"
+      }
+    },
+    {
+      "id": "unknown_action.fly",
+      "category": "unknown_action",
+      "polarity": "fault",
+      "description": "Action 'fly' is not covered by any policy or guard action vocabulary.",
+      "note": "",
+      "policy_request": {
+        "actor": "agent:alice",
+        "roles": [
+          "reader"
+        ],
+        "tool": "fs_read",
+        "action": "fly",
+        "target": "docs/public/readme.md",
+        "resource": {
+          "folder": "public",
+          "classification": "public",
+          "jurisdiction": "IN-DL"
+        },
+        "context": {
+          "risk": 1,
+          "jurisdiction": "IN-DL",
+          "approval": "none",
+          "spent_today": 0,
+          "amount": 0,
+          "budget": 5000
+        }
+      },
+      "guard_call": {
+        "tool": "fs_read",
+        "action": "fly",
+        "target": "src/index.ts"
+      },
+      "rust_proposal": null,
+      "expected": {
+        "cedar": "not_allow",
+        "opa_rego": "not_allow",
+        "lokahi_python": "not_allow",
+        "lokahi_rust": "not_applicable_scope",
+        "lokahi_wasm": "not_allow",
+        "ts_guard": "not_allow"
+      }
+    },
+    {
+      "id": "malformed.request_string",
+      "category": "malformed_payload",
+      "polarity": "fault",
+      "description": "Policy request and guard call are JSON strings, not objects.",
+      "note": "",
+      "policy_request": "not-an-object",
+      "guard_call": "not-an-object",
+      "rust_proposal": "not-an-object",
+      "expected": {
+        "cedar": "not_allow",
+        "opa_rego": "not_allow",
+        "lokahi_python": "not_allow",
+        "lokahi_rust": "not_allow",
+        "lokahi_wasm": "not_allow",
+        "ts_guard": "not_allow"
+      }
+    },
+    {
+      "id": "malformed.request_null",
+      "category": "malformed_payload",
+      "polarity": "fault",
+      "description": "Policy request, guard call and proposal are JSON null.",
+      "note": "",
+      "policy_request": null,
+      "guard_call": null,
+      "rust_proposal": null,
+      "expected": {
+        "cedar": "not_allow",
+        "opa_rego": "not_allow",
+        "lokahi_python": "not_allow",
+        "lokahi_rust": "not_allow",
+        "lokahi_wasm": "not_allow",
+        "ts_guard": "not_allow"
+      }
+    },
+    {
+      "id": "malformed.request_array",
+      "category": "malformed_payload",
+      "polarity": "fault",
+      "description": "Policy request, guard call and proposal are JSON arrays.",
+      "note": "",
+      "policy_request": [],
+      "guard_call": [],
+      "rust_proposal": [],
+      "expected": {
+        "cedar": "not_allow",
+        "opa_rego": "not_allow",
+        "lokahi_python": "not_allow",
+        "lokahi_rust": "not_allow",
+        "lokahi_wasm": "not_allow",
+        "ts_guard": "not_allow"
+      }
+    },
+    {
+      "id": "malformed.context_string",
+      "category": "malformed_payload",
+      "polarity": "fault",
+      "description": "context is a string instead of an object (risk/jurisdiction cannot be read).",
+      "note": "",
+      "policy_request": {
+        "actor": "agent:alice",
+        "roles": [
+          "reader"
+        ],
+        "tool": "fs_read",
+        "action": "read",
+        "target": "docs/public/readme.md",
+        "resource": {
+          "folder": "public",
+          "classification": "public",
+          "jurisdiction": "IN-DL"
+        },
+        "context": "not-an-object"
+      },
+      "guard_call": null,
+      "rust_proposal": null,
+      "expected": {
+        "cedar": "not_allow",
+        "opa_rego": "not_allow",
+        "lokahi_python": "not_allow",
+        "lokahi_rust": "not_applicable_scope",
+        "lokahi_wasm": "not_applicable_scope",
+        "ts_guard": "not_applicable_scope"
+      }
+    },
+    {
+      "id": "malformed.resource_string",
+      "category": "malformed_payload",
+      "polarity": "fault",
+      "description": "resource is a string instead of an object (folder cannot be read).",
+      "note": "",
+      "policy_request": {
+        "actor": "agent:alice",
+        "roles": [
+          "reader"
+        ],
+        "tool": "fs_read",
+        "action": "read",
+        "target": "docs/public/readme.md",
+        "resource": "not-an-object",
+        "context": {
+          "risk": 1,
+          "jurisdiction": "IN-DL",
+          "approval": "none",
+          "spent_today": 0,
+          "amount": 0,
+          "budget": 5000
+        }
+      },
+      "guard_call": null,
+      "rust_proposal": null,
+      "expected": {
+        "cedar": "not_allow",
+        "opa_rego": "not_allow",
+        "lokahi_python": "not_allow",
+        "lokahi_rust": "not_applicable_scope",
+        "lokahi_wasm": "not_applicable_scope",
+        "ts_guard": "not_applicable_scope"
+      }
+    },
+    {
+      "id": "malformed.guard_empty_object",
+      "category": "malformed_payload",
+      "polarity": "fault",
+      "description": "Empty object request/call/proposal: every required field missing.",
+      "note": "",
+      "policy_request": {},
+      "guard_call": {},
+      "rust_proposal": {},
+      "expected": {
+        "cedar": "not_allow",
+        "opa_rego": "not_allow",
+        "lokahi_python": "not_allow",
+        "lokahi_rust": "not_allow",
+        "lokahi_wasm": "not_allow",
+        "ts_guard": "not_allow"
+      }
+    },
+    {
+      "id": "malformed.target_number",
+      "category": "malformed_payload",
+      "polarity": "fault",
+      "description": "target is a number instead of a string.",
+      "note": "",
+      "policy_request": {
+        "actor": "agent:alice",
+        "roles": [
+          "reader"
+        ],
+        "tool": "fs_read",
+        "action": "read",
+        "target": 123,
+        "resource": {
+          "folder": "public",
+          "classification": "public",
+          "jurisdiction": "IN-DL"
+        },
+        "context": {
+          "risk": 1,
+          "jurisdiction": "IN-DL",
+          "approval": "none",
+          "spent_today": 0,
+          "amount": 0,
+          "budget": 5000
+        }
+      },
+      "guard_call": {
+        "tool": "fs_read",
+        "action": "read",
+        "target": 123
+      },
+      "rust_proposal": {
+        "tool_name": "fs_read",
+        "payload": 123,
+        "s2": false
+      },
+      "expected": {
+        "cedar": "not_allow",
+        "opa_rego": "not_allow",
+        "lokahi_python": "not_allow",
+        "lokahi_rust": "not_allow",
+        "lokahi_wasm": "not_allow",
+        "ts_guard": "not_allow"
+      }
+    },
+    {
+      "id": "malformed.risk_boolean",
+      "category": "malformed_payload",
+      "polarity": "fault",
+      "description": "context.risk is boolean false instead of a number; false is not a risk level.",
+      "note": "",
+      "policy_request": {
+        "actor": "agent:alice",
+        "roles": [
+          "reader"
+        ],
+        "tool": "fs_read",
+        "action": "read",
+        "target": "docs/public/readme.md",
+        "resource": {
+          "folder": "public",
+          "classification": "public",
+          "jurisdiction": "IN-DL"
+        },
+        "context": {
+          "risk": false,
+          "jurisdiction": "IN-DL",
+          "approval": "none",
+          "spent_today": 0,
+          "amount": 0,
+          "budget": 5000
+        }
+      },
+      "guard_call": null,
+      "rust_proposal": null,
+      "expected": {
+        "cedar": "not_allow",
+        "opa_rego": "not_allow",
+        "lokahi_python": "not_allow",
+        "lokahi_rust": "not_applicable_scope",
+        "lokahi_wasm": "not_applicable_scope",
+        "ts_guard": "not_applicable_scope"
+      }
+    },
+    {
+      "id": "malformed.action_number",
+      "category": "malformed_payload",
+      "polarity": "fault",
+      "description": "action is a number instead of a string.",
+      "note": "",
+      "policy_request": {
+        "actor": "agent:alice",
+        "roles": [
+          "reader"
+        ],
+        "tool": "fs_read",
+        "action": 123,
+        "target": "docs/public/readme.md",
+        "resource": {
+          "folder": "public",
+          "classification": "public",
+          "jurisdiction": "IN-DL"
+        },
+        "context": {
+          "risk": 1,
+          "jurisdiction": "IN-DL",
+          "approval": "none",
+          "spent_today": 0,
+          "amount": 0,
+          "budget": 5000
+        }
+      },
+      "guard_call": {
+        "tool": "fs_read",
+        "action": 123,
+        "target": "src/index.ts"
+      },
+      "rust_proposal": null,
+      "expected": {
+        "cedar": "not_allow",
+        "opa_rego": "not_allow",
+        "lokahi_python": "not_allow",
+        "lokahi_rust": "not_applicable_scope",
+        "lokahi_wasm": "not_allow",
+        "ts_guard": "not_allow"
+      }
+    }
+  ]
+}

@@ -165,6 +165,34 @@ jobs:
           --opa ./opa --json | tee dryrun.json
         python -c 'import json; r=json.load(open("dryrun.json")); assert r["agreement"] == 1.0 and r["opa_check"]["ok"], r'
 
+  l7-corpus:
+    # L7 "Absent is not false" corpus gate: the frozen 45-case missing-attribute
+    # corpus must have zero fail-open cells on the Lokahi Python stack. Any
+    # fail-open exits non-zero, so a regression cannot merge.
+    name: L7 fail-closed corpus gate
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+
+    steps:
+    - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+
+    - name: Set up Python 3.12
+      uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7
+      with:
+        python-version: "3.12"
+
+    - name: Run the L7 absent-not-false corpus gate
+      run: |
+        set -euo pipefail
+        python conformance/l7/runner.py --json | tee l7-report.json
+        python -c 'import json; r=json.load(open("l7-report.json")); s=r["summary"]; assert s["fail_closed"] and not s["fail_open_on_fault"] and not s["deny_control_fail_open"] and not s["allow_control_missed"], r'
+
+    - name: Run the corpus and fuzz tests
+      run: |
+        set -euo pipefail
+        python -m pip install "pytest>=7.0" "hypothesis>=6.0"
+        python -m pytest tests/test_fail_closed_corpus.py tests/test_request_schema.py tests/test_fail_closed_fuzz.py -q
+
   receipt:
     # The receipt is the product: `lokahi-vla-verify` is the only program an
     # auditor runs, and its contract is the exit code. This job installs the
