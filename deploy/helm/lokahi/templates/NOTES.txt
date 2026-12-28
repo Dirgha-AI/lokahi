@@ -1,11 +1,12 @@
-Lokahi {{ .Chart.AppVersion }} is installed.
+Lokahi {{ .Chart.AppVersion }} is installed in namespace {{ .Values.namespace }}.
 
-This chart does not pull a published container image. Nothing in the Lokahi
-repository builds or pushes one (ROADMAP.md R1-26 records "no CI action"), so
-the default image is a local build:
+The default image is published to ghcr.io and pinned by digest:
 
-  {{ .Values.image.repository }}:{{ .Values.image.tag }}
+  {{ .Values.image.repository }}{{ if .Values.image.digest }}@{{ .Values.image.digest }}{{ else }}:{{ .Values.image.tag }}{{ end }}
 
-If the pods are in ImagePullBackOff, that image was not loaded on the node.
-Build it from Dockerfile.lokahi and load it, or set image.repository,
-image.tag and image.pullPolicy to a registry you control.
+To use your own build instead, build it from Dockerfile.lokahi and set
+image.repository, image.tag, image.digest (empty) and image.pullPolicy.
+
+The chart renders a NetworkPolicy that allows ingress only on the gateway
+port and egress only to DNS{{ if .Values.networkPolicy.allowHttpsEgress }} and HTTPS{{ end }}.
+Set networkPolicy.ingressFrom to restrict which pods may reach the gateway.

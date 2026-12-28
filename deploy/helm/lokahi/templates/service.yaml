@@ -2,6 +2,7 @@ apiVersion: v1
 kind: Service
 metadata:
   name: {{ include "lokahi.fullname" . }}
+  namespace: {{ .Values.namespace }}
   labels:
     {{- include "lokahi.labels" . | nindent 4 }}
 spec:

@@ -52,4 +52,4 @@ These are documented boundaries, stated here so a report does not repeat them:
 ## Supported versions
 
 The latest tagged release receives security fixes. The current version is
-`1.3.1` (`pyproject.toml`).
+`1.3.4` (`pyproject.toml`).

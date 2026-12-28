@@ -34,6 +34,8 @@ from dataclasses import dataclass, field
 from email.message import EmailMessage
 from typing import Any, Optional
 
+from lokahi_url import open_http
+
 LINK_PREFIX = "lokahi-approval/1"
 
 
@@ -177,7 +179,7 @@ class WebhookChannel(Channel):
             self.url, data=json.dumps(notice.as_dict()).encode("utf-8"),
             method="POST", headers=self.headers,
         )
-        with urllib.request.urlopen(request, timeout=self.timeout):
+        with open_http(request, timeout=self.timeout):
             pass
 
 
@@ -202,7 +204,7 @@ class SlackChannel(Channel):
             method="POST",
             headers={"Content-Type": "application/json"},
         )
-        with urllib.request.urlopen(request, timeout=self.timeout):
+        with open_http(request, timeout=self.timeout):
             pass
 
 

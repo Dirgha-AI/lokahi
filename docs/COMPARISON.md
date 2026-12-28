@@ -2,7 +2,7 @@
 
 This is a landscape of the systems a buyer will put next to Lokahi when the question is
 "what stops a bad action reaching the actuator". It is written against the tree at
-`v1.3.1` (the VLA gate is `v1.4.0-draft` inside that branch, see
+`v1.3.4` (the VLA gate is in `tools/vla/` in that tree, see
 [LOKAHI_VLA.md](LOKAHI_VLA.md)), and every claim about a third-party system carries the URL
 it was read from.
 
@@ -260,9 +260,10 @@ Stated first and without softening:
    the gate cannot load is a hard error. For "do not hit the fixture", MoveIt is the more capable
    checker today.
 6. **Integration and operations.** ros2_control is where commands are actually enforced on real
-   hardware; MoveIt and Isaac have real ecosystems next to them. Lokahi's hold driver is planned
+   hardware; MoveIt and Isaac have real ecosystems next to them. Lokahi's PLC hold driver is planned
    (`v1.5.0`, see [STANDARDS_MATRIX.md](STANDARDS_MATRIX.md) §C), its receipts and verify CLI are
-   planned (`v1.4.0`), its ledger is in memory, and there is no OPC UA or Modbus write in the tree.
+   in this tree (`tools/vla/rollout_receipt.py`, `lokahi-vla-verify`), its ledger is in memory, and
+   there is no OPC UA or Modbus write in the tree.
 
 What Lokahi covers that no other row does — stated as scope, not as superiority: a **policy-agnostic
 per-chunk decision** (D1 with D2) combined with **temporal integrity of the chunk** (D3), **a

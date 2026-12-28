@@ -3,7 +3,7 @@ name: Publish to PyPI
 # Trusted Publishing (OIDC) is the only upload path in this workflow: no
 # PyPI password or API token is stored in this repository.
 #
-# PyPI pending-publisher identity — these four values must match
+# PyPI trusted-publisher identity — these four values must match
 # docs/releasing-pypi.md byte-for-byte:
 #   owner: Dirgha-AI
 #   repository: lokahi
@@ -15,10 +15,9 @@ name: Publish to PyPI
 # uploads; a manual workflow_dispatch uploads only when dry_run is
 # explicitly set to false (the default is true: build and check only).
 #
-# NOTE: the older .github/workflows/publish.yml also triggers on
-# release:published. Retire that file before the first release through
-# this workflow, or both will attempt the same immutable upload.
-# See docs/releasing-pypi.md.
+# The older .github/workflows/publish.yml was retired in 6f833ec and is
+# absent from main; publish-pypi.yml is the only workflow triggered by
+# release:published (tests/test_doc_claims.py enforces both).
 on:
   release:
     types: [published]
@@ -37,7 +36,11 @@ jobs:
   build:
     name: Build and check distributions
     runs-on: ubuntu-latest
-    timeout-minutes: 15
+    timeout-minutes: 20
+    permissions:
+      contents: read
+      id-token: write
+      attestations: write
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -49,17 +52,127 @@ jobs:
         run: |
           python -m pip install --upgrade pip
           python -m pip install build twine
+      - name: Pre-upload version check (PyPI JSON)
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          RELEASE_TAG: ${{ github.event.release.tag_name }}
+        run: |
+          python - <<'PY'
+          import json
+          import os
+          import sys
+          import tomllib
+          import urllib.error
+          import urllib.request
+
+          version = tomllib.load(open("pyproject.toml", "rb"))["project"]["version"]
+          event = os.environ.get("EVENT_NAME", "")
+          tag = os.environ.get("RELEASE_TAG", "")
+          if event == "release" and tag and tag != f"v{version}":
+              sys.exit(f"release tag {tag!r} does not match pyproject.toml version {version!r}")
+          url = "https://pypi.org/pypi/lokahi/json"
+          try:
+              with urllib.request.urlopen(url, timeout=20) as response:
+                  data = json.load(response)
+          except urllib.error.HTTPError as exc:
+              if exc.code != 404:
+                  raise
+              data = {"releases": {}}
+          existing = sorted(data.get("releases", {}))
+          if version in existing:
+              sys.exit(
+                  f"lokahi {version} already exists on PyPI (releases: {', '.join(existing)}). "
+                  "PyPI versions are immutable: bump the version in pyproject.toml, "
+                  "lokahi.__version__, CITATION.cff, the Helm chart and the docs, then tag "
+                  "a new release. See docs/releasing-pypi.md."
+              )
+          print(f"lokahi {version} is not on PyPI yet (existing: {', '.join(existing)}); proceeding")
+          PY
       - name: Legacy gate tests (as in publish.yml)
         run: python tests/test_core.py && python tests/test_decisions.py
-      - name: Build sdist and wheel
-        run: python -m build
+      - name: Create SBOM directory
+        run: mkdir -p sbom
+      - name: Generate CycloneDX SBOM
+        uses: anchore/sbom-action@dfcb83b97731532d72be422cbc51ee64adb6fd56 # v0.24.4
+        with:
+          path: .
+          format: cyclonedx-json
+          output-file: sbom/lokahi.cdx.json
+          upload-artifact: false
+          upload-release-assets: false
+      - name: Generate SPDX SBOM
+        uses: anchore/sbom-action@dfcb83b97731532d72be422cbc51ee64adb6fd56 # v0.24.4
+        with:
+          path: .
+          format: spdx-json
+          output-file: sbom/lokahi.spdx.json
+          upload-artifact: false
+          upload-release-assets: false
+      - name: Set reproducible-build epoch
+        id: epoch
+        run: echo "value=$(git show -s --format=%ct HEAD)" >> "$GITHUB_OUTPUT"
+      - name: Build sdist and wheel (reproducible)
+        env:
+          SOURCE_DATE_EPOCH: ${{ steps.epoch.outputs.value }}
+        run: |
+          set -euo pipefail
+          python -m build --outdir dist-a
+          python -m build --outdir dist-b
+          sdist_name=$(basename dist-a/*.tar.gz)
+          python scripts/normalize_sdist.py "dist-a/$sdist_name" dist-a/normalized.tar.gz "$SOURCE_DATE_EPOCH"
+          python scripts/normalize_sdist.py "dist-b/$sdist_name" dist-b/normalized.tar.gz "$SOURCE_DATE_EPOCH"
+          python - <<'PY'
+          import hashlib
+          import pathlib
+          import sys
+
+          def digest(path):
+              return hashlib.sha256(pathlib.Path(path).read_bytes()).hexdigest()
+
+          wheel_a = next(pathlib.Path("dist-a").glob("*.whl"))
+          wheel_b = next(pathlib.Path("dist-b").glob("*.whl"))
+          checks = {
+              "wheel": (digest(wheel_a), digest(wheel_b)),
+              "sdist": (digest("dist-a/normalized.tar.gz"), digest("dist-b/normalized.tar.gz")),
+          }
+          for name, (first, second) in checks.items():
+              if first != second:
+                  sys.exit(f"reproducible build check failed for {name}: {first} != {second}")
+              print(f"reproducible {name}: {first}")
+          PY
+          mkdir -p dist
+          cp dist-a/*.whl dist/
+          cp dist-a/normalized.tar.gz "dist/$sdist_name"
+          rm -rf dist-a dist-b
       - name: Check distributions
         run: python -m twine check dist/*
+      - name: Assemble release assets and SHA256SUMS
+        run: |
+          set -euo pipefail
+          mkdir -p release
+          cp dist/*.whl dist/*.tar.gz release/
+          cp sbom/lokahi.cdx.json sbom/lokahi.spdx.json release/
+          (cd release && sha256sum * > SHA256SUMS)
+          cat release/SHA256SUMS
+      - name: Attest build provenance
+        uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
+        with:
+          subject-path: |
+            release/*.whl
+            release/*.tar.gz
+            release/lokahi.cdx.json
+            release/lokahi.spdx.json
+            release/SHA256SUMS
       - name: Store distributions
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: dist
           path: dist/
+      - name: Store release assets
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: release-assets
+          path: release/
 
   publish:
     name: Publish to PyPI
@@ -82,3 +195,25 @@ jobs:
           name: dist
           path: dist/
       - uses: pypa/gh-action-pypi-publish@7245906fb61fa33a13554f9d5fb856fe61758086 # v1.14.3
+
+  release-assets:
+    name: Attach artifacts to the GitHub release
+    needs: [build, publish]
+    if: ${{ github.event_name == 'release' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: release-assets
+          path: release/
+      - name: Upload release assets
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          RELEASE_TAG: ${{ github.event.release.tag_name }}
+          REPOSITORY: ${{ github.repository }}
+        run: |
+          set -euo pipefail
+          gh release upload "$RELEASE_TAG" release/* --clobber -R "$REPOSITORY"

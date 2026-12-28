@@ -1,11 +1,11 @@
 # Enterprise RFP checklist — self-assessed
 
-Sixty questions a security or procurement team will ask. Answered honestly, with
+Sixty-eight questions a security or procurement team will ask. Answered honestly, with
 the evidence a reviewer can check and the roadmap item for anything missing.
 
 **Legend:** Met · Partial · Not met · Planned (phase)
 
-Counts: **Met 24 · Partial 14 · Not met 14 · Planned 8** (as of v1.1.0).
+Counts: **Met 38 · Partial 10 · Not met 20** (as of v1.3.4).
 
 ---
 
@@ -128,4 +128,4 @@ The three that matter most for a first production deployment:
 - **B2** passkey approvals (a signing key on a laptop is not a human check)
 - **F5** HA (one process is not a control plane)
 
-None of those are code-complete in v1.1.0.
+None of those are code-complete in v1.3.4.

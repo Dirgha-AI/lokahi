@@ -57,6 +57,7 @@ HARD_FORMAT_ONLY = {
 # Every other approved third-party import in tools/: root -> (extra, dist).
 OPTIONAL_IMPORTS = {
     "cryptography": ("signatures", "cryptography"),
+    "defusedxml": ("xml", "defusedxml"),
     "fastmcp": ("mcp", "fastmcp"),
     "coal": ("vla-geometry", "coal"),
     "pinocchio": ("vla-kinematics", "pin"),

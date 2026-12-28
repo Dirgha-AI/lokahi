@@ -33,6 +33,8 @@ import urllib.request
 from dataclasses import dataclass, field
 from typing import Any, Optional
 
+from lokahi_url import open_http
+
 DEFAULT_QUEUE_SIZE = 2048
 DEFAULT_TIMEOUT = 3.0
 
@@ -86,7 +88,7 @@ class Sink:
 
 def _http_post(url: str, body: bytes, headers: dict[str, str], timeout: float) -> int:
     request = urllib.request.Request(url, data=body, method="POST", headers=headers)
-    with urllib.request.urlopen(request, timeout=timeout) as response:
+    with open_http(request, timeout=timeout) as response:
         return response.status
 
 

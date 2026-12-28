@@ -19,9 +19,10 @@ Credits: the optional backend is Pinocchio
 from __future__ import annotations
 
 import math
-import xml.etree.ElementTree as ElementTree
 from dataclasses import dataclass
 from typing import Any, Mapping, Sequence
+
+import lokahi_xml
 
 KINEMATICS_EXTRA = "lokahi[vla-kinematics]"
 _SUPPORTED_JOINTS = ("revolute", "continuous", "prismatic", "fixed")
@@ -172,8 +173,8 @@ class UrdfChain:
     def from_urdf(cls, document: str, base_link: str | None = None,
                   tip_link: str | None = None) -> "UrdfChain":
         try:
-            root = ElementTree.fromstring(document)
-        except ElementTree.ParseError as exc:
+            root = lokahi_xml.fromstring(document)
+        except (lokahi_xml.ParseError, lokahi_xml.XmlRefusedError) as exc:
             raise KinematicsError(f"URDF is not well-formed XML: {exc}") from exc
         if root.tag != "robot":
             raise KinematicsError(f"URDF root must be <robot>, got <{root.tag}>")
