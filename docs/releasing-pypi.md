@@ -107,11 +107,13 @@ would attempt the same immutable upload) and used the floating pin
 Replacement: `.github/workflows/publish-pypi.yml` alone (same
 trusted-publishing path, action pinned by full commit SHA).
 `tests/test_doc_claims.py` fails if `publish.yml` is ever restored, if any
-workflow other than `publish-pypi.yml` and `publish-image.yml` gains a
-`release:` trigger, or if any other workflow references
-`gh-action-pypi-publish`. The container image is published separately by
-`.github/workflows/publish-image.yml` (ghcr.io, `packages: write` with the
-ephemeral `GITHUB_TOKEN`).
+workflow other than `publish-pypi.yml` gains a `release:` trigger, or if any
+other workflow references `gh-action-pypi-publish`. The container image is
+published separately by `.github/workflows/publish-image.yml` (manual
+dispatch, ghcr.io, `packages: write` with the ephemeral `GITHUB_TOKEN`): the
+release engineer dispatches it for the version, reads the digest from the run
+summary, and pins it in `deploy/helm/lokahi/values.yaml` (`image.digest`)
+before creating the release.
 
 ## Release sequence — the exact order
 
@@ -248,6 +250,44 @@ and publish that. Yanking a bad version only hides it from default
 installs; it stays installable by exact pin, so it is a tourniquet, not
 a rollback. Deleting a GitHub release/tag does not delete anything from
 PyPI.
+
+## Local proof for 1.3.4 (dock device, no upload)
+
+Run on the dock device (`instabox-desktop-d08`, Linux x86_64, Python 3.13.5)
+from the release tree, before the GitHub release was created:
+
+```text
+python -m pytest tests -q -p no:cacheprovider
+2369 passed, 17 skipped, 1160 subtests passed in 112.44s
+
+python tools/conformance.py
+51/51 checks passed
+
+python -m build (twice, SOURCE_DATE_EPOCH=<commit time>) + scripts/normalize_sdist.py
+wheel  sha256 0be6af0f282a3dc4c36c3cffd6339f530c6bdd2091a4bb190bba91a16f026239  (identical in both builds)
+sdist  sha256 2358f49d07558d1fe9d298d43a7240e89b2a4aadec5391c087cff7680d18764d  (identical in both builds)
+python -m twine check dist/*
+lokahi-1.3.4-py3-none-any.whl: PASSED
+lokahi-1.3.4.tar.gz: PASSED
+
+cyclonedx-py requirements --pyproject pyproject.toml --of JSON --output-reproducible
+CycloneDX 1.6, component lokahi 1.3.4, 0 runtime components
+syft dir:. -o spdx-json
+SPDX-2.3, 97 packages, 12 files
+
+helm lint deploy/helm/lokahi
+1 chart(s) linted, 0 chart(s) failed
+helm template lokahi deploy/helm/lokahi | trivy config --config-data deploy/helm/lokahi/trivy-data -
+0 misconfigurations
+trivy config Dockerfile.lokahi
+0 misconfigurations
+checkov -f rendered.yaml --framework kubernetes
+90 passed, 0 failed (after the image digest pin; CKV_K8S_43 was the last finding)
+bandit -r tools
+0 findings for B310/B314/B405/B608 (62 pre-existing low-severity findings elsewhere)
+cargo-audit audit (dak, tools/wasm_preflight)
+0 vulnerabilities, 0 warnings
+```
 
 ## Local proof for the M4 milestone (1.3.3, dirgha-server, no upload)
 

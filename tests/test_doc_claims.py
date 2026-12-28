@@ -104,7 +104,7 @@ def test_old_publish_workflow_is_retired_and_pypi_is_the_only_release_workflow()
             release_workflows.append(name)
         if "gh-action-pypi-publish" in text:
             pypi_uploaders.append(name)
-    assert release_workflows == ["publish-image.yml", "publish-pypi.yml"], release_workflows
+    assert release_workflows == ["publish-pypi.yml"], release_workflows
     assert pypi_uploaders == ["publish-pypi.yml"], pypi_uploaders
 
 
