@@ -2,7 +2,7 @@
 
 GitHub Actions minutes are finite and now exhausted, so the CI has a second home:
 `.gitea/workflows/ci.yml` (Gitea) and `.forgejo/workflows/ci.yml` (Forgejo), which
-are byte-identical. Both are checked in next to `.github/workflows/ci.yml`, which
+are byte-identical. Both are checked in next to `.github/workflows/ci-heavy.yml`, which
 stays valid for whenever GitHub minutes exist again.
 
 This page covers what the workflow needs from a runner and how to register one.
@@ -276,7 +276,7 @@ The three files were checked from the working tree on the machine that wrote the
 - Every repository path a step invokes (`tests/*.py`, `tools/*.py`, `demo.py`,
   `examples/*.py`, `tools/wasm_preflight`) exists in the checkout, and every
   `$LOKAHI_PY` use comes after the step that sets it.
-- Step names were compared with `.github/workflows/ci.yml`: 23 / 4 / 7 source
+- Step names were compared with `.github/workflows/ci-heavy.yml`: 23 / 4 / 7 source
   steps map to 23 / 4 / 8 here, with the three GitHub-only steps accounted for by
   their replacements and one venv step added for the packaging job.
 - The two workflow copies compare byte for byte.

@@ -118,7 +118,7 @@ independent review. Per-gap evidence:
 | OPA HTTP API + `decision_id` | `tools/lokahi_http.py`, `tools/lokahi_ops.py` | `tests/test_http_opa_api.py` | live server: `/v1/data/lokahi/allow`, `/decision`, `/v1/status`, `/v1/health` |
 | Decision-log uploader | `tools/lokahi_decision_log_upload.py` | `tests/test_decision_log_upload.py` | real gzip POST to local receiver, 2 events, masked key, labels |
 | Coverage + bench | `tools/lokahi_policy_coverage.py` | `tests/test_policy_coverage.py` | example: 6/6 rules covered, p50 21.8 µs, 41.8k ops/s |
-| CI + docs + changelog | `.github/workflows/ci.yml`, `docs/POLICY_CLI.md`, `docs/OPA-PARITY.md`, `docs/REGO-COVERAGE.md`, `CHANGELOG.md` | CI `policy` job | pinned OPA v1.23.3 dry run in CI |
+| CI + docs + changelog | `.github/workflows/ci-heavy.yml`, `docs/POLICY_CLI.md`, `docs/OPA-PARITY.md`, `docs/REGO-COVERAGE.md`, `CHANGELOG.md` | CI `policy` job | pinned OPA v1.23.3 dry run in CI |
 
 Remaining gaps above are ordered by value for a policy-engine user:
 comprehensions/`every`/`some` and functions first (they unblock the largest

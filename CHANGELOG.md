@@ -3,6 +3,7 @@
 ## [Unreleased]
 
 ### Added
+- **Autonomous auto-merge rail (SANC-425):** `.github/workflows/ci-fast.yml` is the blocking pull-request gate (`lint`, `unit`, `dak-rust`, `drift`, `secret-scan`, `review-guard`; target under five minutes) and `.github/workflows/ci-heavy.yml` replaces `ci.yml` as the post-merge heavy suite (full suite matrix, witness conformance, policy/OPA dry run, L7 corpus, receipt path, WASM kernel, cargo-audit over all three lockfiles, packaging, and the adversarial/fuzz rig folded in from `conformance-hardening.yml`) with an `open-regression-issue` job that files a P0 `post-merge-regression` issue on failure. `.github/workflows/auto-merge.yml` runs `scripts/auto-merge-guard.mjs` (founder-gate paths, version bumps, blast radius over 15 files or 800 LOC, declared-scope and tests-added checks), applies `risk:*`/`founder-gate` labels, enables `gh pr merge --auto --squash --delete-branch` when `ci-fast` and the `river-review` status pass, and bounces failures with the exact log tail (max 3 attempts, then `needs-human`). `scripts/secret-scan.mjs` scans added diff lines; `scripts/setup-auto-merge.sh` is the idempotent repo setup; `scripts/post-merge-heavy.sh` triggers the heavy suite or an InstaBox run; `docs/auto-merge.md` documents the rail; `.github/CODEOWNERS` lists founder-gate paths only.
 - **CI: `dak` Rust workspace tests and full lockfile audit.** New `dak` job
   runs `cargo test --workspace --locked` as root (the V-00 test drops the
   direct client to uid `nobody`; non-root runs now fail closed with a named

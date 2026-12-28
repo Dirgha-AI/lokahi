@@ -1,4 +1,4 @@
-name: Lokahi CI
+name: Lokahi CI heavy
 
 # Every branch, every pull request. The VLA gate is the only thing between a
 # learned policy and an actuator, and no change anywhere in this tree may reach
@@ -7,8 +7,10 @@ name: Lokahi CI
 # nowhere in CI, so a regression in the action gate shipped green.
 on:
   push:
-  pull_request:
+    branches: [main]
   workflow_dispatch:
+  schedule:
+    - cron: '0 4 * * *'
 
 env:
   PIP_DISABLE_PIP_VERSION_CHECK: "1"
@@ -390,26 +392,6 @@ jobs:
       working-directory: tools/wasm_preflight
       run: cargo build --target wasm32-unknown-unknown --release
 
-  dak:
-    # The dak Rust workspace (facts, policy, monitor, evidence, sandbox,
-    # gateway). The V-00 test drops the direct client to uid `nobody`, which
-    # needs root; the suite runs as root and the step asserts the root-only
-    # test actually ran. A non-root run fails closed with a named reason
-    # instead of a false pass.
-    name: Rust dak workspace
-    runs-on: ubuntu-latest
-    timeout-minutes: 20
-    steps:
-    - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
-    - uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # stable
-    - name: Test the dak workspace as root (V-00 drops to uid nobody)
-      working-directory: dak
-      run: |
-        set -euo pipefail
-        sudo env "PATH=$PATH" "CARGO_HOME=${CARGO_HOME:-$HOME/.cargo}" "RUSTUP_HOME=${RUSTUP_HOME:-$HOME/.rustup}" \
-          cargo test --workspace --locked | tee dak-test.log
-        grep -q 'test v00_direct_call_from_nobody_fails_gateway_path_succeeds ... ok' dak-test.log
-
   cargo-audit:
     name: Cargo audit (RustSec)
     runs-on: ubuntu-latest
@@ -465,3 +447,72 @@ jobs:
           echo "build artifacts are not ignored"; exit 1
         fi
         echo "clean"
+
+  hardening:
+    # Adversarial corpus, kill/tamper rig and bounded fuzz smoke campaigns
+    # (moved from conformance-hardening.yml into the post-merge heavy suite).
+    name: Adversarial, fuzz smoke and kill/tamper rig
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+
+    steps:
+    - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+
+    - name: Set up Python 3.12
+      uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7
+      with:
+        python-version: "3.12"
+
+    - name: Install dependencies
+      run: |
+        python -m pip install --upgrade pip
+        python -m pip install "pytest>=7.0" "cryptography>=42.0" "wasmtime>=15.0" "hypothesis>=6.0"
+
+    - name: Build and test the WASM pre-flight module
+      run: |
+        rustup target add wasm32-unknown-unknown
+        cd tools/wasm_preflight
+        cargo test --release
+        cargo build --release --target wasm32-unknown-unknown
+
+    - name: Adversarial conformance suite
+      run: python conformance/adversarial/v1/runner.py
+
+    - name: Kill/tamper rig
+      run: python conformance/killtamper/v1/rig.py
+
+    - name: Python fuzz smoke
+      run: python conformance/fuzz/v1/fuzzer.py --cases 20000 --workers 2 --seed 306
+
+    - name: Rust WASM fuzz smoke
+      run: |
+        cd conformance/fuzz/v1/wasm_fuzzer
+        cargo run --release -- --cases 100000 --threads 2 --seed 306
+
+  open-regression-issue:
+    name: open-regression-issue
+    needs: [suite, witness, policy, l7-corpus, receipt, python, rust, cargo-audit, packaging, hardening]
+    if: failure() && github.event_name == 'push' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      issues: write
+    steps:
+      - name: Open or update the P0 post-merge regression issue
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          SHA: ${{ github.sha }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: |
+          set -euo pipefail
+          title="P0 post-merge regression: ci-heavy failed on main at ${SHA:0:12}"
+          body=$(printf 'ci-heavy failed on `main` at `%s`.\n\nRun: %s\n\nA fix-or-revert worker should pick this up from the tracker.\n' "$SHA" "$RUN_URL")
+          existing=$(gh issue list --repo "$REPO" --label post-merge-regression --state open --search "$SHA" --json number --jq '.[0].number // empty')
+          if [ -n "$existing" ]; then
+            gh issue comment "$existing" --repo "$REPO" --body "$body"
+            echo "updated issue #$existing"
+          else
+            gh issue create --repo "$REPO" --title "$title" --label post-merge-regression --label p0 --body "$body"
+          fi

@@ -1,0 +1,48 @@
+# Code owners for Lokahi.
+#
+# Founder-gate paths are owned by @salikshah: a pull request that touches one
+# never auto-merges (see docs/auto-merge.md and scripts/auto-merge-guard.mjs).
+# Routine paths are owned by the autonomous pipeline and do not request a human
+# review. When the @dirghaai/maintainers team exists, replace @salikshah.
+
+# Release, publish and the CI merge-gate workflows themselves
+/.github/workflows/publish*          @salikshah
+/.github/workflows/ci-fast.yml       @salikshah
+/.github/workflows/ci-heavy.yml      @salikshah
+/.github/workflows/auto-merge.yml    @salikshah
+/.github/workflows/drift-gate.yml    @salikshah
+/.github/CODEOWNERS                  @salikshah
+/scripts/auto-merge-guard.mjs        @salikshah
+/scripts/secret-scan.mjs             @salikshah
+/scripts/setup-auto-merge.sh         @salikshah
+/scripts/post-merge-heavy.sh         @salikshah
+
+# Core fail-closed policy engine, gateway, signing, approvals and witness code
+/tools/lokahi.py                     @salikshah
+/tools/mcp_stdio_proxy.py            @salikshah
+/tools/lokahi_policy_frontends.py    @salikshah
+/tools/lokahi_failsecure.py          @salikshah
+/tools/lokahi_killswitch.py          @salikshah
+/tools/lokahi_sign.py                @salikshah
+/tools/lokahi_approve.py             @salikshah
+/tools/lokahi_consent.py             @salikshah
+/tools/lokahi_evidence.py            @salikshah
+/tools/lokahi_acl.py                 @salikshah
+/tools/lokahi_authzen.py             @salikshah
+/tools/lokahi_oauth.py               @salikshah
+/tools/ledger_signing.py             @salikshah
+/tools/lokahi_verify.py              @salikshah
+/tools/lokahi_verdict_chain.py       @salikshah
+/tools/witness/verifier/             @salikshah
+/tools/witness/attestation/          @salikshah
+/tools/witness/ledger/               @salikshah
+/dak/crates/dak-policy/              @salikshah
+/dak/crates/dak-gateway/             @salikshah
+/dak/crates/dak-sandbox/             @salikshah
+/deploy/helm/                        @salikshah
+
+# Public copy and submissions
+/paper/                              @salikshah
+/docs/paper/                         @salikshah
+/submissions/                        @salikshah
+/grants/                             @salikshah

@@ -248,7 +248,7 @@ if __name__ == "__main__":
 
 ## CI Integration
 
-Add to `.github/workflows/ci.yml`:
+Add to `.github/workflows/ci-heavy.yml`:
 
 ```yaml
 fuzz:
