@@ -1,32 +1,29 @@
 #!/usr/bin/env bash
 # setup-auto-merge.sh — idempotent repo setup for the autonomous auto-merge rail.
 #
-#   scripts/setup-auto-merge.sh <owner/repo> [--branch main] [--dry-run] [--check] [--no-protection]
+#   scripts/setup-auto-merge.sh <owner/repo> [--dry-run] [--check]
 #
 # Applies, only when different from the current state:
 #   - repo settings: allow_auto_merge, squash-only merges, delete branch on merge
 #   - labels: auto-merge, founder-gate, needs-human, risk:low|medium|high,
 #     review:approved, post-merge-regression, p0
-#   - branch protection on <branch>: required checks = the ci-fast jobs +
-#     review-guard + the drift gate; required_linear_history; enforce_admins false
+#
+# Branch protection is managed separately by scripts/setup-branch-protection.sh
+# in Dirgha-AI/.github; this script never touches it.
 #
 # Exit codes: 0 configured (or already configured), 1 --check found drift, 2 usage/API error.
 
 set -euo pipefail
 
 REPO=""
-BRANCH="main"
 DRY_RUN=0
 CHECK=0
-PROTECTION=1
 
 while [ $# -gt 0 ]; do
   case "$1" in
-    --branch) BRANCH="${2:?--branch needs a value}"; shift ;;
     --dry-run) DRY_RUN=1 ;;
     --check) CHECK=1 ;;
-    --no-protection) PROTECTION=0 ;;
-    -h|--help) sed -n '2,14p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
+    -h|--help) sed -n '2,12p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
     -*) echo "setup-auto-merge: unknown option $1" >&2; exit 2 ;;
     *) REPO="$1" ;;
   esac
@@ -34,16 +31,14 @@ while [ $# -gt 0 ]; do
 done
 
 if [ -z "$REPO" ]; then
-  echo "usage: scripts/setup-auto-merge.sh <owner/repo> [--branch main] [--dry-run] [--check] [--no-protection]" >&2
+  echo "usage: scripts/setup-auto-merge.sh <owner/repo> [--dry-run] [--check]" >&2
   exit 2
 fi
 
 NAME="${REPO##*/}"
 case "$NAME" in
-  arniko) REQUIRED_CHECKS=("lint" "typecheck" "unit" "drift" "secret-scan" "review-guard" "drift-gate / Drift gate (arniko)") ;;
-  lokahi) REQUIRED_CHECKS=("lint" "unit" "dak-rust" "drift" "secret-scan" "review-guard" "drift-gate / Drift gate (lokahi)") ;;
-  savvy) REQUIRED_CHECKS=("lint" "unit" "drift" "secret-scan" "review-guard" "drift-gate / Drift gate (savvy)") ;;
-  *) echo "setup-auto-merge: no required-check list for $REPO (known: arniko, lokahi, savvy)" >&2; exit 2 ;;
+  arniko|lokahi|savvy) ;;
+  *) echo "setup-auto-merge: unknown repo $REPO (known: arniko, lokahi, savvy)" >&2; exit 2 ;;
 esac
 
 LABELS=(
@@ -113,64 +108,8 @@ for spec in "${LABELS[@]}"; do
   fi
 done
 
-# --- branch protection -------------------------------------------------------
-if [ "$PROTECTION" -eq 1 ]; then
-  checks_json="$(printf '%s\n' "${REQUIRED_CHECKS[@]}" | jq -R . | jq -s .)"
-  want_body="$(jq -n --argjson checks "$checks_json" '{
-    required_status_checks: { strict: false, contexts: $checks },
-    enforce_admins: false,
-    required_pull_request_reviews: null,
-    restrictions: null,
-    required_linear_history: true,
-    allow_force_pushes: false,
-    allow_deletions: false,
-    required_conversation_resolution: true
-  }')"
-  current_prot="$(gh api "repos/$REPO/branches/$BRANCH/protection" 2>/dev/null || true)"
-  if printf '%s' "$current_prot" | jq -e '.status? == "403" or ((.message? // "") | test("Resource not accessible"))' >/dev/null 2>&1; then
-    PROTECTION_FAILED=1
-    say "branch protection ($BRANCH): token lacks admin permission (403); run with a classic repo-scoped token"
-  elif [ -z "$current_prot" ] || printf '%s' "$current_prot" | jq -e '.message? == "Branch not protected"' >/dev/null 2>&1; then
-    DRIFT=1
-    if [ "$CHECK" -eq 1 ]; then
-      say "branch protection ($BRANCH): missing"
-    elif [ "$DRY_RUN" -eq 1 ]; then
-      say "branch protection ($BRANCH): would create with required checks: ${REQUIRED_CHECKS[*]}"
-    else
-      printf '%s' "$want_body" | gh api -X PUT "repos/$REPO/branches/$BRANCH/protection" --input - >/dev/null
-      say "branch protection ($BRANCH): created"
-    fi
-  else
-    cur_checks="$(printf '%s' "$current_prot" | jq -r '.required_status_checks.contexts // [] | sort | join(",")')"
-    want_checks="$(printf '%s\n' "${REQUIRED_CHECKS[@]}" | sort | paste -sd, -)"
-    cur_strict="$(printf '%s' "$current_prot" | jq -r '.required_status_checks.strict // false')"
-    cur_linear="$(printf '%s' "$current_prot" | jq -r '.required_linear_history.enabled // false')"
-    cur_admins="$(printf '%s' "$current_prot" | jq -r '.enforce_admins.enabled // false')"
-    cur_force="$(printf '%s' "$current_prot" | jq -r '.allow_force_pushes.enabled // false')"
-    cur_del="$(printf '%s' "$current_prot" | jq -r '.allow_deletions.enabled // false')"
-    if [ "$cur_checks" = "$want_checks" ] && [ "$cur_strict" = "false" ] && [ "$cur_linear" = "true" ] \
-      && [ "$cur_admins" = "false" ] && [ "$cur_force" = "false" ] && [ "$cur_del" = "false" ]; then
-      say "branch protection ($BRANCH): already configured"
-    else
-      DRIFT=1
-      if [ "$CHECK" -eq 1 ]; then
-        say "branch protection ($BRANCH): drift (checks: $cur_checks)"
-      elif [ "$DRY_RUN" -eq 1 ]; then
-        say "branch protection ($BRANCH): would update required checks to: ${REQUIRED_CHECKS[*]}"
-      else
-        printf '%s' "$want_body" | gh api -X PUT "repos/$REPO/branches/$BRANCH/protection" --input - >/dev/null
-        say "branch protection ($BRANCH): updated"
-      fi
-    fi
-  fi
-fi
-
-if [ "${PROTECTION_FAILED:-0}" -eq 1 ]; then
-  say "setup-auto-merge: repo settings and labels done; branch protection was not applied (token lacks admin permission)"
-  exit 2
-fi
 if [ "$CHECK" -eq 1 ] && [ "$DRIFT" -eq 1 ]; then
   say "setup-auto-merge: drift detected on $REPO"
   exit 1
 fi
-say "setup-auto-merge: $REPO is configured"
+say "setup-auto-merge: $REPO is configured (branch protection: see Dirgha-AI/.github scripts/setup-branch-protection.sh)"
