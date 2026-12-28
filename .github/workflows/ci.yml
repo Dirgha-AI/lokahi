@@ -40,7 +40,7 @@ jobs:
     - name: Install test dependencies
       run: |
         python -m pip install --upgrade pip
-        python -m pip install "pytest>=7.0" "cryptography>=42.0" "wasmtime>=15.0" numpy "hypothesis>=6.0" "blake3>=1.0.11" "jsonschema>=4.26.0"
+        python -m pip install "pytest>=7.0" "cryptography>=42.0" "wasmtime>=15.0" numpy "hypothesis>=6.0" "blake3>=1.0.10" "jsonschema>=4.26.0"
         # fastmcp 4.2.x declares Requires-Python >=3.11, so it cannot install
         # on the 3.10 leg (pyproject.toml's floor). Install it only where the
         # matrix interpreter supports it; on 3.10 the FastMCP-dependent MCP
@@ -118,7 +118,7 @@ jobs:
     - name: Install witness dependencies
       run: |
         python -m pip install --upgrade pip
-        python -m pip install "pytest>=7.0" "blake3>=1.0.11" "cryptography>=42.0" "jsonschema>=4.26.0"
+        python -m pip install "pytest>=7.0" "blake3>=1.0.10" "cryptography>=42.0" "jsonschema>=4.26.0"
 
     - name: Witness test suite
       run: python -m pytest tests/witness -q
