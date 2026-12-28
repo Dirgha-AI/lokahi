@@ -40,7 +40,7 @@ jobs:
     - name: Install test dependencies
       run: |
         python -m pip install --upgrade pip
-        python -m pip install "pytest>=7.0" "cryptography>=42.0" "wasmtime>=15.0" numpy "hypothesis>=6.0"
+        python -m pip install "pytest>=7.0" "cryptography>=42.0" "wasmtime>=15.0" numpy "hypothesis>=6.0" "blake3>=1.0.11" "jsonschema>=4.26.0"
         # fastmcp 4.2.x declares Requires-Python >=3.11, so it cannot install
         # on the 3.10 leg (pyproject.toml's floor). Install it only where the
         # matrix interpreter supports it; on 3.10 the FastMCP-dependent MCP
@@ -62,9 +62,11 @@ jobs:
         python -m pytest --collect-only -q tests > collected.txt
         total=$(tail -n 1 collected.txt | awk '{print $1}')
         vla=$(grep -c '^tests/test_vla_' collected.txt || true)
-        echo "collected total=$total vla=$vla"
+        witness=$(grep -c '^tests/witness/' collected.txt || true)
+        echo "collected total=$total vla=$vla witness=$witness"
         test "$total" -ge 757 || { echo "only $total tests collected, expected at least 757"; exit 1; }
         test "$vla" -ge 353 || { echo "only $vla VLA tests collected, expected at least 353"; exit 1; }
+        test "$witness" -ge 660 || { echo "only $witness witness tests collected, expected at least 660"; exit 1; }
 
     # The collected count and the pass/skip split move with the tree and with what
     # the box can do, so no number is repeated here: STATUS.md is generated from a
@@ -89,6 +91,58 @@ jobs:
       with:
         name: junit-${{ matrix.python-version }}
         path: junit-${{ matrix.python-version }}.xml
+
+  witness:
+    # Dirgha Witness (folded from Hetu into tools/witness/): the witness test
+    # suite, the IR and in-toto attestation conformance vectors, the 1,000-case
+    # Python/Node verdict determinism gate, and the installed lokahi-witness
+    # CLI. Same CI run, same schema version, same release commit as the rest
+    # of Lokahi: every receipt Lokahi emits is verified here.
+    name: Witness conformance and determinism
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    env:
+      PYTHONPATH: tools
+
+    steps:
+    - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+
+    - name: Set up Python 3.12
+      uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7
+      with:
+        python-version: "3.12"
+
+    - name: Set up Node 22
+      uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+      with:
+        node-version: "22"
+
+    - name: Install witness dependencies
+      run: |
+        python -m pip install --upgrade pip
+        python -m pip install "pytest>=7.0" "blake3>=1.0.11" "cryptography>=42.0" "jsonschema>=4.26.0"
+
+    - name: Witness test suite
+      run: python -m pytest tests/witness -q
+
+    - name: IR conformance vectors (16/16)
+      run: python -m witness.conformance.run --vectors tools/witness/conformance/vectors
+
+    - name: Attestation conformance vectors (47/47)
+      run: python -m witness.conformance.run_attestations --vectors tools/witness/conformance/attestation_vectors
+
+    - name: Verdict determinism, Python vs Node (1,000/1,000)
+      run: python -m witness.verdict.cli check --seed 20261219 --count 1000
+
+    - name: Build the wheel and smoke the installed CLI
+      run: |
+        set -euo pipefail
+        python -m pip install --upgrade build
+        python -m build --wheel
+        python -m pip install dist/*.whl
+        lokahi-witness version
+        lokahi-witness conformance
+        python -c "import lokahi.witness.verifier.verify_witness as vw; print(vw.SPEC_VERSION)"
 
   policy:
     # Offline policy tooling: check/test/coverage/bench/fmt/export plus a real

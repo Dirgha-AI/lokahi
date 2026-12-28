@@ -68,6 +68,7 @@ OPTIONAL_IMPORTS = {
     "numpy": ("decisions", "numpy"),
     "sklearn": ("decisions", "scikit-learn"),
     "jsonschema": ("decisions", "jsonschema"),
+    "blake3": ("witness", "blake3"),
 }
 
 APPROVED_IMPORTS = {**HARD_PACKAGE_IMPORTS, **OPTIONAL_IMPORTS}

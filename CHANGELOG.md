@@ -3,6 +3,38 @@
 ## [Unreleased]
 
 ### Added
+- **Dirgha Witness folded into Lokahi (`lokahi.witness`, SANC-398):** Hetu's
+  witness layer now lives in `tools/witness/` and ships as `lokahi.witness`
+  under the same version, CI run and release commit. Includes the
+  `hetu-witness/1` verifier (RFC 8785 canonicalisation, BLAKE3 digest,
+  Ed25519 signature, integer scoring, trust root, rotation ceremony), the
+  replay runner, the Merkle/checkpoint/receipt ledger primitives, in-toto
+  attestation verification, the three-valued policy engine, the split-view
+  monitor, the independent Node.js verdict validator, the IR and attestation
+  conformance vectors (16/16 and 47/47), and the `dirgha.witness.v1` adapter
+  (bounded evidence only). Subnet and settlement code is archive-only and not
+  folded. New `lokahi-witness` console script; `witness` extra (`blake3`,
+  `cryptography`, `jsonschema`); verification falls back to stdlib
+  BLAKE3/Ed25519 when the wheels are absent. Tests: `tests/witness/`
+  (including the 1,000-case Python/Node verdict determinism gate); CI job
+  `Witness conformance and determinism`.
+- **Secure-by-default witness path (`lokahi-witness witness ...`):**
+  `verify(strict=True)` requires a trust file that pins `miner_key`, requires
+  replay (`run_replay` or a `replay_runner`), requires a prior corpus and
+  refuses a caller-supplied `replay_ok`; every missing input fails closed with
+  a named `strict` reason. `verify()` accepts a `replay_runner` callable
+  (host or digest-pinned container replay) whose report is authoritative, and
+  a `now` timestamp for time-aware key revocation. New CLI verbs:
+  `witness verify` (`--strict`, `--replay host|container`, `--replay-run`,
+  `--trust`, `--prior`, `--now`, `--json`), `witness replay`, `witness ledger`
+  (checkpoint/receipts/merkle/transparency/anchor/external) and
+  `witness monitor`. Key history and revocation now share one rule set
+  (`lokahi.witness.ledger.revocation`: `revoked_at` is time-aware, `revoked`
+  without `revoked_at` is absolute, `not_before`/`expires_at` bound the
+  window) across the witness trust file, the attestation policy and the
+  receipt trust store; trust files may carry `revoked`, `revoked_at`,
+  `key_history` and signed `hetu-revocation/1` statements, and revocation
+  data without `--now` fails closed at `key_revocation`.
 - **Drift gate workflow.** `.github/workflows/drift-gate.yml` calls the org-wide reusable gate (`Dirgha-AI/.github/.github/workflows/drift-gate.yml`, pinned to a commit SHA) on every pull request and push to `main`; it fails on version, manifest, naming and doc drift for this repository.
 
 ### Security

@@ -76,7 +76,12 @@ slm = [
 # tools/decisions/scripts/validate_data.py). Nothing in the runtime imports
 # these modules; the pure-Python model they produce is the shipped artefact.
 decisions = ["numpy", "scikit-learn>=1.5", "jsonschema"]
-all = ["cryptography>=42.0", "wasmtime>=15.0", "mujoco"]
+# Dirgha Witness (tools/witness/, folded from Hetu): BLAKE3 hashing, Ed25519
+# signatures and JSON-schema validation. Verification falls back to the
+# stdlib BLAKE3/Ed25519 implementations when blake3/cryptography are absent;
+# signing and schema validation name this extra when missing.
+witness = ["blake3>=1.0.11", "cryptography>=42.0", "jsonschema>=4.26.0"]
+all = ["cryptography>=42.0", "wasmtime>=15.0", "mujoco", "blake3>=1.0.11", "jsonschema>=4.26.0"]
 dev = ["pytest>=7.0", "hypothesis>=6.0", "tomli>=2.0; python_version < '3.11'"]
 
 [project.urls]
@@ -102,11 +107,34 @@ lokahi-lint = "lokahi.lokahi_lint:main"
 lokahi-verify-chain = "lokahi.lokahi_verdict_chain:main"
 lokahi-bundle = "lokahi.lokahi_policy_bundles:main"
 lokahi-decision-log = "lokahi.lokahi_decision_log_upload:main"
+lokahi-witness = "lokahi.witness.cli.main:main"
 
 [tool.setuptools]
 package-dir = {"lokahi" = "tools"}
-packages = ["lokahi", "lokahi.decisions", "lokahi.vla", "lokahi.vla.adapters"]
+packages = [
+  "lokahi",
+  "lokahi.decisions",
+  "lokahi.vla",
+  "lokahi.vla.adapters",
+  "lokahi.witness",
+  "lokahi.witness.attestation",
+  "lokahi.witness.cli",
+  "lokahi.witness.conformance",
+  "lokahi.witness.ir",
+  "lokahi.witness.ir.adapters",
+  "lokahi.witness.ledger",
+  "lokahi.witness.monitor",
+  "lokahi.witness.policy",
+  "lokahi.witness.runner",
+  "lokahi.witness.schemas",
+  "lokahi.witness.verdict",
+  "lokahi.witness.verifier",
+]
 
 [tool.setuptools.package-data]
 "lokahi" = ["evidence_templates/*.json"]
 "lokahi.decisions" = ["model.json"]
+"lokahi.witness.schemas" = ["*.json"]
+"lokahi.witness.conformance" = ["vectors/*.json", "attestation_vectors/*.json"]
+"lokahi.witness.verdict" = ["independent.mjs", "vectors/*.json"]
+"lokahi.witness.runner" = ["Dockerfile"]
