@@ -52,6 +52,8 @@ class WitnessPackagingTest(unittest.TestCase):
         self.assertIn("vectors/*.json", data["lokahi.witness.conformance"])
         self.assertIn("attestation_vectors/*.json", data["lokahi.witness.conformance"])
         self.assertIn("independent.mjs", data["lokahi.witness.verdict"])
+        self.assertIn("witness_independent.mjs", data["lokahi.witness.verdict"])
+        self.assertIn("json_primitives.mjs", data["lokahi.witness.verdict"])
         self.assertIn("vectors/*.json", data["lokahi.witness.verdict"])
         self.assertIn("Dockerfile", data["lokahi.witness.runner"])
 
@@ -69,6 +71,8 @@ class WitnessPackagingTest(unittest.TestCase):
         self.assertTrue((WITNESS / "schemas" / "manifest.schema.json").is_file())
         self.assertTrue((WITNESS / "schemas" / "rotation-ceremony.schema.json").is_file())
         self.assertTrue((WITNESS / "verdict" / "independent.mjs").is_file())
+        self.assertTrue((WITNESS / "verdict" / "witness_independent.mjs").is_file())
+        self.assertTrue((WITNESS / "verdict" / "json_primitives.mjs").is_file())
         self.assertTrue((WITNESS / "verdict" / "vectors" / "verdict-vectors.json").is_file())
         self.assertEqual(len(list((WITNESS / "conformance" / "vectors").glob("*.json"))), 16)
         self.assertEqual(
