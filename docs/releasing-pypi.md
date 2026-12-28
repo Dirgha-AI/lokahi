@@ -253,8 +253,8 @@ PyPI.
 
 ## Local proof for 1.3.4 (dock device, no upload)
 
-Run on the dock device (`instabox-desktop-d08`, Linux x86_64, Python 3.13.5)
-from the release tree, before the GitHub release was created:
+Run on the dock device (Linux x86_64, Python 3.13.5) from the release tree,
+before the GitHub release was created:
 
 ```text
 python -m pytest tests -q -p no:cacheprovider

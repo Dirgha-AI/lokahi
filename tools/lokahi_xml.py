@@ -37,11 +37,15 @@ class XmlRefusedError(ValueError):
 
 def _refuse_declarations(document: object) -> None:
     if isinstance(document, bytes):
+        if b"\x00" in document:
+            raise XmlRefusedError("XML with NUL bytes (UTF-16/UTF-32 encoding) is refused")
         text = document.decode("utf-8", errors="replace")
     elif isinstance(document, str):
         text = document
     else:
         raise XmlRefusedError(f"XML document must be str or bytes, got {type(document).__name__}")
+    if "\x00" in text:
+        raise XmlRefusedError("XML with NUL characters is refused")
     if _FORBIDDEN_DECLARATION.search(text):
         raise XmlRefusedError("XML with a DOCTYPE or ENTITY declaration is refused")
 

@@ -34,6 +34,12 @@ def test_xml_refuses_doctype_and_entity_declarations():
         lokahi_xml.fromstring(b"<!ENTITY xxe SYSTEM 'file:///etc/passwd'><robot/>")
 
 
+def test_xml_refuses_utf16_encoded_doctype():
+    document = '<?xml version="1.0" encoding="UTF-16"?><!DOCTYPE robot [<!ENTITY x "y">]><robot>&x;</robot>'
+    with pytest.raises(lokahi_xml.XmlRefusedError):
+        lokahi_xml.fromstring(document.encode("utf-16"))
+
+
 def test_xml_malformed_document_raises_parse_error():
     with pytest.raises(lokahi_xml.ParseError):
         lokahi_xml.fromstring("<robot><joint")
