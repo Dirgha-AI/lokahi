@@ -224,3 +224,41 @@ def test_handle_authzen_docstring_states_the_bound_default():
     assert "whenever OAuth or a static bearer token is configured" in doc
     assert "the default for a static shared bearer token" not in doc
     assert 'principal_binding="pep"' in doc
+
+
+def test_status_report_uses_the_selected_interpreter_version(tmp_path, monkeypatch):
+    from types import SimpleNamespace
+
+    import status_report
+
+    junit = (
+        '<?xml version="1.0" encoding="utf-8"?>'
+        '<testsuites><testsuite tests="1" failures="0" errors="0" skipped="0">'
+        '<testcase classname="t" name="test_ok"/></testsuite></testsuites>'
+    )
+
+    def fake_run(argv, repo):
+        for arg in argv:
+            if arg.startswith("--junitxml="):
+                path = arg.split("=", 1)[1]
+                if path != "<junit.xml>":
+                    with open(path, "w", encoding="utf-8") as handle:
+                        handle.write(junit)
+        if "--collect-only" in argv:
+            return SimpleNamespace(stdout="1 test collected\n", stderr="", returncode=0)
+        return SimpleNamespace(stdout="1 passed in 0.01s\n", stderr="", returncode=0)
+
+    monkeypatch.setattr(status_report, "_run", fake_run)
+    monkeypatch.setattr(
+        status_report.subprocess,
+        "run",
+        lambda *args, **kwargs: SimpleNamespace(returncode=0, stdout="3.12.7\n", stderr=""),
+    )
+    rc = status_report.main([
+        "--repo", str(tmp_path), "--out", str(tmp_path / "STATUS.md"),
+        "--python", "/opt/other/bin/python3.12",
+    ])
+    text = (tmp_path / "STATUS.md").read_text(encoding="utf-8")
+    assert rc == 0
+    assert "- **Interpreter:** 3.12.7 (python3.12)" in text
+    assert "/opt/other/bin" not in text

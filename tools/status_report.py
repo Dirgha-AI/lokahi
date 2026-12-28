@@ -170,7 +170,20 @@ def main(argv: list[str] | None = None) -> int:
     total_floor, vla_floor = _read_ci_floor(repo)
     commit = _git(repo, "rev-parse", "--short", "HEAD") or "unknown"
     dirty = bool(_git(repo, "status", "--porcelain", "--untracked-files=no"))
-    interpreter = f"{sys.version.split()[0]} ({py_label})"
+    version = sys.version.split()[0]
+    if args.python != sys.executable:
+        try:
+            probe = subprocess.run(
+                [py, "-c", "import platform; print(platform.python_version())"],
+                capture_output=True, text=True, timeout=30,
+            )
+            if probe.returncode == 0 and probe.stdout.strip():
+                version = probe.stdout.strip()
+            else:
+                version = ""
+        except (OSError, subprocess.SubprocessError):
+            version = ""
+    interpreter = f"{version} ({py_label})" if version else py_label
 
     gate: list[str] = []
     if collected is None:

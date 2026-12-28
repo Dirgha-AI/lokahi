@@ -263,7 +263,7 @@ PyPI.
 
 Run on the dock device (Linux x86_64, Python 3.13.5) from the release tree,
 before the GitHub release was created (the release was published
-2026-12-28T03:27Z and PyPI serves 1.3.4):
+2026-12-28T03:24:09Z and PyPI serves 1.3.4):
 
 ```text
 python -m pytest tests -q -p no:cacheprovider
