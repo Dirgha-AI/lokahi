@@ -55,11 +55,13 @@ The worker fixes the branch and pushes again. After three failed attempts the gu
 
 `ci-heavy.yml` runs on every push to `main`, nightly and on dispatch. It runs the full suite matrix, witness conformance, policy and OPA dry run, L7 corpus, receipt path, WASM kernel, cargo-audit over all three lockfiles, packaging and the adversarial/fuzz rig. A failure opens a P0 issue labelled `post-merge-regression` and `p0` with the failing commit.
 
+`auto-merge.yml` dispatches `ci-heavy.yml` on `main` after an auto-merged pull request lands. A merge made with the workflow token does not trigger `push` workflows.
+
 `scripts/post-merge-heavy.sh` triggers the same heavy suite from the local dispatcher. Pass `--instabox` to run it on an InstaBox sandbox instead.
 
 ## Setup
 
-Run `scripts/setup-auto-merge.sh Dirgha-AI/lokahi` once. It is idempotent. It turns on auto-merge, squash-only merges and branch deletion, creates the labels, and sets the required checks on `main`.
+Run `scripts/setup-auto-merge.sh Dirgha-AI/lokahi` once. It is idempotent. It turns on auto-merge, squash-only merges and branch deletion and creates the labels. Branch protection is managed separately by `scripts/setup-branch-protection.sh` in `Dirgha-AI/.github`.
 
 Use `--check` to report drift without writing, and `--dry-run` to print the plan.
 
