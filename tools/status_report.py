@@ -32,7 +32,7 @@ import tempfile
 import lokahi_xml
 
 DEFAULT_REPO = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-CI_WORKFLOW = os.path.join(".github", "workflows", "ci.yml")
+CI_WORKFLOW = os.path.join(".github", "workflows", "ci-heavy.yml")
 
 # The collect step asserts `test "$total" -ge 757` and `test "$vla" -ge 353`.
 _FLOOR_RE = re.compile(r'test\s+"\$total"\s+-ge\s+(\d+)')
@@ -140,6 +140,7 @@ def main(argv: list[str] | None = None) -> int:
     repo = os.path.abspath(args.repo)
     out_path = os.path.abspath(args.out or os.path.join(repo, "STATUS.md"))
     py = args.python
+    py_label = os.path.basename(py) if os.path.isabs(py) else py
 
     collect_cmd = [
         py, "-m", "pytest", *args.targets, "-q", "--collect-only",
@@ -169,11 +170,20 @@ def main(argv: list[str] | None = None) -> int:
     total_floor, vla_floor = _read_ci_floor(repo)
     commit = _git(repo, "rev-parse", "--short", "HEAD") or "unknown"
     dirty = bool(_git(repo, "status", "--porcelain", "--untracked-files=no"))
-    interpreter = (
-        f"{sys.version.split()[0]} ({args.python})"
-        if args.python == sys.executable
-        else args.python
-    )
+    version = sys.version.split()[0]
+    if args.python != sys.executable:
+        try:
+            probe = subprocess.run(
+                [py, "-c", "import platform; print(platform.python_version())"],
+                capture_output=True, text=True, timeout=30,
+            )
+            if probe.returncode == 0 and probe.stdout.strip():
+                version = probe.stdout.strip()
+            else:
+                version = ""
+        except (OSError, subprocess.SubprocessError):
+            version = ""
+    interpreter = f"{version} ({py_label})" if version else py_label
 
     gate: list[str] = []
     if collected is None:
@@ -225,11 +235,11 @@ def main(argv: list[str] | None = None) -> int:
         "",
         "Collection:",
         "",
-        command_block(collect_cmd),
+        command_block([py_label, *collect_cmd[1:]]),
         "",
         "Full suite (counts are read from the JUnit XML report):",
         "",
-        command_block(run_cmd),
+        command_block([py_label, *run_cmd[1:]]),
         "",
         "| Result | Count |",
         "| --- | --- |",

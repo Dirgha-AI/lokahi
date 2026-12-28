@@ -77,13 +77,13 @@ Legend: ✅ ships · ◐ partial · ❌ absent · ★ Lokahi-unique
 | **Dissent freeze** | ❌ | ❌ | ❌ | ❌ | ❌ | ❌ | ❌ | ❌ | ★ now |
 | **Physical envelope + safe hold** | ❌ | ❌ | ❌ | ❌ | ❌ | ❌ | ❌ | ❌ | ★ now |
 | **Fail-secure lock + teleop handoff** | ❌ | ❌ | ❌ | ❌ | ❌ | ❌ | ❌ | ❌ | ★ now |
-| Policy-as-code interop (OPA / Cedar / CEL) | ◐ | ✅ Cedar | ◐ | ◐ | ✅ OPA | ✅ OPA | ◐ | ✅ CEL | ❌ deferred |
+| Policy-as-code interop (OPA / Cedar / CEL) | ◐ | ✅ Cedar | ◐ | ◐ | ✅ OPA | ✅ OPA | ◐ | ✅ CEL | ◐ subsets + export v1.3.4 |
 | OTel traces + metrics | ◐ | ✅ | ◐ | ◐ | ◐ | ✅ | ◐ | ✅ | ✅ v1.1 |
 | SIEM export (Splunk/Sentinel/Elastic) | ◐ | ◐ | ◐ | ✅ | ◐ | ✅ | ◐ | ✅ | ✅ v1.1 |
 | Approval inbox (email / Slack) | ✅ | ✅ | ✅ | ✅ | ◐ | ❌ | ❌ | ◐ | ◐ v1.1 |
 | Admin console | ✅ | ✅ | ✅ | ✅ | ◐ | ✅ | ✅ | ◐ | ❌ open |
 | Escalation / on-call routing | ◐ | ◐ | ◐ | ◐ | ◐ | ❌ | ❌ | ◐ | ❌ v1.6 |
-| Immutable transparency log + witness | ❌ | ❌ | ❌ | ❌ | ❌ | ❌ | ❌ | ❌ | ◐ chain now, witnesses v1.6 |
+| Immutable transparency log + witness | ❌ | ❌ | ❌ | ❌ | ❌ | ❌ | ❌ | ❌ | ✅ witness fold v1.3.4 |
 | Multi-tenancy + HA | ✅ | ◐ | ✅ | ✅ | ◐ | ✅ | ✅ | ✅ | ❌ v1.6 |
 | Policy simulation / replay over history | ❌ | ❌ | ❌ | ❌ | ◐ | ❌ | ❌ | ❌ | ❌ deferred |
 | SDKs (Python / TypeScript / Go) | ◐ | ◐ | ✅ | ✅ | ◐ | ✅ | ✅ | ◐ | ❌ open |
@@ -142,7 +142,7 @@ refactor, and refactors do not get their own tag.
 | v1.4.0 | Instrument | `lokahi.vla`: manifest section, gate, receipts, `lokahi-vla-verify`, benchmark | Integrator engineering | §6 + determinism replay + tamper test |
 | v1.4.1 | Evidence | Standards matrix (W11), PAIDS-shaped receipt schema, underwriter pack | Insurer / MGA | one underwriter names the fields they would price |
 | v1.5.0 | Interlock | OPC UA / Modbus hold driver, ROS 2 node in Rust, dual-control re-arm, reference architecture | Integrator pilot | hardware-in-the-loop, one integrator |
-| v1.6.0 | Production | R2 as written: Merkle proofs, witnesses, multi-tenancy, HA, chaos, SOC 2 Type I | Enterprise platform | §6 + 100k soak + two deployments |
+| v1.6.0 | Production | R2 remainder: multi-tenancy, HA, chaos, SOC 2 Type I (Merkle proofs and witness cosigning shipped in lokahi.witness, v1.3.4) | Enterprise platform | §6 + 100k soak + two deployments |
 | v2.0.0 | Authority | FROST + DKG, disjointness attestation, ISO liaison, conformance programme | Standards / SI channel | crypto review #2, one ISO mapping signed off |
 | v2.1.0 | Reference | Certification badge, SI kit, transparency report | Ecosystem | — |
 
@@ -215,11 +215,12 @@ A document release, judged by whether a buyer can price it.
 
 ### v1.6.0 — Production
 
-R2 as previously written, unchanged: Merkle inclusion proofs and witness
-cosigning, key rotation with historical verifiability, revocation propagation,
-multi-tenancy, HA with single-writer election, distributed rate limiting, chaos
-suite, published load test, policy studio, simulation/replay, escalation routing,
-SOC 2 Type I readiness, external crypto review #1, pen test #1, corpus v2.
+Merkle inclusion proofs, witness cosigning, key rotation with historical
+verifiability and revocation propagation shipped in `lokahi.witness` (folded
+Hetu, v1.3.4). Remaining R2: multi-tenancy, HA with single-writer election,
+distributed rate limiting, chaos suite, published load test, policy studio,
+simulation/replay, escalation routing, SOC 2 Type I readiness, external crypto
+review #1, pen test #1, corpus v2.
 
 ---
 
@@ -254,7 +255,7 @@ exists, acceptance criterion not fully met) · `open` (nothing on disk).
 | R1-20 | Approval inbox: email + Slack + passkey | W8 | partial | `tools/lokahi_notify.py`; no passkey confirm |
 | R1-21 | Console MVP | W8 | open | no console surface |
 | R1-22 | Docs site + quickstart | W8 | partial | `docs/` complete as files; no built site |
-| R1-23 | OPA + Cedar export | W9 | open | none |
+| R1-23 | OPA + Cedar export | W9 | done | `tools/lokahi_policy_cli.py policy export` (Rego/Cedar/OPA bundle), `tools/verify_opa_export.py`, `tests/test_policy_export.py`, `tests/test_http_opa_api.py`, `docs/OPA-PARITY.md` |
 | R1-24 | Arniko adapter with signed provenance | W9 | partial | `checks/arniko_check.rs`; direction of the contract is unpinned (see V-02) |
 | R1-25 | Python + TypeScript SDKs | W9 | open | neither exists |
 | R1-26 | Docker + compose + Helm + GH Action | W9 | partial | `Dockerfile.lokahi`, `docker-compose.lokahi.yml`, `deploy/helm/lokahi/`; no CI action |
@@ -262,7 +263,7 @@ exists, acceptance criterion not fully met) · `open` (nothing on disk).
 | R1-28 | Tool-description pinning + drift refusal | W1 | done | `tests/test_r1_features.py` pinning block |
 | R1-29 | 60-point enterprise RFP checklist | W10 | partial | `docs/ENTERPRISE_RFP.md`; self-assessment not point-by-point |
 
-Five `open`, ten `partial`, fourteen `done`. The `partial` rows are the honest
+Four `open`, ten `partial`, fifteen `done`. The `partial` rows are the honest
 measure of what "enterprise-ready" meant when v1.1.0 shipped.
 
 ### V-series (new, this roadmap)
@@ -295,7 +296,7 @@ measure of what "enterprise-ready" meant when v1.1.0 shipped.
 |---|---|
 | Registry / virtual servers (W9) | Nobody has asked; the category consolidates into gateways |
 | Go SDK, Terraform provider (W9) | Python and TypeScript cover the buyers in front of us |
-| OPA / Cedar export (W9) | Different buyer, different budget, and the mapping is lossy for Rules 13–15 |
+| Full OPA / Cedar engines (W9) | The deterministic subsets and export ship; a full engine is a different product. |
 | Policy studio, simulation/replay (W8) | Valuable, but after the evidence and interlock work |
 | IdP group resolution | Local group mapping satisfies the acceptance test |
 | Managed / cloud SKU | An on-prem product whose pitch is that nothing leaves the building should not ship a hosted SKU. The contradiction costs more in diligence than the revenue is worth. |

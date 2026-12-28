@@ -259,6 +259,8 @@ serial chain.
 
 Receipts are **in this tree**: `tools/vla/rollout_receipt.py` builds a signed, hash-chained record of an episode, and `verify_receipt` checks it offline — recomputing the chain and the summary, enforcing the verdict vocabulary, requiring `allowed` to agree with the verdict, and requiring a per-step `gate_eval_us`. The `lokahi-vla-verify` CLI ships with it. Two things a receipt does **not** prove, and the verifier now says so in its own report: `manifest_hash` names a manifest the verifier never saw (*declared, not verified*), and the latency is the value the gate recorded at the time. The latency and injection benchmark harness is in this tree (`benchmarks/vla_lag_and_safety_bench.py`; results and limits in `docs/BENCHMARKS.md` §1). Its correctness columns are published there; latency numbers from the synthetic rig are explicitly not citable, and no hardware benchmark has been run. No performance number is quoted in this document.
 
+The folded Dirgha Witness layer (`lokahi.witness`, `docs/WITNESS.md`) is in the same package and CI run: it verifies `hetu-witness/1` witnesses and `hetu-receipt/1` receipts and carries the Merkle, checkpoint and transparency-log primitives. The VLA rollout receipt (`lokahi-vla-receipt/1`) is verified by `lokahi-vla-verify` and is **not yet** wrapped as a `hetu-witness/1` witness; the two receipt formats are separate today.
+
 ## Limits of what this version knows
 
 These are properties of the code as it stands, verified by running it, not aspirations. They belong in the safety case.
@@ -278,6 +280,7 @@ These are properties of the code as it stands, verified by running it, not aspir
 - **`source` is accepted and unused.** `evaluate_step(..., source="vla")` records nothing with it and changes no decision.
 - **`execution_mode` is validated and stored, not acted on.** `sync`, `lazy_async` and `continuous_async` are all accepted; the gate evaluates one chunk per call in every mode. Scheduling is the integrator's.
 - **Accounting, not certification.** `steps_evaluated` and `interventions` are counters on the gate instance, not verified evidence.
+- **The VLA rollout receipt is not yet a `hetu-witness/1` witness.** `lokahi-vla-verify` checks `lokahi-vla-receipt/1` offline; the folded witness verifier (`lokahi.witness`) checks `hetu-witness/1` witnesses and `hetu-receipt/1` receipts. Wrapping a VLA receipt as a witness is not implemented.
 
 ## What this is not
 

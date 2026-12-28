@@ -149,8 +149,9 @@ def make_handler(
     discarding the authenticated transport identity. ``principal_binding``
     selects the rule:
 
-    * ``"auto"`` (default): ``"bound"`` when an OAuth verifier is configured,
-      else ``"pep"`` (a static bearer token is a trusted-PEP credential).
+    * ``"auto"`` (default): ``"bound"`` when an OAuth verifier or static
+      bearer tokens are configured, else ``"pep"`` (no transport identity to
+      bind to).
     * ``"bound"``: the evaluated principal must equal the authenticated
       transport principal -- the OAuth token's ``sub``, or for a static token
       the ``bearer_principals[token]`` entry (default
@@ -2043,14 +2044,16 @@ def make_handler(
 
             Trust model (SANC-306 / SW02): transport authentication (static
             bearer or OAuth) authenticates the caller. In bound mode (the
-            default whenever OAuth is configured) the evaluated principal must
-            equal the authenticated transport principal -- the OAuth token's
-            ``sub``, or a static token's configured principal / fingerprint --
-            unless the caller is an explicitly configured trusted PEP. A body
-            ``subject.id`` that differs is refused 403 ``principal_mismatch``
-            before the gateway, ledger or decision log is touched. In PEP mode
-            (the default for a static shared bearer token) the body subject is
-            evaluated as asserted and the response echoes ``context.pep``.
+            default whenever OAuth or a static bearer token is configured) the
+            evaluated principal must equal the authenticated transport
+            principal -- the OAuth token's ``sub``, or a static token's
+            configured principal / fingerprint -- unless the caller is an
+            explicitly configured trusted PEP. A body ``subject.id`` that
+            differs is refused 403 ``principal_mismatch`` before the gateway,
+            ledger or decision log is touched. In PEP mode (explicit
+            ``principal_binding="pep"``, or an unauthenticated loopback server
+            with no transport credential) the body subject is evaluated as
+            asserted and the response echoes ``context.pep``.
             """
             bump("requests")
             identity, auth_headers, auth_error, auth_status = self._auth_identity()

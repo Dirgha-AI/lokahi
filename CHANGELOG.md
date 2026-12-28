@@ -58,6 +58,31 @@
   existing 1,000-case verdict gate. The TR-7 ceremony chain and Rego policies
   fail closed in JS with a named reason; see `docs/WITNESS.md`.
 
+### Changed
+- **Docs truth sync to the live tree (Lokahi Move 1 polish).** `STATUS.md`
+  regenerated from a real full-suite run at the current tree. `CITATION.cff`
+  gains an abstract and witness/transparency/provenance keywords.
+  `docs/STANDARDS_MATRIX.md` records the folded `tools/witness/` layer, the
+  independent Node.js validator, the L7 corpus gate and the release-workflow
+  provenance/SBOM controls; `docs/ENTERPRISE_RFP.md` moves OPA/Cedar interop
+  to Partial and Merkle inclusion proofs and witness cosigning/transparency
+  log to Met (counts recomputed), and updates the conformance count to 51
+  checks; `docs/LOKAHI_VLA.md` states that the VLA rollout receipt is not yet
+  a `hetu-witness/1` witness; `docs/WITNESS.md` scopes its CI claim to
+  `hetu-witness/1` and `hetu-receipt/1`; `llms.txt` and `ROADMAP.md` drop the
+  stale "OPA/Cedar export deferred" and "witnesses v1.6" claims;
+  `docs/releasing-pypi.md` records that 1.3.4 is live on PyPI with matching
+  release hashes, SBOMs and the pinned container digest.
+- **Principal-binding docstrings match the code.** `tools/lokahi_http.py`
+  now states that `principal_binding="auto"` resolves to `"bound"` whenever
+  OAuth or a static bearer token is configured (PEP mode is explicit or an
+  unauthenticated loopback server), matching `_principal_binding_error` and
+  `tests/test_principal_binding.py`.
+- `tests/test_doc_claims.py` pins the live-state claims: RFP statuses and
+  counts, the folded witness and `dak` CI jobs, the SBOM/reproducible-build/
+  provenance workflow, the pinned container digest, the corrected
+  principal-binding docstrings, and the absence of the stale claims above.
+
 ## v1.3.4 (2026-12-28): release integrity, OPA parity, principal binding, hardening
 
 Release-integrity and hardening release. PyPI 1.3.3 was uploaded on 2026-12-10;

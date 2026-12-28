@@ -5,7 +5,7 @@ the evidence a reviewer can check and the roadmap item for anything missing.
 
 **Legend:** Met · Partial · Not met · Planned (phase)
 
-Counts: **Met 38 · Partial 10 · Not met 20** (as of v1.3.4).
+Counts: **Met 40 · Partial 11 · Not met 17** (as of v1.3.4).
 
 ---
 
@@ -66,7 +66,7 @@ Counts: **Met 38 · Partial 10 · Not met 20** (as of v1.3.4).
 | D6 | Stopping-distance barrier | Met | CBK check in `lokahi.py` |
 | D7 | Tool schema pinning / rug-pull detection | Met | `lokahi_toolpin.py` |
 | D8 | Server registry with signed provenance | Not met | R2 |
-| D9 | OPA / Cedar interop | Not met | R1-23 |
+| D9 | OPA / Cedar interop | Partial | deterministic Cedar/Rego subsets compile to Lokahi IR; `lokahi policy export` (Rego, Cedar, OPA bundle), OPA-compatible HTTP API (`/v1/data`, `/v1/status`) and OPA v1.23.3 dry-run parity; no full OPA/Cedar engine (`docs/OPA-PARITY.md`) |
 
 ## E. Evidence and audit
 
@@ -77,8 +77,8 @@ Counts: **Met 38 · Partial 10 · Not met 20** (as of v1.3.4).
 | E3 | Entry links to its predecessor | Met | `prev` field |
 | E4 | Offline-verifiable evidence pack | Met | `lokahi_evidence.py` |
 | E5 | Standalone verifier (no Lokahi install) | Met | `lokahi_evidence.py verify` |
-| E6 | Merkle inclusion proofs | Not met | R2 |
-| E7 | Witness cosigning / transparency log | Not met | R2 |
+| E6 | Merkle inclusion proofs | Met | `lokahi.witness.ledger.merkle` (RFC 6962 inclusion and consistency proofs, tile proofs); `lokahi-witness witness ledger merkle` |
+| E7 | Witness cosigning / transparency log | Met | `lokahi.witness.ledger.checkpoint` (threshold witness cosigning), `transparency.py`, split-view monitor; `lokahi-witness witness ledger checkpoint` and `... transparency` |
 | E8 | SIEM export (Splunk, Elastic, webhook, OTLP) | Met | `lokahi_telemetry.py` |
 | E9 | Retention / archival to immutable storage | Partial | S3 Object Lock exporter planned R2 |
 
@@ -94,7 +94,7 @@ Counts: **Met 38 · Partial 10 · Not met 20** (as of v1.3.4).
 | F6 | Backup and restore | Partial | ledger is append-only JSONL; runbook pending |
 | F7 | Distributed rate limiting | Not met | R2 (WASM-local buckets today) |
 | F8 | Chaos / fault-injection suite | Not met | R2 |
-| F9 | Container image, compose, Helm, GH Action | Met | `Dockerfile.lokahi`, `docker-compose.lokahi.yml`, `deploy/helm/lokahi`, `.github/actions/lokahi-verify` |
+| F9 | Container image, compose, Helm, GH Action | Met | `Dockerfile.lokahi`, `docker-compose.lokahi.yml`, `deploy/helm/lokahi` (digest-pinned image), `.github/actions/lokahi-verify` |
 | F10 | Air-gapped deployment | Met | no network required; WASM built locally |
 
 ## G. Security and assurance
@@ -106,9 +106,9 @@ Counts: **Met 38 · Partial 10 · Not met 20** (as of v1.3.4).
 | G3 | SOC 2 Type I | Not met | R2 |
 | G4 | Fuzzing of the decision kernel | Partial | cargo-fuzz targets + 2k-case Rust property tests |
 | G5 | Property tests for safety invariants | Met | `tests/test_properties.py` |
-| G6 | Published conformance suite | Met | `tools/conformance.py` (33 checks) |
+| G6 | Published conformance suite | Met | `tools/conformance.py` (51 checks) |
 | G7 | Documented threat model | Met | `docs/THREAT_MODEL.md` |
-| G8 | Dependency audit | Met | `docs/DEPENDENCY_AUDIT.md` |
+| G8 | Dependency audit | Met | `docs/DEPENDENCY_AUDIT.md`; `cargo-audit` CI job over `dak`, `tools/wasm_preflight` and `conformance/fuzz/v1/wasm_fuzzer` |
 | G9 | Vulnerability disclosure policy | Partial | upstream `SECURITY.md`; no CVE process yet |
 | G10 | Support SLA | Not met | commercial |
 
