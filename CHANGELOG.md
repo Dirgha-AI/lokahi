@@ -698,9 +698,9 @@ memory plateaus at 2.55 MB with no leak.
 - Version banners corrected to v1.0.0.
 
 ### Stage 1: WASM Deterministic Pre-Flight (Layer 1)
-- **`tools/wasm_preflight/`** — Rust crate compiled to WebAssembly (`wasm32-unknown-unknown`, 18 KB release): regex allowlist/blocklist, JSON Schema validation against the signed manifest per-tool policy, token-bucket rate limiting per (agent, tool), manifest signature/expiry pre-check, and arniko scanner finding ingestion. 22 unit tests, all passing. Sub-millisecond deadline enforcement (MAX_BUDGET_US = 500).
+- **`tools/wasm_preflight/`** — Rust crate compiled to WebAssembly (`wasm32-unknown-unknown`, 18 KB release): regex allowlist/blocklist, JSON Schema validation against the signed manifest per-tool policy, token-bucket rate limiting per (agent, tool), manifest signature/expiry pre-check, and Arniko scanner finding ingestion. 22 unit tests, all passing. Sub-millisecond deadline enforcement (MAX_BUDGET_US = 500).
 - **`tools/wasm_bridge.py`** — Python bridge (Wasmtime) that loads and executes `preflight.wasm`, exposing `check(input_dict, manifest_dict) -> PreflightVerdict`. Host supplies `now_us` (WASM cannot read the system clock).
-- **`tools/arniko_client.py`** — Integrated into `arniko_check.rs` within the WASM crate: maps arniko scanner findings to Lokahi reason codes (DDM-04/DDM-08 etc.) as Layer 1 inputs.
+- **`tools/arniko_client.py`** — Integrated into `arniko_check.rs` within the WASM crate: maps Arniko scanner findings to Lokahi reason codes (DDM-04/DDM-08 etc.) as Layer 1 inputs.
 - **MCP gateway integration** — `LokahiMCPGateway.intercept()` runs Layer 1 WASM checks before the 15-rule engine; a Layer 1 REFUSE is a hard refuse with ledger entry and no SLM call. CLI flags `--preflight-wasm <path>` and `--require-preflight`.
 - All existing tests continue to pass.
 
