@@ -139,5 +139,5 @@ packages = [
 "lokahi.decisions" = ["model.json"]
 "lokahi.witness.schemas" = ["*.json"]
 "lokahi.witness.conformance" = ["vectors/*.json", "attestation_vectors/*.json"]
-"lokahi.witness.verdict" = ["independent.mjs", "vectors/*.json"]
+"lokahi.witness.verdict" = ["independent.mjs", "witness_independent.mjs", "json_primitives.mjs", "vectors/*.json"]
 "lokahi.witness.runner" = ["Dockerfile"]

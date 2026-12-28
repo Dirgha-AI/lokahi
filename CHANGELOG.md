@@ -35,6 +35,18 @@
   receipt trust store; trust files may carry `revoked`, `revoked_at`,
   `key_history` and signed `hetu-revocation/1` statements, and revocation
   data without `--now` fails closed at `key_revocation`.
+- **Independent Node.js witness validator:** `tools/witness/verdict/independent.mjs`
+  (with `witness_independent.mjs` and shared `json_primitives.mjs`, Node
+  built-ins only) now verifies `hetu-witness/1` end to end — strict JSON,
+  RFC 8785, pure-JS BLAKE3-256, Ed25519 via `node:crypto`, schema validation,
+  manifest/boundary binding, trust root, rotation chain, key revocation,
+  replay matchers, integer scoring and the strict profile — and runs the
+  attestation subset (DSSE envelope, Statement v1, predicates, policy).
+  Parity gates: 1,000 seeded witness cases byte-identical Python vs Node
+  (`tests/witness/test_js_witness_parity.py`), 33/33 attestation subset
+  vectors in Node (14 layout/TUF/Sigstore vectors are Python-only), and the
+  existing 1,000-case verdict gate. The TR-7 ceremony chain and Rego policies
+  fail closed in JS with a named reason; see `docs/WITNESS.md`.
 
 ## v1.3.4 (2026-12-28): release integrity, OPA parity, principal binding, hardening
 

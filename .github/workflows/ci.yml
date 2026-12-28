@@ -138,6 +138,12 @@ jobs:
         PYTHONPATH: tools
       run: python -m witness.verdict.cli check --seed 20261219 --count 1000
 
+    - name: Independent Node.js validator, attestation subset (33/33)
+      run: node tools/witness/verdict/independent.mjs attestation --vectors tools/witness/conformance/attestation_vectors
+
+    - name: Witness parity, Python vs Node (1,000/1,000)
+      run: python -m pytest tests/witness/test_js_witness_parity.py -q
+
     - name: Build the wheel and smoke the installed CLI
       run: |
         set -euo pipefail
