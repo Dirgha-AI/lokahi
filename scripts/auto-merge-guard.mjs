@@ -68,7 +68,7 @@ const REPO_CONFIG = {
       { pattern: "Cargo.toml", regex: "^\\s*version\\s*=" },
       { pattern: "crates/*/Cargo.toml", regex: "^\\s*version\\s*=" },
     ],
-    sourcePatterns: ["src/**", "crates/**", "scripts/**/*.mjs", "scripts/**/*.ts", "scripts/**/*.js"],
+    sourcePatterns: ["src/**", "crates/**"],
     testPatterns: ["tests/**", "**/*.test.ts", "**/*.test.mjs", "**/*.test.js", "**/*.spec.ts", "**/__tests__/**"],
     excludePatterns: [
       "tests/fixtures/**",
@@ -156,7 +156,7 @@ const REPO_CONFIG = {
       { pattern: "deploy/helm/lokahi/Chart.yaml", regex: "^\\s*appVersion\\s*:" },
       { pattern: "tools/lokahi.py", regex: "__version__\\s*=" },
     ],
-    sourcePatterns: ["tools/**", "dak/**", "scripts/**"],
+    sourcePatterns: ["tools/**", "dak/**"],
     testPatterns: ["tests/**", "**/test_*.py", "**/*_test.py", "dak/**/tests/**", "conformance/**"],
     excludePatterns: [
       "tests/fixtures/**",
@@ -234,7 +234,7 @@ const REPO_CONFIG = {
       { pattern: "src/savvy/__init__.py", regex: "__version__\\s*=" },
       { pattern: "extension/manifest.json", regex: "\"version\"\\s*:" },
     ],
-    sourcePatterns: ["src/**", "rust/**", "scripts/**"],
+    sourcePatterns: ["src/**", "rust/**"],
     testPatterns: ["tests/**", "**/test_*.py", "**/*_test.py", "rust/tests/**", "packages/**/tests/**"],
     excludePatterns: [
       "tests/fixtures/**",

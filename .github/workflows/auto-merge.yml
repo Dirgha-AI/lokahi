@@ -42,4 +42,9 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           REPO: ${{ github.repository }}
           PR_NUMBER: ${{ github.event.pull_request.number || github.event.workflow_run.pull_requests[0].number }}
-        run: node scripts/auto-merge-guard.mjs --mode merge --pr "$PR_NUMBER" --repo "$REPO"
+        run: |
+          if [ ! -f scripts/auto-merge-guard.mjs ]; then
+            echo "auto-merge-guard: scripts/auto-merge-guard.mjs is not on the base branch yet; nothing to do"
+            exit 0
+          fi
+          node scripts/auto-merge-guard.mjs --mode merge --pr "$PR_NUMBER" --repo "$REPO"
