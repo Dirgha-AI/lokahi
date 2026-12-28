@@ -492,7 +492,7 @@ jobs:
   open-regression-issue:
     name: open-regression-issue
     needs: [suite, witness, policy, l7-corpus, receipt, python, rust, cargo-audit, packaging, hardening]
-    if: failure() && github.event_name == 'push' && github.ref == 'refs/heads/main'
+    if: (failure() || cancelled()) && github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
     timeout-minutes: 10
     permissions:
