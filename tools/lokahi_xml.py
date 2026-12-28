@@ -56,6 +56,6 @@ def fromstring(document: object):
 
 
 def parse(path: str):
-    """Parse an XML file with DTD/entity declarations refused."""
+    """Parse an XML file and return its root element, with DTD/entity declarations refused."""
     with open(path, "rb") as handle:
         return fromstring(handle.read())

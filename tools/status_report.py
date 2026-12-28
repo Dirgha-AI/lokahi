@@ -75,7 +75,7 @@ def _junit_counts(path: str) -> dict[str, int]:
     nodes. Counting elements and splitting the two kinds back out is the only
     way the numbers reconcile with the collection count.
     """
-    root = lokahi_xml.parse(path).getroot()
+    root = lokahi_xml.parse(path)
     totals = {
         "tests": 0, "passed": 0, "failures": 0, "errors": 0,
         "skipped": 0, "module_skips": 0, "subtests": 0,
