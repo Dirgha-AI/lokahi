@@ -113,6 +113,16 @@ the Helm chart and the docs) are 1.3.4 and pinned by `tests/test_doc_claims.py`.
 - **Drift gate workflow.** `.github/workflows/drift-gate.yml` calls the org-wide reusable gate (`Dirgha-AI/.github/.github/workflows/drift-gate.yml`, pinned to a commit SHA) on every pull request and push to `main`; it fails on version, manifest, naming and doc drift for this repository.
 
 ### Security
+- **L7 "Absent is not false" corpus as a zero-fail-open CI gate:** the frozen
+  45-case missing-attribute corpus (`conformance/l7/absent_not_false_45.json`,
+  SHA-256 pinned) now runs in CI (`l7-corpus` job) through the Lokahi Python
+  stack: request-schema completeness validation, the ordered-rule engine and
+  the signed-manifest MCP gateway for the unknown-tool cases. Any fail-open
+  cell, false deny on an allow control or deny-control fail-open exits
+  non-zero. `conformance/l7/runner.py` renders the human table or `--json`;
+  `tests/test_fail_closed_corpus.py` pins the corpus digest, the 40 in-scope
+  fault cells, the 3 allow controls and the 2 deny controls, and records the
+  nine historical Python fail-open cells that now deny with named rules.
 - **Request-schema completeness (fail-closed stack, Move 2):** new
   `tools/lokahi_request_schema.py` validates the request envelope before any
   ordered rule runs: required fields (`tool`, `action`, `target`, `roles`,
