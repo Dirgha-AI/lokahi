@@ -1273,7 +1273,7 @@ class LokahiMCPGateway:
         if not isinstance(params, dict):
             return self._malformed_call(rpc_msg, now, "invalid_params")
         raw_name = params.get("name")
-        if not isinstance(raw_name, str) or not raw_name:
+        if not isinstance(raw_name, str) or not raw_name.strip():
             return self._malformed_call(rpc_msg, now, "missing_tool_name")
 
         try:
@@ -1314,7 +1314,7 @@ class LokahiMCPGateway:
         params = rpc_msg.get("params")
         params = params if isinstance(params, dict) else {}
         raw_name = params.get("name")
-        tool_name = raw_name if isinstance(raw_name, str) and raw_name else "unknown_tool"
+        tool_name = raw_name.strip() if isinstance(raw_name, str) and raw_name.strip() else "unknown_tool"
         arguments = params.get("arguments", {})
         requester = f"consumer:{consumer}" if consumer else self.default_requester
         base = Action(
