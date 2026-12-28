@@ -1,0 +1,57 @@
+name: Build image (release branch, temporary)
+
+# Temporary: builds and pushes the 1.3.4 image from the release branch so its
+# digest can be pinned in deploy/helm/lokahi/values.yaml. Removed before merge;
+# the permanent path is publish-image.yml (workflow_dispatch).
+on:
+  push:
+    branches: [sanc-396/lokahi-1.3.4]
+
+permissions:
+  contents: read
+
+jobs:
+  image:
+    name: Build and push image
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    permissions:
+      contents: read
+      packages: write
+      id-token: write
+      attestations: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Resolve image tag
+        id: tag
+        run: |
+          set -euo pipefail
+          tag=$(python3 -c 'import tomllib; print(tomllib.load(open("pyproject.toml","rb"))["project"]["version"])')
+          echo "tag=$tag" >> "$GITHUB_OUTPUT"
+      - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+      - uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      - uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+        id: build
+        with:
+          context: .
+          file: Dockerfile.lokahi
+          push: true
+          tags: ghcr.io/dirgha-ai/lokahi:${{ steps.tag.outputs.tag }}
+          labels: |
+            org.opencontainers.image.source=https://github.com/Dirgha-AI/lokahi
+            org.opencontainers.image.version=${{ steps.tag.outputs.tag }}
+            org.opencontainers.image.revision=${{ github.sha }}
+      - name: Record digest
+        env:
+          DIGEST: ${{ steps.build.outputs.digest }}
+          TAG: ${{ steps.tag.outputs.tag }}
+        run: |
+          set -euo pipefail
+          echo "Image ghcr.io/dirgha-ai/lokahi:${TAG} digest: \`${DIGEST}\`" >> "$GITHUB_STEP_SUMMARY"
+          echo "digest=${DIGEST}"
