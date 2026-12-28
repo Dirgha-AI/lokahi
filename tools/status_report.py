@@ -140,6 +140,7 @@ def main(argv: list[str] | None = None) -> int:
     repo = os.path.abspath(args.repo)
     out_path = os.path.abspath(args.out or os.path.join(repo, "STATUS.md"))
     py = args.python
+    py_label = os.path.basename(py) if os.path.isabs(py) else py
 
     collect_cmd = [
         py, "-m", "pytest", *args.targets, "-q", "--collect-only",
@@ -169,11 +170,7 @@ def main(argv: list[str] | None = None) -> int:
     total_floor, vla_floor = _read_ci_floor(repo)
     commit = _git(repo, "rev-parse", "--short", "HEAD") or "unknown"
     dirty = bool(_git(repo, "status", "--porcelain", "--untracked-files=no"))
-    interpreter = (
-        f"{sys.version.split()[0]} ({args.python})"
-        if args.python == sys.executable
-        else args.python
-    )
+    interpreter = f"{sys.version.split()[0]} ({py_label})"
 
     gate: list[str] = []
     if collected is None:
@@ -225,11 +222,11 @@ def main(argv: list[str] | None = None) -> int:
         "",
         "Collection:",
         "",
-        command_block(collect_cmd),
+        command_block([py_label, *collect_cmd[1:]]),
         "",
         "Full suite (counts are read from the JUnit XML report):",
         "",
-        command_block(run_cmd),
+        command_block([py_label, *run_cmd[1:]]),
         "",
         "| Result | Count |",
         "| --- | --- |",
