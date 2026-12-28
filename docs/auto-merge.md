@@ -62,3 +62,9 @@ The worker fixes the branch and pushes again. After three failed attempts the gu
 Run `scripts/setup-auto-merge.sh Dirgha-AI/lokahi` once. It is idempotent. It turns on auto-merge, squash-only merges and branch deletion, creates the labels, and sets the required checks on `main`.
 
 Use `--check` to report drift without writing, and `--dry-run` to print the plan.
+
+## Rollback and pause
+
+Revert the squash commit on `main` with a pull request. The revert runs through the same rail.
+
+To pause the rail for one pull request, remove the `auto-merge` label. To pause it for the repository, turn off auto-merge in the repository settings.
