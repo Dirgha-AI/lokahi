@@ -9,6 +9,9 @@
 //! filesystem/Kernel layer of V-00 in this topology — it does NOT prove
 //! seccomp confinement (not implemented) or protection against a
 //! same-uid attacker (see docs/DAK-RUST.md).
+//!
+//! Requires root: the direct client is dropped to uid `nobody`. A non-root
+//! run fails closed with a named reason instead of a false pass.
 #![cfg(target_os = "linux")]
 
 use std::os::unix::fs::PermissionsExt;
@@ -38,14 +41,29 @@ fn wait_for_socket(path: &std::path::Path) {
 
 #[test]
 fn v00_direct_call_from_nobody_fails_gateway_path_succeeds() {
+    // Dropping the direct client to uid `nobody` needs root; without it the
+    // child would stay at the runner's uid and own the 0700 directory, so the
+    // assertion below would test nothing. Fail closed with a named reason.
+    assert!(
+        dak_sandbox::is_root(),
+        "V-00 requires root to drop the direct client to uid nobody (run with sudo)"
+    );
     let dir = tempdir("direct");
+    std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(0o755)).unwrap();
     let tool_dir = dir.join("tool");
     std::fs::create_dir(&tool_dir).unwrap();
     // Root-owned 0700: uid nobody cannot traverse to the socket.
     std::fs::set_permissions(&tool_dir, std::fs::Permissions::from_mode(0o700)).unwrap();
     let sock = tool_dir.join("tool.sock");
 
-    let mut server = Command::new(DUMMY)
+    // The runner home may not be traversable by uid `nobody` (GitHub
+    // runners use 0750 on /home/runner), so run the dummy binary from the
+    // world-traversable temp dir instead of the cargo target dir.
+    let dummy = dir.join("dak-dummy-tool");
+    std::fs::copy(DUMMY, &dummy).unwrap();
+    std::fs::set_permissions(&dummy, std::fs::Permissions::from_mode(0o755)).unwrap();
+
+    let mut server = Command::new(&dummy)
         .args(["--unix-socket", sock.to_str().unwrap()])
         .stdout(Stdio::null())
         .stderr(Stdio::null())
@@ -56,10 +74,15 @@ fn v00_direct_call_from_nobody_fails_gateway_path_succeeds() {
     // Direct (ungated) client at agent privilege: must fail.
     let uid = dak_sandbox::NOBODY_ID;
     let direct = unsafe {
-        Command::new(DUMMY)
+        Command::new(&dummy)
             .args(["--client", sock.to_str().unwrap()])
             .pre_exec(move || {
-                dak_sandbox::drop_to(uid, uid);
+                if !dak_sandbox::drop_to(uid, uid) {
+                    return Err(std::io::Error::new(
+                        std::io::ErrorKind::PermissionDenied,
+                        "V-00: drop_to(nobody) failed",
+                    ));
+                }
                 Ok(())
             })
             .output()

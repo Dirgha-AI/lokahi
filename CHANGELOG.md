@@ -3,6 +3,15 @@
 ## [Unreleased]
 
 ### Added
+- **CI: `dak` Rust workspace tests and full lockfile audit.** New `dak` job
+  runs `cargo test --workspace --locked` as root (the V-00 test drops the
+  direct client to uid `nobody`; non-root runs now fail closed with a named
+  reason instead of a false pass, and the job asserts the root-only test
+  actually ran; the test runs the dummy binary from the world-traversable
+  temp dir because GitHub runners keep /home/runner at 0750). The
+  `cargo-audit` job also audits
+  `conformance/fuzz/v1/wasm_fuzzer`, covering all three Rust lockfiles
+  (`serde_json` 1.0.157).
 - **Dirgha Witness folded into Lokahi (`lokahi.witness`, SANC-398):** Hetu's
   witness layer now lives in `tools/witness/` and ships as `lokahi.witness`
   under the same version, CI run and release commit. Includes the
