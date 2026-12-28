@@ -1716,6 +1716,7 @@ def evaluate_rules(
     *,
     known_rule_ids: Iterable[str] | Mapping[str, Any] | None = None,
     explain: str = "none",
+    request_schema: Mapping[str, Any] | None = None,
 ) -> Decision:
     """Evaluate ordered allow/deny/require_approval rules against attributes.
 
@@ -1735,6 +1736,13 @@ def evaluate_rules(
     ``unknown_rule:<id>`` before any rule is evaluated. Passing an invalid
     registry is itself an indeterminate refusal.
 
+    ``request_schema`` (optional): a request schema (``lokahi_request_schema``)
+    whose derived attribute schema is checked against ``attributes`` before any
+    rule runs. A missing, null, empty/blank, wrong-typed or bool-as-number
+    attribute fails closed as ``indeterminate`` with the named diagnostic
+    (``missing_attribute:<path>`` / ``invalid_attribute:<path>`` /
+    ``unknown_action:<name>``), even when no rule reads that attribute.
+
     ``explain`` selects the deterministic trace level.
     """
     from lokahi_explain import RuleStep, build_generic_inputs, normalize_level
@@ -1753,6 +1761,21 @@ def evaluate_rules(
         )
         decision.trace = decision.to_explain(level if level != "none" else "fails")
         return decision
+
+    if request_schema is not None:
+        from lokahi_request_schema import validate_attributes
+
+        findings = validate_attributes(attributes, request_schema)
+        if findings:
+            reasons = [finding.reason for finding in findings]
+            decision = Decision(
+                INDETERMINATE, reasons,
+                rule_id="rule:request_schema", inputs=inputs,
+                steps=(RuleStep("rule:request_schema", 0, "error", reasons[0],
+                                "request schema completeness check failed"),),
+            )
+            decision.trace = decision.to_explain(level if level != "none" else "fails")
+            return decision
 
     known: set[str] | None = None
     if known_rule_ids is not None:

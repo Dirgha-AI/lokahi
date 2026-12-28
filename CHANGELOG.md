@@ -65,6 +65,22 @@ the Helm chart and the docs) are 1.3.4 and pinned by `tests/test_doc_claims.py`.
 - **Drift gate workflow.** `.github/workflows/drift-gate.yml` calls the org-wide reusable gate (`Dirgha-AI/.github/.github/workflows/drift-gate.yml`, pinned to a commit SHA) on every pull request and push to `main`; it fails on version, manifest, naming and doc drift for this repository.
 
 ### Security
+- **Request-schema completeness (fail-closed stack, Move 2):** new
+  `tools/lokahi_request_schema.py` validates the request envelope before any
+  ordered rule runs: required fields (`tool`, `action`, `target`, `roles`,
+  `resource.folder`, `context.risk`, and `context.jurisdiction` on a write),
+  non-empty trimmed strings, real numbers only (booleans are never numbers,
+  NaN/Inf rejected), a non-empty `roles` list, the tool allowlist and the
+  action vocabulary. Findings are named diagnostics
+  (`missing_attribute:<path>`, `invalid_attribute:<path>`,
+  `unknown_tool:<name>`, `unknown_action:<name>`, `invalid_request:<detail>`)
+  and fail closed as `indeterminate` (REFUSED). `evaluate_rules(...,
+  request_schema=...)` applies the same check to flattened attributes, and
+  `evaluate_request()` composes schema + engine. The MCP gateway trims the
+  tool name and refuses a blank one as `missing_tool_name`. Closes the nine
+  L7 Python fail-open cells (`absent`/`null`/empty/whitespace `target`/`tool`,
+  `bool`-as-`int` risk); regression coverage in
+  `tests/test_request_schema.py` and `tests/test_fail_closed_fuzz.py`.
 - **PEP principal binding (SANC-306 / SW02):** AuthZEN and planner routes now
   bind the evaluated principal to the authenticated transport credential.
   `principal_binding="auto"` resolves to `bound` whenever a transport
