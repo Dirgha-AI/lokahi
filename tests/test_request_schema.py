@@ -205,6 +205,26 @@ def test_non_finite_and_wrong_typed_numbers_are_invalid():
         assert "invalid_attribute:context.risk" in reasons, (bad, reasons)
 
 
+def test_out_of_float_range_integer_is_rejected_not_raised():
+    huge = 10**400
+    request = copy.deepcopy(VALID_READ)
+    request["context"]["risk"] = huge
+    reasons = reasons_for(request, allowed_tools=ALLOWED)
+    assert "invalid_attribute:context.risk" in reasons, reasons
+    decision = rs.evaluate_request(P5_RULES, request, allowed_tools=ALLOWED)
+    assert decision.allowed is False, decision
+    assert decision.rule_id == "rule:request_schema", decision
+    assert "invalid_attribute:context.risk" in decision.reasons, decision
+    attributes = rs.extract_attributes(request)
+    attributes["risk"] = huge
+    verdict = lokahi.evaluate_rules(
+        P5_RULES, attributes, request_schema=rs.DEFAULT_REQUEST_SCHEMA
+    )
+    assert verdict.allowed is False, verdict
+    assert verdict.rule_id == "rule:request_schema", verdict
+    assert "invalid_attribute:risk" in verdict.reasons, verdict
+
+
 def test_roles_must_be_a_non_empty_list_of_non_empty_strings():
     for bad in ([], ["reader", ""], ["reader", 3], "reader", {}):
         request = copy.deepcopy(VALID_READ)
