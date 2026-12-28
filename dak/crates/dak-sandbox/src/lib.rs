@@ -17,6 +17,20 @@
 /// harness to run the *direct* (ungated) client at agent privilege.
 pub const NOBODY_ID: u32 = 65534;
 
+/// True when the current process runs as root (effective uid 0 on Linux).
+/// Only root can drop a child to another uid with [`drop_to`].
+pub fn is_root() -> bool {
+    #[cfg(target_os = "linux")]
+    {
+        // SAFETY: geteuid has no preconditions and cannot fail.
+        unsafe { libc::geteuid() == 0 }
+    }
+    #[cfg(not(target_os = "linux"))]
+    {
+        false
+    }
+}
+
 #[cfg(target_os = "linux")]
 mod linux {
     use std::ffi::c_void;

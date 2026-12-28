@@ -118,10 +118,16 @@ the PDP number as gateway overhead.
 
 ## Verification commands
 
+CI runs `cargo test --workspace --locked` in `dak/` as root (the `dak` job)
+because the V-00 test drops the direct client to uid `nobody`; a non-root run
+fails closed with a named reason. The `cargo-audit` job audits all three Rust
+lockfiles: `dak/Cargo.lock`, `tools/wasm_preflight/Cargo.lock` and
+`conformance/fuzz/v1/wasm_fuzzer/Cargo.lock`.
+
 ```bash
 export PATH="$HOME/.cargo/bin:$PATH"
 export CARGO_TARGET_DIR=/root/dirgha-test/dak-r1/cargo-target  # this staging tree
-cargo test --offline --workspace
+sudo cargo test --workspace --locked
 cargo clippy --offline --all-targets -- -D warnings
 cargo run --offline --release -q -p dak-policy --example pdp_bench
 python3 -m pytest tests/test_dak_kernel.py tests/test_dak_gateway.py tests/test_dak_receipts.py tests/test_authzen.py tests/test_e2e_live_http.py -q -p no:cacheprovider  # adapted paths; see run log for exact Linux commands/exits
