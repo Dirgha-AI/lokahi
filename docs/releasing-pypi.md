@@ -1,11 +1,15 @@
 # Releasing lokahi to PyPI (trusted publishing)
 
-**Status: 1.3.4 prepared; the upload happens when the GitHub release `v1.3.4`
-is published.** PyPI serves 1.3.3 (uploaded 2026-12-10). The 27 Dec re-tag of
+**Status: 1.3.4 is live on PyPI** (uploaded 2026-12-28 from the `v1.3.4` GitHub
+release, tag commit `12ca9f2`). The wheel and sdist hashes match the GitHub
+release assets (wheel `sha256:470ceedd…`, sdist `sha256:3c71c581…`), and the
+CycloneDX/SPDX SBOMs and `SHA256SUMS` are attached to the release. The
+container image `ghcr.io/dirgha-ai/lokahi:1.3.4` is pinned by digest
+`sha256:8ad6e59b…` in `deploy/helm/lokahi/values.yaml`. The 27 Dec re-tag of
 v1.3.3 failed with a duplicate-version 400 because 1.3.3 was already uploaded;
-1.3.4 is the next version and the only one this runbook covers. The one-time
-PyPI/GitHub configuration below is already in place (it carried the 1.3.3
-upload); the upload itself is triggered by the release, not by a local command.
+1.3.4 is the first upload carrying the post-10-Dec tree. The one-time
+PyPI/GitHub configuration below is already in place; the upload itself is
+triggered by the release, not by a local command.
 
 Integrate-first (factory `POLICY.md`): publishing is a commodity, so it is
 adopted, not built — PyPA's documented GitHub Actions OIDC pattern with
@@ -14,23 +18,26 @@ for this Apache-2.0 project under the policy license ladder, and it runs
 only in CI, never in the shipped distribution). What is ours here is only
 the wiring and this runbook.
 
-## Where PyPI and this repository disagree (checked 2026-12-28)
+## PyPI state (checked 2026-12-28)
 
-- PyPI `lokahi` latest release is **1.3.3** (uploaded 2026-12-10T15:47:03Z;
-  releases on PyPI: 0.1.4.post1, 1.1.0, 1.2.0, 1.3.0, 1.3.3 — from
-  `https://pypi.org/pypi/lokahi/json`). pip users therefore get 1.3.3 code.
+- PyPI `lokahi` latest release is **1.3.4** (uploaded 2026-12-28; releases on
+  PyPI: 0.1.4.post1, 1.1.0, 1.2.0, 1.3.0, 1.3.3, 1.3.4 — from
+  `https://pypi.org/pypi/lokahi/json`). `pyproject.toml` declares 1.3.4, so
+  PyPI and this repository agree; pip users get 1.3.4 code.
 - The v1.3.3 tag was re-cut on 27 Dec at `b04a65fc` and the publish run
   failed with HTTP 400 (`File already exists`) for
   `lokahi-1.3.3-py3-none-any.whl`. PyPI versions are immutable: a re-tag
   cannot republish a version, and the 27 Dec tree was never uploaded.
-- The next upload is therefore **1.3.4**: it carries the post-10-Dec tree
-  (OPA parity pack, principal binding, fail-closed hardening,
-  adversarial/fuzz/kill-tamper suites, drift gate) plus the release-integrity
-  fixes. The bump is last-digit only and is made in every place the repo
-  holds in sync (`tests/test_version_consistency.py`,
+- 1.3.4 carries the post-10-Dec tree (OPA parity pack, principal binding,
+  fail-closed hardening, adversarial/fuzz/kill-tamper suites, drift gate) plus
+  the release-integrity fixes. The bump is last-digit only and is made in
+  every place the repo holds in sync (`tests/test_version_consistency.py`,
   `tests/test_doc_claims.py`): `pyproject.toml`, `lokahi.__version__` in
   `tools/lokahi.py`, the newest dated `CHANGELOG.md` entry, `CITATION.cff`,
   the Helm chart and the docs that state the tree version.
+- The `v1.3.4` tag is commit `12ca9f2`; `main` has Unreleased changes on top
+  of it (folded Dirgha Witness, Node.js witness validator, L7 corpus gate,
+  `dak` Rust CI, auto-merge rail) that will ship in the next version.
 - PyPI publishes no download counts via API (BigQuery only), so this
   runbook states no adoption numbers anywhere.
 
@@ -177,10 +184,10 @@ After these two steps, no further configuration is needed: the workflow's
 Prerequisite: this workflow must be on the repository's default branch
 (GitHub only offers `workflow_dispatch`, and only runs release workflows,
 from files present there). The version to publish is whatever
-`pyproject.toml` declares at the tagged/dispatched commit — for the next
-release, **1.3.4**. The pre-upload check refuses a version that already
-exists on PyPI, so a re-tag of an uploaded version fails fast with a clear
-message instead of a 400 from the upload endpoint.
+`pyproject.toml` declares at the tagged/dispatched commit — for the release
+that shipped on 2026-12-28, **1.3.4**. The pre-upload check refuses a version
+that already exists on PyPI, so a re-tag of an uploaded version fails fast
+with a clear message instead of a 400 from the upload endpoint.
 
 Recommended order — dry run first:
 
@@ -190,11 +197,12 @@ Recommended order — dry run first:
    check, builds sdist+wheel, SBOMs and `SHA256SUMS`, and `twine check`s the
    distributions; the `publish` job is skipped.
 2. **Real upload, one of:**
-   - Create and publish a GitHub release `v1.3.4` targeted at the commit
-     carrying the 1.3.4 version bump (**Releases → Draft a new release**,
-     tag `v1.3.4`, then **Publish release**). The `release: [published]`
-     trigger uploads automatically (plus the environment approval wait,
-     if configured) and attaches the artifacts to the release.
+   - Create and publish a GitHub release `v<version>` (for 1.3.4, `v1.3.4`)
+     targeted at the commit carrying the version bump (**Releases → Draft a
+     new release**, tag `v<version>`, then **Publish release**). The
+     `release: [published]` trigger uploads automatically (plus the
+     environment approval wait, if configured) and attaches the artifacts to
+     the release.
    - Or **Actions → Publish to PyPI → Run workflow** with
      `dry_run` explicitly set to `false`.
 
@@ -254,7 +262,8 @@ PyPI.
 ## Local proof for 1.3.4 (dock device, no upload)
 
 Run on the dock device (Linux x86_64, Python 3.13.5) from the release tree,
-before the GitHub release was created:
+before the GitHub release was created (the release was published
+2026-12-28T03:27Z and PyPI serves 1.3.4):
 
 ```text
 python -m pytest tests -q -p no:cacheprovider

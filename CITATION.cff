@@ -6,6 +6,7 @@ date-released: "2026-12-28"
 license: Apache-2.0
 repository-code: "https://github.com/Dirgha-AI/lokahi"
 url: "https://github.com/Dirgha-AI/lokahi"
+abstract: "Lokahi is a deterministic, fail-closed policy gate for AI agents and robots: signed manifests, m-of-n consent, a hash-chained ledger, a VLA robot gate with signed rollout receipts, and the folded Dirgha Witness layer (lokahi.witness) for offline-verifiable witnesses, Merkle proofs, transparency checkpoints and in-toto attestations."
 authors:
   - family-names: "Shah"
     given-names: "Salik"
@@ -23,3 +24,8 @@ keywords:
   - "digital-public-infrastructure"
   - "embodied-robotics"
   - "synthetic-humanism"
+  - "witness"
+  - "transparency-log"
+  - "in-toto"
+  - "provenance"
+  - "robot-safety"

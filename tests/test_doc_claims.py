@@ -115,3 +115,112 @@ def test_status_report_is_generated_and_meets_the_ci_floor():
     assert collected, "STATUS.md has no Collected row"
     floor = re.search(r'test\s+"\$total"\s+-ge\s+(\d+)', read(".github/workflows/ci-heavy.yml"))
     assert floor and int(collected.group(1)) >= int(floor.group(1))
+
+
+def _workflow_texts():
+    workflows = os.path.join(ROOT, ".github", "workflows")
+    texts = {}
+    for name in sorted(os.listdir(workflows)):
+        if name.endswith((".yml", ".yaml")):
+            texts[name] = read(os.path.join(".github", "workflows", name))
+    return texts
+
+
+def _rfp_rows():
+    rows = {}
+    for line in read("docs/ENTERPRISE_RFP.md").splitlines():
+        match = re.match(r"^\|\s*([A-G]\d+)\s*\|", line)
+        if match:
+            cells = [cell.strip() for cell in line.strip().strip("|").split("|")]
+            rows[match.group(1)] = cells
+    return rows
+
+
+def test_rfp_marks_shipped_witness_and_opa_interop():
+    rows = _rfp_rows()
+    assert rows["D9"][2] == "Partial"
+    assert "OPA" in rows["D9"][3] and "Cedar" in rows["D9"][3]
+    assert rows["E6"][2] == "Met"
+    assert "lokahi.witness" in rows["E6"][3] and "merkle" in rows["E6"][3].lower()
+    assert rows["E7"][2] == "Met"
+    assert "lokahi.witness" in rows["E7"][3] and "cosign" in rows["E7"][3].lower()
+    assert "(51 checks)" in rows["G6"][3]
+    assert "cargo-audit" in rows["G8"][3] and "dak" in rows["G8"][3]
+
+
+def test_docs_describe_the_folded_witness_and_dak_ci():
+    assert os.path.exists(os.path.join(ROOT, "docs", "WITNESS.md"))
+    matrix = read("docs/STANDARDS_MATRIX.md")
+    assert "tools/witness/" in matrix
+    assert "independent.mjs" in matrix
+    assert "lokahi.witness" in read("docs/ENTERPRISE_RFP.md")
+    assert "lokahi.witness" in read("docs/LOKAHI_VLA.md")
+    llms = read("llms.txt")
+    assert "lokahi.witness" in llms
+    assert "dak/" in llms
+    workflows = _workflow_texts()
+    dak_jobs = [
+        text for text in workflows.values()
+        if "cargo test --workspace --locked" in text and "working-directory: dak" in text
+    ]
+    assert dak_jobs, "no workflow runs the dak Rust workspace tests"
+    audit_jobs = [text for text in workflows.values() if re.search(r"^\s{2}cargo-audit:\s*$", text, re.M)]
+    assert audit_jobs, "no workflow defines the cargo-audit job"
+    audit_text = "\n".join(audit_jobs)
+    for lockfile in ("dak", "tools/wasm_preflight", "conformance/fuzz/v1/wasm_fuzzer"):
+        assert lockfile in audit_text, f"cargo-audit does not cover {lockfile}"
+
+
+def test_release_workflow_builds_sbom_reproducible_wheel_and_attests():
+    text = read(".github/workflows/publish-pypi.yml")
+    assert "anchore/sbom-action" in text
+    assert "cyclonedx-json" in text and "spdx-json" in text
+    assert "SOURCE_DATE_EPOCH" in text
+    assert text.count("python -m build --outdir") == 2
+    assert "scripts/normalize_sdist.py" in text
+    assert "actions/attest-build-provenance" in text
+    assert "SHA256SUMS" in text
+    image = read(".github/workflows/publish-image.yml")
+    assert "steps.build.outputs.digest" in image
+    assert "ghcr.io/dirgha-ai/lokahi" in image
+    values = read("deploy/helm/lokahi/values.yaml")
+    digest = re.search(r'^  digest:\s*"(sha256:[0-9a-f]{64})"', values, re.M)
+    assert digest, "Helm values.yaml has no pinned image digest"
+    assert "ghcr.io/dirgha-ai/lokahi" in values
+
+
+def test_docs_carry_no_stale_live_state_claims():
+    stale = {
+        "docs/ENTERPRISE_RFP.md": [
+            "| D9 | OPA / Cedar interop | Not met |",
+            "| E6 | Merkle inclusion proofs | Not met |",
+            "| E7 | Witness cosigning / transparency log | Not met |",
+            "(33 checks)",
+        ],
+        "docs/STANDARDS_MATRIX.md": [
+            "There is no independent implementation and no cross-language conformance corpus yet",
+        ],
+        "llms.txt": ["Export is a deferred roadmap item"],
+        "ROADMAP.md": [
+            "| R1-23 | OPA + Cedar export | W9 | open | none |",
+            "witnesses v1.6",
+            "Merkle inclusion proofs and witness\ncosigning",
+        ],
+        "docs/releasing-pypi.md": [
+            "PyPI serves 1.3.3",
+            "**Status: 1.3.4 prepared",
+        ],
+    }
+    for path, phrases in stale.items():
+        text = read(path)
+        for phrase in phrases:
+            assert phrase not in text, f"{path} still carries stale claim {phrase!r}"
+
+
+def test_handle_authzen_docstring_states_the_bound_default():
+    text = read("tools/lokahi_http.py")
+    start = text.index("def _handle_authzen(self)")
+    doc = text[start:start + 1600]
+    assert "whenever OAuth or a static bearer token is configured" in doc
+    assert "the default for a static shared bearer token" not in doc
+    assert 'principal_binding="pep"' in doc

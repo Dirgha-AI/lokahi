@@ -44,6 +44,12 @@ lokahi --version                               # only for an installed package
 - `tools/lokahi_sign.py`, `tools/lokahi_approve.py`, `tools/lokahi_evidence.py`
   — steward keys, signed manifests, out-of-band approvals, evidence packs.
 - `tools/conformance.py` — the compatibility suite.
+- `tools/witness/` — the folded Dirgha Witness (`lokahi.witness`, `lokahi-witness`
+  CLI): `hetu-witness/1` verifier, Merkle/checkpoint/transparency ledger,
+  in-toto attestations, split-view monitor and an independent Node.js validator
+  (`docs/WITNESS.md`).
+- `dak/` — the Rust workspace (facts, policy, monitor, evidence, sandbox,
+  gateway); `cargo test --workspace` and `cargo audit` run in CI.
 - `policies/` — unsigned sector manifest templates (utility, hospital,
   editorial). Sign one with your own steward key before use; never ship a
   template unsigned.
@@ -61,10 +67,11 @@ lokahi --version                               # only for an installed package
 
 ## What is not built
 
-- Full Cedar, OPA/Rego, or CEL engines, and OPA/Cedar export: only the
-  deterministic subsets in `tools/lokahi_policy_frontends.py` are compiled,
-  and anything outside them is an error, never a guess. Export is a deferred
-  roadmap item (see `ROADMAP.md`).
+- Full Cedar, OPA/Rego, or CEL engines: only the deterministic subsets in
+  `tools/lokahi_policy_frontends.py` are compiled, and anything outside them
+  is an error, never a guess. OPA/Cedar export, an OPA bundle and the
+  OPA-compatible HTTP API (`/v1/data`, `/v1/status`) ship in the OPA parity
+  pack (`docs/OPA-PARITY.md`).
 - OS-level sandboxing: Lokahi decides on tool requests and proxies MCP
   traffic; it does not replace sandboxing and does not inspect arbitrary
   downstream side effects (see `BUGS.md`).

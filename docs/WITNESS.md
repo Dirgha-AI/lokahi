@@ -1,9 +1,11 @@
 # Dirgha Witness (`lokahi.witness`)
 
 Dirgha Witness is folded into Lokahi as the internal package `lokahi.witness`
-(source: `tools/witness/`). It ships in the same wheel, the same CI run and the
-same release commit as the rest of Lokahi: every receipt Lokahi emits is
-verified by this code in CI.
+(source: `tools/witness/`). It is part of the `lokahi` package (`tools/witness/`
+is mapped into the wheel) and runs in the same CI run as the rest of Lokahi:
+every `hetu-witness/1` witness and `hetu-receipt/1` receipt is verified by this
+code in CI, and the VLA rollout receipt (`lokahi-vla-receipt/1`) is verified by
+`lokahi-vla-verify` in the same run.
 
 ## What is in the package
 
