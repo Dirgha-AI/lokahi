@@ -49,13 +49,21 @@ fn v00_direct_call_from_nobody_fails_gateway_path_succeeds() {
         "V-00 requires root to drop the direct client to uid nobody (run with sudo)"
     );
     let dir = tempdir("direct");
+    std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(0o755)).unwrap();
     let tool_dir = dir.join("tool");
     std::fs::create_dir(&tool_dir).unwrap();
     // Root-owned 0700: uid nobody cannot traverse to the socket.
     std::fs::set_permissions(&tool_dir, std::fs::Permissions::from_mode(0o700)).unwrap();
     let sock = tool_dir.join("tool.sock");
 
-    let mut server = Command::new(DUMMY)
+    // The runner home may not be traversable by uid `nobody` (GitHub
+    // runners use 0750 on /home/runner), so run the dummy binary from the
+    // world-traversable temp dir instead of the cargo target dir.
+    let dummy = dir.join("dak-dummy-tool");
+    std::fs::copy(DUMMY, &dummy).unwrap();
+    std::fs::set_permissions(&dummy, std::fs::Permissions::from_mode(0o755)).unwrap();
+
+    let mut server = Command::new(&dummy)
         .args(["--unix-socket", sock.to_str().unwrap()])
         .stdout(Stdio::null())
         .stderr(Stdio::null())
@@ -66,7 +74,7 @@ fn v00_direct_call_from_nobody_fails_gateway_path_succeeds() {
     // Direct (ungated) client at agent privilege: must fail.
     let uid = dak_sandbox::NOBODY_ID;
     let direct = unsafe {
-        Command::new(DUMMY)
+        Command::new(&dummy)
             .args(["--client", sock.to_str().unwrap()])
             .pre_exec(move || {
                 if !dak_sandbox::drop_to(uid, uid) {
