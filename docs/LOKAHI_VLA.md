@@ -1,6 +1,6 @@
 # The Lokahi VLA gate
 
-This document describes Lokahi **v1.4.0-draft**, which lives inside the **v1.3.1** branch: `tools/vla/` is in the tree, `lokahi.__version__` still reads `1.3.1`, and nothing described here has been released, benchmarked or certified.
+This document describes the VLA gate in Lokahi **v1.3.4**: `tools/vla/` is in the tree and `lokahi.__version__` reads `1.3.4`. The gate is a draft integration surface — nothing described here is safety-rated, benchmarked on hardware, or certified.
 
 It is written for two readers. An integrator needs to know what the gate guarantees, in what order, and what it expects to be handed. An underwriter needs to know where the guarantees stop. The last two sections exist for the second reader and are not marketing copy.
 
@@ -257,7 +257,7 @@ serial chain.
 - **A `CLAMPED` step is recorded as `compliant`**, with the clamping reason in `reasons`. The engine's verdict vocabulary is `compliant | escalate | forbidden` and has no "clamped", and adding one would change every consumer of the chain. A reader who filters on `verdict` alone will see a clean step; the evidence that it was truncated is in `reasons` (`kinematic:pos_delta:0:...`).
 - **The gate writes nothing.** No file, no append, no log. `human_reset` returns a `vla_human_reset` record — operator, previous state, timestamp — and the caller appends it with `ledger.append_event(...)`. A reset that is not appended is a reset with no evidence.
 
-Receipts are **in this tree**: `tools/vla/rollout_receipt.py` builds a signed, hash-chained record of an episode, and `verify_receipt` checks it offline — recomputing the chain and the summary, enforcing the verdict vocabulary, requiring `allowed` to agree with the verdict, and requiring a per-step `gate_eval_us`. The `lokahi-vla-verify` CLI ships with it. Two things a receipt does **not** prove, and the verifier now says so in its own report: `manifest_hash` names a manifest the verifier never saw (*declared, not verified*), and the latency is the value the gate recorded at the time. The latency and injection benchmark is **planned** as V-08. No performance number is quoted in this document, and none should be quoted for this gate until that harness has run on named hardware and its corpus hash is published alongside it.
+Receipts are **in this tree**: `tools/vla/rollout_receipt.py` builds a signed, hash-chained record of an episode, and `verify_receipt` checks it offline — recomputing the chain and the summary, enforcing the verdict vocabulary, requiring `allowed` to agree with the verdict, and requiring a per-step `gate_eval_us`. The `lokahi-vla-verify` CLI ships with it. Two things a receipt does **not** prove, and the verifier now says so in its own report: `manifest_hash` names a manifest the verifier never saw (*declared, not verified*), and the latency is the value the gate recorded at the time. The latency and injection benchmark harness is in this tree (`benchmarks/vla_lag_and_safety_bench.py`; results and limits in `docs/BENCHMARKS.md` §1). Its correctness columns are published there; latency numbers from the synthetic rig are explicitly not citable, and no hardware benchmark has been run. No performance number is quoted in this document.
 
 ## Limits of what this version knows
 

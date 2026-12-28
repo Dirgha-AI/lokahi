@@ -38,6 +38,7 @@ from lokahi import (  # noqa: E402
     Signer,
     compute_action_digest,
 )
+from lokahi_url import open_http  # noqa: E402
 
 MANIFEST_KEY = b"conformance-manifest-key-000000"
 LINK_KEY = b"conformance-link-key-0000000000"
@@ -640,7 +641,7 @@ def run_http(suite: Suite, base_url: str, token: Optional[str]) -> None:
                 return {"_raw": text}
 
         try:
-            with urllib.request.urlopen(req, timeout=5) as response:
+            with open_http(req, timeout=5) as response:
                 return response.status, _decode(response.read()), dict(response.headers)
         except urllib.error.HTTPError as exc:
             return exc.code, _decode(exc.read()), dict(exc.headers)

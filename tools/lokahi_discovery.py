@@ -68,6 +68,7 @@ if __package__ != "lokahi" and HERE not in sys.path:  # source checkout only
 
 import lokahi_bundle  # noqa: E402
 from lokahi import canonical_jcs  # noqa: E402
+from lokahi_url import open_http  # noqa: E402
 
 __all__ = [
     "MANAGEMENT_STATUS_PATH",
@@ -154,7 +155,7 @@ def default_fetch(
         )
         chunks: list[bytes] = []
         total = 0
-        with urllib.request.urlopen(request, timeout=timeout) as response:
+        with open_http(request, timeout=timeout) as response:
             while True:
                 chunk = response.read(64 * 1024)
                 if not chunk:

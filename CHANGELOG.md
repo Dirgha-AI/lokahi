@@ -1,8 +1,67 @@
 # Changelog
 
-## [Unreleased]
+## v1.3.4 (2026-12-28): release integrity, OPA parity, principal binding, hardening
+
+Release-integrity and hardening release. PyPI 1.3.3 was uploaded on 2026-12-10;
+the 27 Dec re-tag of v1.3.3 failed with a duplicate-version 400, so this is the
+first upload that carries the post-10-Dec tree (OPA parity pack, principal
+binding, fail-closed hardening, adversarial/fuzz/kill-tamper suites, drift gate).
+Version declarations (`pyproject.toml`, `lokahi.__version__`, `CITATION.cff`,
+the Helm chart and the docs) are 1.3.4 and pinned by `tests/test_doc_claims.py`.
+
+### Changed
+- Version 1.3.3 → 1.3.4 in `pyproject.toml`, `lokahi.__version__`,
+  `CITATION.cff`, the Helm chart (`appVersion` and image tag), and the docs
+  that state the tree version (`docs/LOKAHI_VLA.md`, `docs/STANDARDS_MATRIX.md`,
+  `docs/COMPARISON.md`, `docs/ENTERPRISE_RFP.md`, `docs/releasing-pypi.md`).
+  `docs/STANDARDS_MATRIX.md` now records the shipped VLA replay, receipts and
+  benchmark evidence instead of calling them planned; `docs/ENTERPRISE_RFP.md`
+  counts match its 68-row table.
+- `STATUS.md` regenerated from a real test run at the release tree.
+- `docs/releasing-pypi.md` rewritten for the 1.3.4 upload: PyPI state, the
+  27 Dec duplicate-version failure, the pre-upload version check, SBOM,
+  hashes, reproducible build and provenance.
 
 ### Added
+- `tests/test_doc_claims.py`: pins the declared version across `pyproject.toml`,
+  `lokahi.__version__`, `CITATION.cff`, the Helm chart and the docs, and
+  refuses stale version claims and a resurrected `.github/workflows/publish.yml`.
+- `.github/workflows/publish-pypi.yml`: pre-upload check that fails with a clear
+  message when the version already exists on PyPI; CycloneDX and SPDX SBOMs;
+  `SHA256SUMS` for wheel, sdist and SBOMs; a reproducible-build check (two
+  builds with the same `SOURCE_DATE_EPOCH` must hash identically); GitHub
+  artifact provenance attestation; release assets attached to the GitHub release.
+- `.github/workflows/publish-image.yml`: builds `Dockerfile.lokahi` and pushes
+  `ghcr.io/dirgha-ai/lokahi` by tag and digest with the ephemeral `GITHUB_TOKEN`.
+- `tools/lokahi_url.py`: one scheme-checked `open_http` helper (http/https only)
+  used by telemetry, OAuth JWKS, discovery, notifications, conformance and the
+  decision-log uploader.
+- `tools/lokahi_xml.py`: hardened XML parsing for URDF and JUnit reports —
+  `defusedxml` when the optional `xml` extra is installed, otherwise the stdlib
+  parser after refusing DOCTYPE/ENTITY declarations.
+- CI `cargo-audit` job (pinned cargo-audit v0.23.0, sha256-checked) auditing
+  `dak` and `tools/wasm_preflight`.
+
+### Security
+- **serde_json 1.0.154 → 1.0.157** in `dak/Cargo.lock` and
+  `tools/wasm_preflight/Cargo.lock` (RUSTSEC-2026-0659, RUSTSEC-2026-0649,
+  RUSTSEC-2026-0650); serde 1.0.229 → 1.0.230 clears the yanked-crate warnings.
+  `cargo audit` is clean on both crates.
+- **Helm hardening:** every object carries an explicit namespace; the pod sets
+  `automountServiceAccountToken: false`, `seccompProfile: RuntimeDefault`,
+  `runAsGroup: 10001`, `imagePullPolicy: Always` and a digest-pinned image;
+  a NetworkPolicy allows ingress only on the gateway port and egress only to
+  DNS and HTTPS. `Dockerfile.lokahi` uses `WORKDIR` instead of `cd` (trivy
+  DS-0013).
+- **Python SAST:** the planner's `contains` SQL is built from validated
+  identifier fragments and bound parameters (bandit B608); XML parsing goes
+  through `lokahi_xml` (B314/B405); outbound HTTP goes through `lokahi_url`
+  (B310).
+- **Old publish workflow:** `.github/workflows/publish.yml` is confirmed retired
+  (removed in 6f833ec; absent from `main` and the v1.3.3 tag), so
+  `publish-pypi.yml` is the only workflow triggered by `release: published`.
+
+### Added (post-1.3.3 tree)
 - **Drift gate workflow.** `.github/workflows/drift-gate.yml` calls the org-wide reusable gate (`Dirgha-AI/.github/.github/workflows/drift-gate.yml`, pinned to a commit SHA) on every pull request and push to `main`; it fails on version, manifest, naming and doc drift for this repository.
 
 ### Security
@@ -110,6 +169,22 @@
   `docs/OPA-PARITY.md`; CI `policy` job (check, test, coverage, bench, fmt,
   export, pinned OPA v1.23.3 dry run); console scripts `lokahi-bundle` and
   `lokahi-decision-log`.
+
+### Not done
+
+- **PyPI upload is the release step.** Creating the GitHub release `v1.3.4`
+  triggers `publish-pypi.yml` (Trusted Publishing OIDC); this commit does not
+  upload anything to PyPI.
+- **Container image publication** is performed by
+  `.github/workflows/publish-image.yml` with the workflow's `GITHUB_TOKEN`
+  (`packages: write`); a personal token without that scope cannot push to
+  ghcr.io. The Helm values pin the digest produced by that workflow.
+- **Bandit's remaining low-severity findings** (B105/B110/B404/B603/B101/B311/
+  B112/B607 in `tools/`) are pre-existing and outside issue #19's list; the
+  SQL/XML/urlopen findings are closed.
+- **VLA gate is still a draft integration surface** — not safety-rated, not
+  hardware-benchmarked, no PLC hold driver (V-11, v1.5.0), no PAIDS alignment
+  (V-10, v1.4.1).
 
 ## v1.3.3 (2026-12-22): signed policy bundles, fail-closed taxonomy, decision-to-anchor chain
 

@@ -37,6 +37,8 @@ import urllib.request
 from dataclasses import dataclass, field
 from typing import Any, Optional
 
+from lokahi_url import open_http
+
 try:  # pragma: no cover - soft dependency
     from cryptography.exceptions import InvalidSignature
     from cryptography.hazmat.primitives import hashes
@@ -125,7 +127,7 @@ class JWKSCache:
             raise OAuthError("cryptography_missing", "the 'cryptography' package is required")
         request = urllib.request.Request(self.url, headers={"Accept": "application/json"})
         try:
-            with urllib.request.urlopen(request, timeout=self.timeout) as response:
+            with open_http(request, timeout=self.timeout) as response:
                 payload = json.loads(response.read().decode("utf-8"))
         except (urllib.error.URLError, ValueError, OSError) as exc:
             raise OAuthError("jwks_unavailable", str(exc)) from exc

@@ -306,6 +306,7 @@ refusal that names the extra — never a silent pass:
 | Extra | Distribution(s) | Import root(s) | Used by |
 |---|---|---|---|
 | `signatures` | `cryptography` | `cryptography` | Ed25519 signing/verification |
+| `xml` | `defusedxml` | `defusedxml` | Hardened XML parsing (URDF, JUnit reports); without it the stdlib parser refuses DTD/ENTITY declarations |
 | `wasm` / `wasmtime` | `wasmtime` | `wasmtime` | WASM pre-flight, WASI executor |
 | `mujoco` | `mujoco` | `mujoco` | CPU-only MuJoCo rig |
 | `mcp` | `fastmcp` | `fastmcp` | FastMCP surface (`tools/lokahi_mcp.py`, the one whole-module surface, guarded by its importer) |

@@ -2,10 +2,9 @@
 # Stage 1 builds the WASM pre-flight kernel; stage 2 is the runtime.
 
 FROM rust:1-slim AS wasm
-WORKDIR /build
-COPY tools/wasm_preflight ./wasm_preflight
+WORKDIR /build/wasm_preflight
+COPY tools/wasm_preflight ./
 RUN rustup target add wasm32-unknown-unknown \
- && cd wasm_preflight \
  && cargo build --target wasm32-unknown-unknown --release
 
 FROM python:3.12-slim AS runtime
