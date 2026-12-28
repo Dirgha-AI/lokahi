@@ -142,7 +142,7 @@ fuzz_target!(|data: &[u8]| {
 
 ### Fuzz Target 5: `arniko_check`
 
-Fuzzes arniko finding ingestion with arbitrary scanner names, severities, rule IDs, and descriptions.
+Fuzzes Arniko finding ingestion with arbitrary scanner names, severities, rule IDs, and descriptions.
 
 ```rust
 // fuzz/fuzz_targets/arniko_check.rs
