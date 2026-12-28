@@ -37,6 +37,7 @@ from typing import Any
 from ..verifier.verify_witness import CanonicalisationError, blake3_hex, canonicalise
 
 from .errors import AttestationError
+from .timestamps import parse_rfc3339
 
 STATEMENT_TYPE = "https://in-toto.io/Statement/v1"
 
@@ -176,7 +177,7 @@ def validate_timestamp(value: Any, path: str = "timestamp") -> str:
     if not isinstance(value, str) or not _TIMESTAMP_RE.fullmatch(value):
         raise AttestationError("invalid_timestamp", path, "must be an RFC 3339 UTC timestamp ending in Z")
     try:
-        datetime.fromisoformat(value[:-1] + "+00:00")
+        parse_rfc3339(value[:-1] + "+00:00")
     except ValueError as exc:
         raise AttestationError("invalid_timestamp", path, "is not a valid date-time: %s" % exc) from None
     return value
@@ -185,7 +186,7 @@ def validate_timestamp(value: Any, path: str = "timestamp") -> str:
 def timestamp_to_unix(value: str, path: str = "timestamp") -> int:
     """Convert a validated RFC 3339 UTC timestamp to integer Unix seconds."""
     validate_timestamp(value, path)
-    parsed = datetime.fromisoformat(value[:-1] + "+00:00").astimezone(timezone.utc)
+    parsed = parse_rfc3339(value[:-1] + "+00:00").astimezone(timezone.utc)
     return int(parsed.timestamp())
 
 

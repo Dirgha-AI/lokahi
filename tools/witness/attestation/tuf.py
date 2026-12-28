@@ -19,12 +19,12 @@ import hashlib
 import re
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
-from datetime import datetime
 from typing import Any
 
 from .canonical import canonical_json_olpc
 from .crypto import crypto
 from .errors import AttestationError
+from .timestamps import parse_rfc3339
 
 TUF_SPEC_MAJOR = "1"
 _RFC3339_RE = re.compile(r"^\d{4}-\d{2}-\d{2}[Tt]\d{2}:\d{2}:\d{2}(\.\d+)?([Zz]|[+-]\d{2}:\d{2})$")
@@ -66,9 +66,8 @@ def _parse_tuf_timestamp(value: Any, path: str) -> tuple[str, int]:
     """Validate an RFC 3339 timestamp (offsets and fractional seconds allowed)."""
     if not isinstance(value, str) or not _RFC3339_RE.fullmatch(value):
         raise AttestationError("invalid_tuf", path, "must be an RFC 3339 timestamp")
-    normalized = value.replace("Z", "+00:00").replace("z", "+00:00")
     try:
-        parsed = datetime.fromisoformat(normalized)
+        parsed = parse_rfc3339(value)
     except ValueError as exc:
         raise AttestationError("invalid_tuf", path, "is not a valid date-time: %s" % exc) from None
     if parsed.tzinfo is None:

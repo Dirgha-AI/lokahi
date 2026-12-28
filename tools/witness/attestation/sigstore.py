@@ -35,6 +35,7 @@ from .dsse import pae
 from .errors import AttestationError
 from .predicates import validate_predicate
 from .statement import validate_statement
+from .timestamps import parse_rfc3339
 
 PEP740_PAYLOAD_TYPE = "application/vnd.in-toto+json"
 FULCIO_ISSUER_V1_OID = "1.3.6.1.4.1.57264.1.1"
@@ -144,7 +145,7 @@ def _parse_time(value: Any, path: str) -> int | None:
         return None
     if not isinstance(value, str) or not _RFC3339_RE.fullmatch(value):
         raise AttestationError("invalid_sigstore", path, "must be an RFC 3339 timestamp")
-    parsed = datetime.fromisoformat(value.replace("Z", "+00:00").replace("z", "+00:00"))
+    parsed = parse_rfc3339(value)
     return int(parsed.timestamp())
 
 
