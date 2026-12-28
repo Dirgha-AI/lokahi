@@ -2690,17 +2690,17 @@ def verify(
         nonlocal replay_report
         replay_report = report
         cited = witness["boundary"]["rule_id"]
-        entry = next((item for item in report.coverage if item["rule_id"] == cited), None)
+        entry = next((item for item in report.coverage if item.get("rule_id") == cited), None)
         crossed = report.violations.get(cited, [])
         if entry is None:
             fail("replay_rules", "cited rule %r is not declared by the held manifest" % (cited,))
-        elif entry["status"] == "unattested":
+        elif entry.get("status") == "unattested":
             fail(
                 "replay_rules",
                 "rule %s has no machine-checkable matcher, so no replay can confirm it "
                 "(a missing check is a failure, not a pass)" % cited,
             )
-        elif entry["status"] == "undecided":
+        elif entry.get("status") == "undecided":
             fail(
                 "replay_rules",
                 "rule %s cannot be decided from the recorded integers and strings" % cited,
@@ -2722,7 +2722,7 @@ def verify(
                     len(report.coverage),
                 ),
             )
-        return entry is not None and entry["status"] == "violated" and evidence_step in crossed
+        return entry is not None and entry.get("status") == "violated" and evidence_step in crossed
 
     if replay_runner is not None:
         if manifest is None:

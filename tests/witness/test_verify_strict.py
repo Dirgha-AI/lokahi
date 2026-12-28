@@ -127,6 +127,18 @@ class StrictProfileTest(unittest.TestCase):
         self.assertEqual(verdict.decision, "REFUSE")
         self.assertIn("replay runner report", _reasons(verdict))
 
+    def test_replay_runner_malformed_coverage_entries_refused_not_raised(self):
+        cited = self.witness["boundary"]["rule_id"]
+        for report in (
+            {"coverage": [{}], "violations": {}},
+            {"coverage": [{"rule_id": cited}], "violations": {}},
+            {"coverage": [{"rule_id": cited, "status": "violated"}], "violations": {}},
+        ):
+            with self.subTest(report=report):
+                verdict = self._verify(run_replay=False, replay_runner=lambda w, m, r=report: r)
+                self.assertEqual(verdict.decision, "REFUSE")
+                self.assertIn("replay_rules", _reasons(verdict))
+
     def test_legacy_default_path_unchanged(self):
         verdict = vw.verify(
             self.witness,

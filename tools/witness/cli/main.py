@@ -1385,7 +1385,7 @@ def _witness_replay_main(argv: list[str]) -> int:
             else:
                 report = rr.replay_witness_host(witness, manifest)
             boundary = witness["boundary"]
-    except (OSError, json.JSONDecodeError, rr.ScenarioError, ValueError) as exc:
+    except (OSError, json.JSONDecodeError, rr.ScenarioError, ValueError, KeyError, TypeError) as exc:
         sys.stderr.write("replay error: %s\n" % exc)
         return EXIT_USAGE
     except (RuntimeError, OSError) as exc:

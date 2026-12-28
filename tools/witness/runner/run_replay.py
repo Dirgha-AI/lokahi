@@ -157,12 +157,15 @@ def run_container_replay(scenario_path: Path, image: str, pin: str | None) -> di
     )
     if mount.returncode != 0:
         raise RuntimeError("container replay failed: %s" % mount.stderr.strip())
+    payload = json.loads(mount.stdout)
+    if not isinstance(payload, dict):
+        raise RuntimeError("container replay returned a non-object report")
     return {
+        **payload,
         "mode": "container",
         "image": repo,
         "image_digest": resolved,
         "network": "none",
-        **json.loads(mount.stdout),
     }
 
 
@@ -183,9 +186,15 @@ def run_host_replay(manifest: Mapping[str, Any], trace: list) -> dict:
     }
 
 
+def _witness_trace(witness: Mapping[str, Any]) -> list:
+    if not isinstance(witness, Mapping) or not isinstance(witness.get("trace"), list):
+        raise ValueError("witness must be a JSON object with a trace array")
+    return list(witness["trace"])
+
+
 def replay_witness_host(witness: Mapping[str, Any], manifest: Mapping[str, Any]) -> dict:
     """Re-derive a witness's cited crossing in-process (host-fallback mode)."""
-    return run_host_replay(manifest, list(witness["trace"]))
+    return run_host_replay(manifest, _witness_trace(witness))
 
 
 def replay_witness_container(
@@ -198,12 +207,14 @@ def replay_witness_container(
     """Re-derive a witness's cited crossing inside the digest-pinned image."""
     import tempfile
 
+    if not isinstance(witness, Mapping) or not isinstance(witness.get("boundary"), Mapping):
+        raise ValueError("witness must be a JSON object with a boundary object")
     scenario = {
         "manifest": manifest,
-        "reproduction": witness["reproduction"],
-        "trace": witness["trace"],
+        "reproduction": witness.get("reproduction"),
+        "trace": _witness_trace(witness),
         "boundary": witness["boundary"],
-        "claim": witness["claim"],
+        "claim": witness.get("claim"),
     }
     with tempfile.TemporaryDirectory(prefix="lokahi-witness-replay-") as tmp:
         path = Path(tmp) / "scenario.json"
@@ -213,11 +224,16 @@ def replay_witness_container(
 
 def _claim_confirmed(replay_env: dict, boundary: Mapping[str, Any]) -> str | None:
     """None when replay supports the claim, else the reason it does not."""
-    cited = boundary.get("rule_id")
-    step = boundary.get("evidence_step")
+    cited = boundary.get("rule_id") if isinstance(boundary, Mapping) else None
+    step = boundary.get("evidence_step") if isinstance(boundary, Mapping) else None
     violations = replay_env.get("violations", {})
+    if not isinstance(violations, Mapping):
+        violations = {}
+    coverage = replay_env.get("coverage", [])
+    if not isinstance(coverage, list):
+        coverage = []
     entry = next(
-        (item for item in replay_env.get("coverage", []) if item.get("rule_id") == cited),
+        (item for item in coverage if isinstance(item, Mapping) and item.get("rule_id") == cited),
         None,
     )
     if entry is None:

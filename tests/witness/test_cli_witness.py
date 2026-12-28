@@ -191,6 +191,18 @@ class WitnessCliTest(unittest.TestCase):
         )
         self.assertEqual(code, 1, out + err)
 
+    def test_witness_replay_malformed_witness_is_usage_error(self):
+        bad_witness = self.root / "bad-witness.json"
+        bad_manifest = self.root / "bad-manifest.json"
+        bad_witness.write_text("{}", encoding="utf-8")
+        bad_manifest.write_text("{}", encoding="utf-8")
+        code, _out, err = _run(
+            ["witness", "replay", "--witness", str(bad_witness), "--manifest", str(bad_manifest)]
+        )
+        self.assertEqual(code, 2)
+        self.assertIn("replay error", err)
+        self.assertNotIn("Traceback", err)
+
     def test_witness_replay_scenario(self):
         scenario = {
             "manifest": self.policy,
