@@ -32,7 +32,7 @@ import tempfile
 import lokahi_xml
 
 DEFAULT_REPO = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-CI_WORKFLOW = os.path.join(".github", "workflows", "ci.yml")
+CI_WORKFLOW = os.path.join(".github", "workflows", "ci-heavy.yml")
 
 # The collect step asserts `test "$total" -ge 757` and `test "$vla" -ge 353`.
 _FLOOR_RE = re.compile(r'test\s+"\$total"\s+-ge\s+(\d+)')
