@@ -1,7 +1,7 @@
 //! Core `dirgha-identity` schemas: [`Identity`] (root principal),
 //! [`DevicePostureEvidence`] (local-only evidence, never serialized
 //! outbound), and [`PostureAttestationResult`] (signed local verifier
-//! output). `AvatarDelegation` lands in a follow-up pull request.
+//! output). [`AvatarDelegation`] lives in [`crate::delegation`].
 
 use crate::canonical::{canonical_json, hex};
 use crate::sign::DigestVerifier;
