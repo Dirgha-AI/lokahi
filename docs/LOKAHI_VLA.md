@@ -295,3 +295,19 @@ These are properties of the code as it stands, verified by running it, not aspir
 **It is not a consent gate.** Quorum, operator disjointness, suspension and the timeout refusal live in `lokahi.evaluate`. The gate does not run them; it produces a decision shaped for the ledger that function writes, and an integrator who needs both calls both.
 
 A machine that uses Lokahi to reach a safety rating must do so as a *system*: Lokahi contributes refusal logic and a record. The protective stop, the risk assessment, the validation in the cell, and the legal declaration of conformity belong to the machine builder.
+
+## WASM fast path over action chunks
+
+`tools/vla/wasm_gate.py` calls the Layer 1 WASM module built from
+`tools/wasm_preflight/` (the `vla_check` export) through Wasmtime before the
+Python gate runs. The check validates a joint-space chunk (`state`, `chunk`,
+`joint_limits`, optional `max_delta_rad`): non-empty, at most 100 rows, every
+row the state's length, finite, inside the joint limits and inside the per-step
+delta bound. It returns `ALLOW` or `REFUSE` with a `vla:*` reason, and the host
+measures its own wall time and enforces `max_gate_eval_us`: a check that
+cannot answer inside the budget is refused (`vla:budget_exceeded`), never
+reported allowed. When Wasmtime or the module is absent the result is
+`UNAVAILABLE` (`wasm_unavailable`); callers fail closed. On the 100-step
+27-DoF fixture warm calls take a few hundred microseconds (the test asserts the
+median is under 1 ms); the refusal paths are pinned in
+`tests/test_vla_wasm_gate.py`.
