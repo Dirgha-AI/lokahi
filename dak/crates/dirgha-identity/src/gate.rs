@@ -23,6 +23,7 @@ pub enum GateError {
     InvalidIdentityId,
     AttestationSignatureInvalid,
     UnknownAvatar(String),
+    AvatarAlreadyExists(String),
     EpochExhausted,
     Delegation(DelegationError),
 }
@@ -161,6 +162,9 @@ impl IdentityGate {
         now_unix: u64,
         signer: &dyn DigestSigner,
     ) -> Result<AvatarDelegation, GateError> {
+        if self.avatars.contains_key(&request.avatar_id) {
+            return Err(GateError::AvatarAlreadyExists(request.avatar_id));
+        }
         let parent = self
             .identities
             .get(parent_identity_id)
@@ -260,6 +264,13 @@ impl IdentityGate {
         }
         if !scoped.action_classes.contains(&call.action_class) {
             return GateDecision::Deny(DenyReason::ActionClassNotAllowed);
+        }
+        let needs_lease = matches!(
+            call.action_class,
+            ActionClass::WriteReversible | ActionClass::WriteIrreversible
+        );
+        if needs_lease && call.path.is_none() {
+            return GateDecision::Deny(DenyReason::PathLeaseViolation);
         }
         if let Some(path) = call.path {
             let covered = scoped.path_leases.iter().any(|lease| {

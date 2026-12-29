@@ -278,6 +278,12 @@ fn gate_denies_out_of_scope_calls() {
         GateDecision::Deny(DenyReason::SpendEnvelopeExceeded)
     );
 
+    let no_path = ToolCall::new(avatar, "write_file", ActionClass::WriteReversible);
+    assert_eq!(
+        gate.authorize(&no_path, NOW),
+        GateDecision::Deny(DenyReason::PathLeaseViolation)
+    );
+
     let unknown = ToolCall::new("did:key:unknown", "read_file", ActionClass::Read);
     assert_eq!(
         gate.authorize(&unknown, NOW),
@@ -376,6 +382,65 @@ fn cascading_kill_switch_blocks_all_avatars_under_one_millisecond() {
             presented: 3
         })
     );
+}
+
+#[test]
+fn gate_rejects_duplicate_avatar_id_and_bad_identity() {
+    let (mut gate, _manifest, _avatars) = gate_with_avatars(1);
+    assert_eq!(
+        gate.mint_avatar(&parent_did(), request(0), NOW, &parent_signer()),
+        Err(GateError::AvatarAlreadyExists(avatar_did(0)))
+    );
+
+    let mut bad = parent_identity();
+    bad.identity_id = "did:key:not-a-key".to_string();
+    assert_eq!(
+        gate.register_identity(bad, Box::new(parent_signer())),
+        Err(GateError::InvalidIdentityId)
+    );
+
+    let mut exhausted = parent_identity();
+    exhausted.revocation_epoch = u64::MAX;
+    let mut gate = IdentityGate::new();
+    gate.register_identity(exhausted, Box::new(parent_signer()))
+        .unwrap();
+    gate.record_attestation(compliant_attestation(&PolicyManifest::enterprise_default()))
+        .unwrap();
+    let avatar = gate
+        .mint_avatar(&parent_did(), request(1), NOW, &parent_signer())
+        .unwrap()
+        .avatar_id;
+    assert_eq!(
+        gate.revoke_identity(&parent_did()),
+        Err(GateError::EpochExhausted)
+    );
+    assert_eq!(
+        gate.authorize(&call(&avatar), NOW),
+        GateDecision::Deny(DenyReason::UnknownAvatar)
+    );
+}
+
+#[test]
+fn gate_denies_write_on_read_only_lease() {
+    let (mut gate, _manifest, _avatars) = gate_with_avatars(0);
+    let mut read_only = request(1);
+    read_only.scoped_capabilities.path_leases = vec![PathLease {
+        path_prefix: "/workspace/src".to_string(),
+        access: PathAccess::Read,
+    }];
+    let avatar = gate
+        .mint_avatar(&parent_did(), read_only, NOW, &parent_signer())
+        .unwrap()
+        .avatar_id;
+    let write = ToolCall::new(&avatar, "write_file", ActionClass::WriteReversible)
+        .with_path("/workspace/src/a.rs", PathAccess::Write);
+    assert_eq!(
+        gate.authorize(&write, NOW),
+        GateDecision::Deny(DenyReason::PathLeaseViolation)
+    );
+    let read = ToolCall::new(&avatar, "read_file", ActionClass::Read)
+        .with_path("/workspace/src/a.rs", PathAccess::Read);
+    assert_eq!(gate.authorize(&read, NOW), GateDecision::Allow);
 }
 
 #[test]
