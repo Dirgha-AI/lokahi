@@ -80,8 +80,29 @@ def test_missing_module_reports_unavailable_never_allows():
     assert result["gate_eval_us"] is None
 
 
-def test_gate_handles_a_chunk_that_is_not_a_list():
+def test_gate_refuses_malformed_python_input_instead_of_raising():
     gate = VlaWasmGate()
-    result = gate.check([0.0, 0.0, 0.0], [[0.1, 0.0, 0.0]], LIMITS_3, 0.5)
-    assert result["verdict"] == "ALLOW"
+    assert gate.check([0.0, 0.0, 0.0], [[0.1, 0.0, 0.0]], LIMITS_3, 0.5)["verdict"] == "ALLOW"
     assert gate.check([0.0, 0.0, 0.0], [[0.1, 0.0, 0.0]] * 2, LIMITS_3, None)["verdict"] == "ALLOW"
+    bad = gate.check([0.0, 0.0, 0.0], "not-a-list", LIMITS_3, 0.5)
+    assert bad["verdict"] == "REFUSE"
+    assert bad["reasons"] == ["vla:malformed_input"]
+    assert gate.check([0.0, 0.0, 0.0], [[object(), 0.0, 0.0]], LIMITS_3, 0.5)["reasons"] == ["vla:malformed_input"]
+
+
+def test_concurrent_callers_never_crash_or_receive_another_calls_verdict():
+    from concurrent.futures import ThreadPoolExecutor
+
+    good_state, good_chunk, bad_chunk = [0.0, 0.0, 0.0], [[0.1, 0.0, 0.0]], [[1.5, 0.0, 0.0]]
+
+    def call(index):
+        for _ in range(40):
+            chunk = good_chunk if index % 2 == 0 else bad_chunk
+            result = default_vla_check(good_state, chunk, LIMITS_3, 0.5, max_gate_eval_us=500_000.0)
+            if result["verdict"] != ("ALLOW" if index % 2 == 0 else "REFUSE"):
+                return result
+        return {"verdict": "OK"}
+
+    with ThreadPoolExecutor(max_workers=4) as pool:
+        results = list(pool.map(call, range(4)))
+    assert [result["verdict"] for result in results] == ["OK"] * 4
