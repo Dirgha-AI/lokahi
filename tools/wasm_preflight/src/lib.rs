@@ -231,6 +231,39 @@ pub extern "C" fn preflight_check_len() -> usize {
     unsafe { RESULT_LEN }
 }
 
+/// Layer 1 WASM check for a 27-DoF action chunk (deterministic fast path).
+#[no_mangle]
+pub extern "C" fn vla_check(input_ptr: *const u8, input_len: usize) -> *mut u8 {
+    let input_json = unsafe { std::slice::from_raw_parts(input_ptr, input_len) };
+    let input: Value = match serde_json::from_slice(input_json) {
+        Ok(value) => value,
+        Err(error) => {
+            return write_result(&PreflightOutput {
+                verdict: "REFUSE".to_string(),
+                reasons: vec![format!("vla:malformed_input:{}", error)],
+                layer: "layer1_wasm_vla".to_string(),
+                budget_us: 0,
+            });
+        }
+    };
+    let (verdict, reasons) = match checks::vla_check::vla_chunk_check(&input) {
+        CheckResult::Allow => ("ALLOW", Vec::new()),
+        CheckResult::Refuse(reason) => ("REFUSE", vec![reason]),
+        CheckResult::Escalate(reason) => ("ESCALATE", vec![reason]),
+    };
+    write_result(&PreflightOutput {
+        verdict: verdict.to_string(),
+        reasons,
+        layer: "layer1_wasm_vla".to_string(),
+        budget_us: 0,
+    })
+}
+
+#[no_mangle]
+pub extern "C" fn vla_check_len() -> usize {
+    unsafe { RESULT_LEN }
+}
+
 #[no_mangle]
 pub extern "C" fn preflight_memory_size() -> usize {
     65536 // single WASM memory page
