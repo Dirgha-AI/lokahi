@@ -311,3 +311,48 @@ reported allowed. When Wasmtime or the module is absent the result is
 27-DoF fixture warm calls take a few hundred microseconds (the test asserts the
 median is under 1 ms); the refusal paths are pinned in
 `tests/test_vla_wasm_gate.py`.
+
+## 27-DoF ACT boundary for DEX ARM 01
+
+`tools/vla/adapters/dex_arm_01.py` maps a LeRobot ACT action chunk for the
+27-DoF DEX ARM 01 hand (`observation.state` to `action`, up to 100 steps at
+30 Hz, degrees in the dex-arm-01 convention) onto `LokahiVLAGate`. It is a
+draft adapter and inherits every non-claim above.
+
+```python
+from vla.adapters.dex_arm_01 import DexArmActBoundary, dex_arm_01_manifest
+
+boundary = DexArmActBoundary.from_manifest(dex_arm_01_manifest(), allow_unverified_manifest=True)
+result = boundary.evaluate(chunk_deg, state_deg, obs_ts_ns=obs, now_ts_ns=now)
+if result["verdict"] != "COMPLIANT":
+    controller.hold(result["safe_hold"])
+```
+
+- **Order.** The WASM fast path (`vla.wasm_gate.default_vla_check`) screens the
+  whole chunk in radians first: finite values, joint limits and the per-step
+  delta bound. When the module or Wasmtime is absent the call fails closed with
+  `wasm:unavailable`.
+- **Gate.** Forward kinematics for the seven arm joints (the dex-arm-01 MJCF
+  serial chain: link offsets along the parent +Y with the joint axes, palm
+  `0.06 m` along the last link) supplies `ee_pos`; joint limits, velocity and
+  acceleration bounds are converted to radians and evaluated by
+  `LokahiVLAGate.evaluate_step`. A clean chunk returns the chunk, a clamped
+  step returns the legal prefix in `allowed_rows_deg`, anything else returns an
+  empty list and a zero-velocity `safe_hold`.
+- **Rule 14.** `tools/vla/rule14.py` applies the steward-approval rule to a
+  chunk: `check_steward_approval` requires string `approval_id` and `operator`,
+  integer `issued_ns` and `expires_ns` with `issued_ns <= now_ns < expires_ns`
+  and a window no longer than `timeout_ms` (default 45 s), and refuses with
+  `rule14:approval_missing`, `rule14:approval_invalid`,
+  `rule14:approval_window_exceeded`, `rule14:approval_not_yet_valid` or
+  `rule14:approval_expired`. `high_risk=True` requires a fresh approval.
+  `safe_hold_profile` returns deterministic deceleration setpoints that stay
+  inside `max_accel_rad_s2`; when `max_steps` truncates the deceleration,
+  `truncated` is true and `zero_velocity` is false. Nothing in the module reads
+  a clock or a random source. A non-finite state entry is held at `0.0` for the
+  hold profile instead of raising, so a refusal still returns a hold.
+- **Limits.** The kinematics model is an approximate serial chain for the arm
+  only; hand joints are checked by limits and the delta bound, not by geometry.
+  Joint velocities default to zero when the caller does not pass
+  `joint_velocities_deg_s`. `tests/test_vla_dex_arm_01.py` covers the boundary,
+  the Rule 14 refusals and the hold profile.
