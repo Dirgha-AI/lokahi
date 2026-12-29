@@ -105,6 +105,7 @@ def test_rule14_missing_expired_and_window_exceeded_hold_safely():
         (None, "rule14:approval_missing"),
         ({"approval_id": "a1", "operator": "salik", "issued_ns": NOW - 60_000_000_000, "expires_ns": NOW - 15_000_000_000}, "rule14:approval_expired"),
         ({"approval_id": "a1", "operator": "salik", "issued_ns": NOW - 1_000_000_000, "expires_ns": NOW + 60_000_000_000}, "rule14:approval_window_exceeded"),
+        ({"approval_id": "a1", "operator": "salik", "issued_ns": NOW + 1, "expires_ns": NOW + 2_000_000_000}, "rule14:approval_not_yet_valid"),
         ({"approval_id": "", "operator": "salik", "issued_ns": NOW - 1, "expires_ns": NOW + 1}, "rule14:approval_invalid"),
     ):
         result = boundary().evaluate(chunk(), state(), obs_ts_ns=NOW - 5_000_000, now_ts_ns=NOW, wrench=WRENCH, high_risk=True, approval=approval)
@@ -131,6 +132,20 @@ def test_safe_hold_decelerates_to_zero_velocity_deterministically():
     assert profile == safe_hold_profile([0.0, 0.1, -0.2], [0.6, -0.3, 0.0], max_accel_rad_s2=8.0, control_period_ms=1000.0 / 30.0)
     with pytest.raises(ValueError):
         safe_hold_profile([0.0], [0.0, 0.0])
+
+
+def test_safe_hold_reports_truncation_honestly():
+    truncated = safe_hold_profile([0.0], [1000.0], max_accel_rad_s2=8.0, control_period_ms=1000.0 / 30.0, max_steps=60)
+    assert truncated["truncated"] is True and truncated["zero_velocity"] is False
+    assert truncated["steps"] == 61 and truncated["final_velocity"][0] > 0.0
+
+
+def test_nan_state_returns_a_refusal_and_safe_hold_instead_of_raising():
+    result = boundary().evaluate(chunk(), state(j3=float("nan")), obs_ts_ns=NOW - 5_000_000, now_ts_ns=NOW, wrench=WRENCH)
+    assert result["verdict"] == "FORBIDDEN" and result["state"] == "SOFT_STOP"
+    assert result["allowed_rows_deg"] == []
+    assert result["safe_hold"]["zero_velocity"] is True
+    assert all(math.isfinite(v) for row in result["safe_hold"]["setpoints"] for v in row)
 
 
 def _wasm_ready():

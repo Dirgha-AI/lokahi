@@ -58,8 +58,10 @@ def safe_hold_profile(
 
     Velocity shrinks by at most ``max_accel * dt`` per step and positions are
     integrated from the decelerating velocity, so every setpoint is reachable
-    inside the acceleration bound. The last setpoint is the hold position with
-    zero velocity. Deterministic: no clock, no randomness.
+    inside the acceleration bound. ``zero_velocity`` is true only when the
+    deceleration reached rest inside ``max_steps``; a truncated profile reports
+    ``truncated: True``, ``zero_velocity: False`` and the remaining velocity.
+    Deterministic: no clock, no randomness.
     """
     if not isinstance(joint_positions, Sequence) or not joint_positions or not all(_finite(v) for v in joint_positions):
         raise ValueError("joint_positions must be a non-empty list of finite numbers")
@@ -93,12 +95,13 @@ def safe_hold_profile(
         setpoints.append(hold)
     else:
         setpoints = [hold]
+    remaining = any(abs(v) > 0.0 for v in velocities)
     return {
         "setpoints": setpoints,
         "steps": len(setpoints),
-        "final_velocity": [0.0 for _ in positions],
-        "zero_velocity": True,
-        "truncated": any(abs(v) > 0.0 for v in velocities),
+        "final_velocity": [round(v, 12) for v in velocities],
+        "zero_velocity": not remaining,
+        "truncated": remaining,
         "control_period_ms": float(control_period_ms),
         "max_accel_rad_s2": float(max_accel_rad_s2),
     }

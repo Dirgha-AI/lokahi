@@ -189,6 +189,8 @@ class DexArmActBoundary:
         state_rad = [math.radians(v) for v in state_deg]
         chunk_rad = [[math.radians(v) for v in row] for row in chunk_deg]
         velocities = [math.radians(v) for v in joint_velocities_deg_s] if joint_velocities_deg_s is not None else [0.0] * DOF
+        hold_state = [v if math.isfinite(v) else 0.0 for v in state_rad]
+        hold_velocities = [v if math.isfinite(v) else 0.0 for v in velocities]
 
         def refused(reasons: list[str], wasm: dict, rule14: dict | None = None) -> dict[str, Any]:
             return {
@@ -198,7 +200,7 @@ class DexArmActBoundary:
                 "gate_result": None,
                 "wasm": wasm,
                 "rule14": rule14,
-                "safe_hold": safe_hold_profile(state_rad, velocities, max_accel_rad_s2=self.max_accel_rad_s2, control_period_ms=duration_ms),
+                "safe_hold": safe_hold_profile(hold_state, hold_velocities, max_accel_rad_s2=self.max_accel_rad_s2, control_period_ms=duration_ms),
                 "reasons": reasons,
             }
 
@@ -235,7 +237,7 @@ class DexArmActBoundary:
             allowed = []
         safe_hold = None
         if result.verdict != "COMPLIANT":
-            safe_hold = safe_hold_profile(state_rad, velocities, max_accel_rad_s2=self.max_accel_rad_s2, control_period_ms=duration_ms)
+            safe_hold = safe_hold_profile(hold_state, hold_velocities, max_accel_rad_s2=self.max_accel_rad_s2, control_period_ms=duration_ms)
         return {
             "verdict": result.verdict,
             "state": result.state,

@@ -341,14 +341,16 @@ if result["verdict"] != "COMPLIANT":
   empty list and a zero-velocity `safe_hold`.
 - **Rule 14.** `tools/vla/rule14.py` applies the steward-approval rule to a
   chunk: `check_steward_approval` requires string `approval_id` and `operator`,
-  integer `issued_ns` and `expires_ns` with `issued_ns < now_ns < expires_ns`
+  integer `issued_ns` and `expires_ns` with `issued_ns <= now_ns < expires_ns`
   and a window no longer than `timeout_ms` (default 45 s), and refuses with
   `rule14:approval_missing`, `rule14:approval_invalid`,
   `rule14:approval_window_exceeded`, `rule14:approval_not_yet_valid` or
   `rule14:approval_expired`. `high_risk=True` requires a fresh approval.
-  `safe_hold_profile` returns deterministic zero-velocity deceleration
-  setpoints that stay inside `max_accel_rad_s2`; nothing in the module reads a
-  clock or a random source.
+  `safe_hold_profile` returns deterministic deceleration setpoints that stay
+  inside `max_accel_rad_s2`; when `max_steps` truncates the deceleration,
+  `truncated` is true and `zero_velocity` is false. Nothing in the module reads
+  a clock or a random source. A non-finite state entry is held at `0.0` for the
+  hold profile instead of raising, so a refusal still returns a hold.
 - **Limits.** The kinematics model is an approximate serial chain for the arm
   only; hand joints are checked by limits and the delta bound, not by geometry.
   Joint velocities default to zero when the caller does not pass
