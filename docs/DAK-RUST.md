@@ -21,26 +21,25 @@ deployment; nothing in this build enables it by default.
 | `dak-evidence` | Checkpointed receipts (§5.3 fields), redacted-args HMAC commitments, offline verifier core + `dak-verify` binary |
 | `dak-sandbox` | Linux Landlock via raw syscalls (read-only/read-write path grants), uid/gid drop helper; non-Linux fails closed `no-kernel-confinement` |
 | `dak-gateway` | stdio JSON-RPC `tools/call` proxy (`dak-gateway` binary), shadow default, optional receipt issuance (`--receipt-key-file`) |
-| `dirgha-identity` | Zero Trust identity: `Identity`, local-only `DevicePostureEvidence` (no `Serialize`), signed `PostureAttestationResult`, deterministic posture manifest evaluator (`lokahi.posture/v1`), `did:key` encoding, canonical digest + `DigestSigner`/`DigestVerifier` with an explicit software keystore fallback |
+| `dirgha-identity` | Zero Trust identity: `Identity`, local-only `DevicePostureEvidence` (no `Serialize`), signed `PostureAttestationResult`, deterministic posture manifest evaluator + `wasm32-unknown-unknown` ABI, 1 Identity -> N `AvatarDelegation` with strict capability attenuation, `did:key` encoding, canonical digest + `DigestSigner`/`DigestVerifier` with an explicit software keystore fallback |
 
 ## `dirgha-identity` (Zero Trust identity, posture, 1 Identity -> N Avatars)
 
-`dak/crates/dirgha-identity` implements the local-first identity schemas:
-`Identity` (root principal: `did:key`, org/tenant, principal type, capability
-ceiling with Abundance spend cap, `revocation_epoch`, `hardware_backed`),
-`DevicePostureEvidence` (local-only hardware/OS/network/liveness evidence with
-no `Serialize` impl, guarded by a compile-fail doctest), and
-`PostureAttestationResult` (signed verifier output with stable append-only
-`FailedCheck` wire codes 1–19 and a canonical SHA-256 signing digest). The
-deterministic evaluator maps a human-readable `PolicyManifest`
-(`lokahi.posture/v1`, default TTL 300 s) through declared integer-predicate
-rules to `compliant` / `degraded` / `non_compliant` plus sorted, deduped
-`failed_checks`; invalid manifests and missing required evidence fail closed.
-**Not built here (Phase 4):** the `dirgha-attest` collector, TPM 2.0 / Secure
-Enclave / CNG key custody, and hardware Ed25519 / ECDSA signing;
+`dak/crates/dirgha-identity` implements the four schemas (`Identity`,
+`DevicePostureEvidence`, `PostureAttestationResult`, `AvatarDelegation`), a
+deterministic manifest -> rules -> `status` + `failed_checks` evaluator with
+append-only `FailedCheck` wire codes (1–19), and a minimal
+`wasm32-unknown-unknown` C ABI (no wasm-bindgen) over the shared
+`evaluate_request_json` contract, which fails closed with static error codes
+and never echoes raw evidence. `AvatarDelegation` is minted by the parent
+Identity with strict capability attenuation (action classes, tool allowlist,
+path leases with `..` rejection, spend/token envelope) and a one-hour maximum
+TTL. **Not built here (Phase 4):** the `dirgha-attest` collector, TPM 2.0 /
+Secure Enclave / CNG key custody, and hardware Ed25519 / ECDSA signing;
+`DigestSigner` / `DigestVerifier` are the plug-in points and
 `SoftwareKeystore` is an explicit HMAC-SHA256 fallback (`hardware_backed =
-false`). The `wasm32-unknown-unknown` ABI, `AvatarDelegation`, and the
-fail-closed identity gate follow in stacked PRs.
+false`). The fail-closed identity gate and cascading kill switch follow in the
+next stacked PR.
 
 Shared vectors live in `dak/tests/vectors/` (`pack.json`,
 `equivalence.json` — 872 cases: all 864 in-enum equivalence classes plus
