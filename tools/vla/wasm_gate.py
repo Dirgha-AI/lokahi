@@ -10,12 +10,14 @@ from __future__ import annotations
 
 import json
 import os
+import threading
 import time
 from typing import Any, Sequence
 
 DEFAULT_MAX_GATE_EVAL_US = 2000.0
 WASM_ENV = "LOKAHI_WASM_PREFLIGHT_PATH"
 _GATES: dict[tuple[str, float], "VlaWasmGate"] = {}
+_LOCK = threading.RLock()
 
 
 class VlaWasmUnavailable(RuntimeError):
@@ -62,32 +64,38 @@ class VlaWasmGate:
         self._free = exports["lokahi_free"]
 
     def check(self, state: Sequence[float], chunk: Sequence[Sequence[float]], joint_limits: Sequence[Sequence[float]], max_delta_rad: float | None) -> dict[str, Any]:
-        payload = json.dumps(
-            {
-                "state": [float(v) for v in state],
-                "chunk": [[float(v) for v in row] for row in chunk],
-                "joint_limits": [[float(lo), float(hi)] for lo, hi in joint_limits],
-                "max_delta_rad": max_delta_rad,
-            },
-            separators=(",", ":"),
-        ).encode("utf-8")
+        try:
+            payload = json.dumps(
+                {
+                    "state": [float(v) for v in state],
+                    "chunk": [[float(v) for v in row] for row in chunk],
+                    "joint_limits": [[float(lo), float(hi)] for lo, hi in joint_limits],
+                    "max_delta_rad": max_delta_rad,
+                },
+                separators=(",", ":"),
+            ).encode("utf-8")
+        except (TypeError, ValueError):
+            return {"available": True, "verdict": "REFUSE", "reasons": ["vla:malformed_input"], "gate_eval_us": 0.0, "layer": "layer1_wasm_vla"}
         if len(payload) > self.max_input_bytes:
             return {"available": True, "verdict": "REFUSE", "reasons": ["vla:input_too_large"], "gate_eval_us": 0.0, "layer": "layer1_wasm_vla"}
-        started = time.perf_counter_ns()
-        ptr = int(self._alloc(self._store, len(payload)))
-        if ptr == 0:
-            return {"available": True, "verdict": "REFUSE", "reasons": ["vla:alloc_failed"], "gate_eval_us": 0.0, "layer": "layer1_wasm_vla"}
-        try:
-            self._memory.write(self._store, payload, start=ptr)
-            result_ptr = int(self._vla_check(self._store, ptr, len(payload)))
-            result_len = int(self._vla_check_len(self._store))
-            elapsed_us = round((time.perf_counter_ns() - started) / 1000.0, 3)
-            if result_ptr == 0 or result_len == 0:
-                return {"available": True, "verdict": "REFUSE", "reasons": ["vla:result_unavailable"], "gate_eval_us": elapsed_us, "layer": "layer1_wasm_vla"}
-            raw = bytes(self._memory.read(self._store, start=result_ptr, stop=result_ptr + result_len))
-            self._free(self._store, result_ptr, result_len)
-        finally:
-            self._free(self._store, ptr, len(payload))
+        with _LOCK:
+            started = time.perf_counter_ns()
+            ptr = int(self._alloc(self._store, len(payload)))
+            if ptr == 0:
+                return {"available": True, "verdict": "REFUSE", "reasons": ["vla:alloc_failed"], "gate_eval_us": 0.0, "layer": "layer1_wasm_vla"}
+            try:
+                self._memory.write(self._store, payload, start=ptr)
+                result_ptr = int(self._vla_check(self._store, ptr, len(payload)))
+                result_len = int(self._vla_check_len(self._store))
+                elapsed_us = round((time.perf_counter_ns() - started) / 1000.0, 3)
+                if result_ptr == 0 or result_len == 0:
+                    return {"available": True, "verdict": "REFUSE", "reasons": ["vla:result_unavailable"], "gate_eval_us": elapsed_us, "layer": "layer1_wasm_vla"}
+                try:
+                    raw = bytes(self._memory.read(self._store, start=result_ptr, stop=result_ptr + result_len))
+                finally:
+                    self._free(self._store, result_ptr, result_len)
+            finally:
+                self._free(self._store, ptr, len(payload))
         doc = json.loads(raw.decode("utf-8"))
         verdict = str(doc.get("verdict", "REFUSE"))
         reasons = list(doc.get("reasons", []))
@@ -109,11 +117,12 @@ def default_vla_check(
     """Run the WASM check, or return UNAVAILABLE (callers fail closed)."""
     path = wasm_path or default_wasm_path()
     key = (path, float(max_gate_eval_us))
-    try:
-        gate = _GATES.get(key)
-        if gate is None:
-            gate = VlaWasmGate(wasm_path=path, max_gate_eval_us=max_gate_eval_us)
-            _GATES[key] = gate
-    except VlaWasmUnavailable as exc:
-        return {"available": False, "verdict": "UNAVAILABLE", "reasons": ["wasm_unavailable"], "detail": str(exc), "gate_eval_us": None, "layer": "layer1_wasm_vla"}
-    return gate.check(state, chunk, joint_limits, max_delta_rad)
+    with _LOCK:
+        try:
+            gate = _GATES.get(key)
+            if gate is None:
+                gate = VlaWasmGate(wasm_path=path, max_gate_eval_us=max_gate_eval_us)
+                _GATES[key] = gate
+        except VlaWasmUnavailable as exc:
+            return {"available": False, "verdict": "UNAVAILABLE", "reasons": ["wasm_unavailable"], "detail": str(exc), "gate_eval_us": None, "layer": "layer1_wasm_vla"}
+        return gate.check(state, chunk, joint_limits, max_delta_rad)
