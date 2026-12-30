@@ -141,6 +141,33 @@ def _vector(values: Any, label: str) -> list[float]:
     return [float(v) for v in raw]
 
 
+def _finite_number(value: Any) -> float | None:
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
+        return None
+    number = float(value)
+    return number if math.isfinite(number) else None
+
+
+def _int_or_none(value: Any) -> int | None:
+    if isinstance(value, bool):
+        return None
+    if isinstance(value, int):
+        return value
+    if isinstance(value, float) and math.isfinite(value) and value.is_integer():
+        return int(value)
+    return None
+
+
+def _not_run(reason: str) -> dict[str, Any]:
+    return {
+        "available": False,
+        "verdict": "UNAVAILABLE",
+        "reasons": [reason],
+        "gate_eval_us": None,
+        "layer": "layer1_wasm_vla",
+    }
+
+
 class DexArmActBoundary:
     """Gate for 27-DoF ACT chunks; fail closed on WASM, Rule 14 and gate refusals."""
 
@@ -154,12 +181,23 @@ class DexArmActBoundary:
         steward_timeout_ms: int = STEWARD_APPROVAL_TIMEOUT_MS,
         max_accel_rad_s2: float = DEFAULT_MAX_ACCEL_RAD_S2,
     ) -> None:
+        budget = _finite_number(max_gate_eval_us)
+        period = _finite_number(control_period_ms)
+        accel = _finite_number(max_accel_rad_s2)
+        if budget is None or budget <= 0.0:
+            raise ValueError("max_gate_eval_us must be a positive finite number")
+        if period is None or period <= 0.0:
+            raise ValueError("control_period_ms must be a positive finite number")
+        if isinstance(steward_timeout_ms, bool) or not isinstance(steward_timeout_ms, int) or steward_timeout_ms <= 0:
+            raise ValueError("steward_timeout_ms must be a positive integer")
+        if accel is None or accel <= 0.0:
+            raise ValueError("max_accel_rad_s2 must be a positive finite number")
         self.gate = gate
         self.wasm_check = wasm_check
-        self.max_gate_eval_us = float(max_gate_eval_us)
-        self.control_period_ms = float(control_period_ms)
+        self.max_gate_eval_us = budget
+        self.control_period_ms = period
         self.steward_timeout_ms = int(steward_timeout_ms)
-        self.max_accel_rad_s2 = float(max_accel_rad_s2)
+        self.max_accel_rad_s2 = accel
 
     @classmethod
     def from_manifest(cls, manifest: Mapping[str, Any], *, verifier: Any = None, allow_unverified_manifest: bool = False, **kwargs: Any) -> "DexArmActBoundary":
@@ -169,6 +207,24 @@ class DexArmActBoundary:
     def _wasm(self, state: list[float], chunk: list[list[float]], max_delta_rad: float) -> dict:
         checker = self.wasm_check or default_vla_check
         return checker(state, chunk, JOINT_LIMITS_RAD, max_delta_rad, max_gate_eval_us=self.max_gate_eval_us)
+
+    def _hold(self, positions: list[float], velocities: list[float], duration_ms: float) -> dict[str, Any]:
+        try:
+            return safe_hold_profile(
+                positions, velocities,
+                max_accel_rad_s2=self.max_accel_rad_s2, control_period_ms=duration_ms,
+            )
+        except Exception as exc:  # noqa: BLE001 - a hold profile fault must not raise out of the gate
+            return {
+                "setpoints": [],
+                "steps": 0,
+                "final_velocity": [float(v) for v in velocities],
+                "zero_velocity": False,
+                "truncated": True,
+                "control_period_ms": float(duration_ms),
+                "max_accel_rad_s2": float(self.max_accel_rad_s2),
+                "error": f"hold_error:{type(exc).__name__}:{str(exc)[:120]}",
+            }
 
     def evaluate(
         self,
@@ -183,14 +239,30 @@ class DexArmActBoundary:
         joint_velocities_deg_s: Sequence[float] | None = None,
         control_period_ms: float | None = None,
     ) -> dict[str, Any]:
-        duration_ms = float(control_period_ms if control_period_ms is not None else self.control_period_ms)
-        state_deg = _vector(observation_state_deg, "observation.state")
-        chunk_deg = _rows(action_chunk_deg)
-        state_rad = [math.radians(v) for v in state_deg]
-        chunk_rad = [[math.radians(v) for v in row] for row in chunk_deg]
-        velocities = [math.radians(v) for v in joint_velocities_deg_s] if joint_velocities_deg_s is not None else [0.0] * DOF
-        hold_state = [v if math.isfinite(v) else 0.0 for v in state_rad]
-        hold_velocities = [v if math.isfinite(v) else 0.0 for v in velocities]
+        """Evaluate a 27-DoF chunk; malformed input or any fault is a refusal.
+
+        Every path returns the decision dict: a malformed chunk, state,
+        velocity vector, timestamp or control period is ``FORBIDDEN`` with a
+        named ``input:`` reason, a WASM or gate fault is ``FORBIDDEN`` with a
+        named ``wasm:``/``gate_error:`` reason, and every refusal carries a
+        zero-velocity safe hold computed from finite values.
+        """
+        hold_state = [0.0] * DOF
+        hold_velocities = [0.0] * DOF
+        duration_ms = self.control_period_ms if control_period_ms is None else _finite_number(control_period_ms)
+        if duration_ms is None or duration_ms <= 0.0:
+            duration_ms = self.control_period_ms
+            return {
+                "verdict": "FORBIDDEN",
+                "state": "SOFT_STOP",
+                "allowed_rows_deg": [],
+                "gate_result": None,
+                "wasm": _not_run("not_run"),
+                "rule14": None,
+                "safe_hold": self._hold(hold_state, hold_velocities, duration_ms),
+                "reasons": ["input:invalid_control_period"],
+            }
+        duration_ms = float(duration_ms)
 
         def refused(reasons: list[str], wasm: dict, rule14: dict | None = None) -> dict[str, Any]:
             return {
@@ -200,51 +272,98 @@ class DexArmActBoundary:
                 "gate_result": None,
                 "wasm": wasm,
                 "rule14": rule14,
-                "safe_hold": safe_hold_profile(hold_state, hold_velocities, max_accel_rad_s2=self.max_accel_rad_s2, control_period_ms=duration_ms),
+                "safe_hold": self._hold(hold_state, hold_velocities, duration_ms),
                 "reasons": reasons,
             }
 
-        wasm = self._wasm(state_rad, chunk_rad, MAX_JOINT_VEL_RAD_S * (duration_ms / 1000.0))
+        obs_ns = _int_or_none(obs_ts_ns)
+        now_ns = _int_or_none(now_ts_ns)
+        if obs_ns is None or now_ns is None:
+            return refused(["input:invalid_timestamp"], _not_run("not_run"))
+        try:
+            state_deg = _vector(observation_state_deg, "observation.state")
+        except (TypeError, ValueError) as exc:
+            return refused([f"input:invalid_observation_state:{exc}"], _not_run("not_run"))
+        try:
+            chunk_deg = _rows(action_chunk_deg)
+        except (TypeError, ValueError) as exc:
+            return refused([f"input:invalid_action_chunk:{exc}"], _not_run("not_run"))
+        try:
+            velocities_deg = [0.0] * DOF if joint_velocities_deg_s is None else _vector(joint_velocities_deg_s, "joint_velocities")
+        except (TypeError, ValueError) as exc:
+            return refused([f"input:invalid_joint_velocities:{exc}"], _not_run("not_run"))
+
+        state_rad = [math.radians(v) for v in state_deg]
+        chunk_rad = [[math.radians(v) for v in row] for row in chunk_deg]
+        velocities = [math.radians(v) for v in velocities_deg]
+        if not all(math.isfinite(v) for v in velocities):
+            return refused(["input:invalid_joint_velocities:non_finite"], _not_run("not_run"))
+        hold_state = [v if math.isfinite(v) else 0.0 for v in state_rad]
+        hold_velocities = [v if math.isfinite(v) else 0.0 for v in velocities]
+
+        try:
+            wasm = self._wasm(state_rad, chunk_rad, MAX_JOINT_VEL_RAD_S * (duration_ms / 1000.0))
+        except Exception as exc:  # noqa: BLE001 - a checker fault is a refusal
+            wasm = _not_run(f"wasm_error:{type(exc).__name__}:{str(exc)[:120]}")
+        if not isinstance(wasm, Mapping):
+            wasm = _not_run(f"wasm_invalid_result:{type(wasm).__name__}")
         if not wasm.get("available") or wasm.get("verdict") != "ALLOW":
-            reasons = [f"wasm:{reason}" for reason in (wasm.get("reasons") or ["unavailable"])]
-            return refused(reasons, wasm)
+            raw_reasons = wasm.get("reasons")
+            if not isinstance(raw_reasons, (list, tuple)) or not raw_reasons:
+                raw_reasons = ["unavailable"]
+            return refused([f"wasm:{reason}" for reason in raw_reasons], dict(wasm))
 
         rule14: dict | None = None
         if high_risk:
-            ok, reason = check_steward_approval(approval, int(now_ts_ns), timeout_ms=self.steward_timeout_ms)
+            try:
+                ok, reason = check_steward_approval(approval, now_ns, timeout_ms=self.steward_timeout_ms)
+            except Exception as exc:  # noqa: BLE001 - an unreadable approval is a refusal
+                ok, reason = False, f"rule14:approval_invalid:{type(exc).__name__}"
             rule14 = {"required": True, "ok": ok, "reason": reason}
             if not ok:
-                return refused([reason or "rule14:approval_missing"], wasm, rule14)
+                return refused([reason or "rule14:approval_missing"], dict(wasm), rule14)
 
-        elements = [
-            {"ee_pos": forward_kinematics(row[: len(ARM_JOINT_NAMES)]), "joint_pos": row, "duration_ms": duration_ms}
-            for row in chunk_rad
-        ]
-        robot_state = {"ee_pos": forward_kinematics(state_rad[: len(ARM_JOINT_NAMES)]), "joint_pos": state_rad}
-        result = self.gate.evaluate_step(
-            obs_ts_ns=int(obs_ts_ns),
-            now_ts_ns=int(now_ts_ns),
-            robot_state=robot_state,
-            action_chunk=elements,
-            wrench=wrench,
-            source="dex_arm_01_act",
-        )
-        if result.verdict == "COMPLIANT":
+        try:
+            elements = [
+                {"ee_pos": forward_kinematics(row[: len(ARM_JOINT_NAMES)]), "joint_pos": row, "duration_ms": duration_ms}
+                for row in chunk_rad
+            ]
+            robot_state = {"ee_pos": forward_kinematics(state_rad[: len(ARM_JOINT_NAMES)]), "joint_pos": state_rad}
+            result = self.gate.evaluate_step(
+                obs_ts_ns=obs_ns,
+                now_ts_ns=now_ns,
+                robot_state=robot_state,
+                action_chunk=elements,
+                wrench=wrench,
+                source="dex_arm_01_act",
+            )
+        except Exception as exc:  # noqa: BLE001 - the boundary never raises out of the hot path
+            return refused([f"gate_error:{type(exc).__name__}:{str(exc)[:120]}"], dict(wasm), rule14)
+
+        verdict = str(getattr(result, "verdict", "FORBIDDEN"))
+        state = str(getattr(result, "state", "SOFT_STOP"))
+        if verdict == "COMPLIANT":
             allowed = chunk_deg
-        elif result.allowed and result.clamped_from_index is not None:
-            allowed = chunk_deg[: int(result.clamped_from_index)]
+        elif getattr(result, "allowed", False) and getattr(result, "clamped_from_index", None) is not None:
+            try:
+                clamped = int(result.clamped_from_index)
+            except (TypeError, ValueError):
+                clamped = 0
+            allowed = chunk_deg[:clamped] if clamped > 0 else []
         else:
             allowed = []
         safe_hold = None
-        if result.verdict != "COMPLIANT":
-            safe_hold = safe_hold_profile(hold_state, hold_velocities, max_accel_rad_s2=self.max_accel_rad_s2, control_period_ms=duration_ms)
+        if verdict != "COMPLIANT":
+            safe_hold = self._hold(hold_state, hold_velocities, duration_ms)
+        raw_reasons = getattr(result, "violated_invariants", None)
+        reasons = [str(reason) for reason in raw_reasons] if isinstance(raw_reasons, (list, tuple)) else []
         return {
-            "verdict": result.verdict,
-            "state": result.state,
+            "verdict": verdict,
+            "state": state,
             "allowed_rows_deg": allowed,
             "gate_result": result,
             "wasm": wasm,
             "rule14": rule14,
             "safe_hold": safe_hold,
-            "reasons": list(result.violated_invariants),
+            "reasons": reasons,
         }

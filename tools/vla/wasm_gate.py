@@ -5,14 +5,19 @@ Loads the Layer 1 module built from ``tools/wasm_preflight`` and calls its
 enforces ``max_gate_eval_us``: a check that cannot answer inside the budget is
 refused, never reported allowed. When Wasmtime or the module is unavailable the
 result is ``UNAVAILABLE``; callers fail closed.
+
+Every path returns a decision dict: malformed input, a Wasmtime fault, an
+unreadable result or a non-finite budget is a ``REFUSE`` with a named reason,
+never an exception and never an ``ALLOW``.
 """
 from __future__ import annotations
 
 import json
+import math
 import os
 import threading
 import time
-from typing import Any, Sequence
+from typing import Any, Mapping, Sequence
 
 DEFAULT_MAX_GATE_EVAL_US = 2000.0
 WASM_ENV = "LOKAHI_WASM_PREFLIGHT_PATH"
@@ -37,6 +42,49 @@ def default_wasm_path() -> str:
     return os.path.abspath(candidates[1])
 
 
+def _refusal(reason: str, elapsed_us: float | None = None) -> dict[str, Any]:
+    return {
+        "available": True,
+        "verdict": "REFUSE",
+        "reasons": [reason],
+        "gate_eval_us": elapsed_us,
+        "layer": "layer1_wasm_vla",
+    }
+
+
+def parse_wasm_result(raw: bytes, elapsed_us: float, max_gate_eval_us: float) -> dict[str, Any]:
+    """Decode a WASM result buffer; anything unreadable or out of contract refuses."""
+    try:
+        doc = json.loads(raw.decode("utf-8"))
+    except Exception as exc:  # noqa: BLE001 - corrupt bytes must not raise out of the gate
+        return _refusal(f"vla:wasm_result_unreadable:{type(exc).__name__}", elapsed_us)
+    if not isinstance(doc, Mapping):
+        return _refusal("vla:wasm_result_not_an_object", elapsed_us)
+    verdict = doc.get("verdict")
+    if verdict not in ("ALLOW", "REFUSE"):
+        return _refusal(f"vla:invalid_verdict:{str(verdict)[:32]}", elapsed_us)
+    raw_reasons = doc.get("reasons", [])
+    if not isinstance(raw_reasons, list) or not all(isinstance(reason, str) for reason in raw_reasons):
+        return _refusal("vla:wasm_reasons_invalid", elapsed_us)
+    reasons = list(raw_reasons)
+    layer = doc.get("layer")
+    if not isinstance(layer, str) or not layer:
+        layer = "layer1_wasm_vla"
+    if not isinstance(max_gate_eval_us, (int, float)) or isinstance(max_gate_eval_us, bool) or not math.isfinite(float(max_gate_eval_us)):
+        verdict = "REFUSE"
+        reasons.append("vla:budget_invalid")
+    elif elapsed_us > max_gate_eval_us:
+        verdict = "REFUSE"
+        reasons.append(f"vla:budget_exceeded:{elapsed_us:.1f}us>{max_gate_eval_us:.1f}us")
+    return {
+        "available": True,
+        "verdict": verdict,
+        "reasons": reasons,
+        "gate_eval_us": elapsed_us,
+        "layer": layer,
+    }
+
+
 class VlaWasmGate:
     def __init__(self, wasm_path: str | None = None, max_gate_eval_us: float = DEFAULT_MAX_GATE_EVAL_US, max_input_bytes: int = 64 * 1024):
         try:
@@ -48,11 +96,14 @@ class VlaWasmGate:
             raise VlaWasmUnavailable(f"WASM module not found: {self.wasm_path}")
         self.max_gate_eval_us = float(max_gate_eval_us)
         self.max_input_bytes = max_input_bytes
-        self._engine = wasmtime.Engine()
-        self._module = wasmtime.Module.from_file(self._engine, self.wasm_path)
-        self._store = wasmtime.Store(self._engine)
-        self._instance = wasmtime.Instance(self._store, self._module, [])
-        exports = self._instance.exports(self._store)
+        try:
+            self._engine = wasmtime.Engine()
+            self._module = wasmtime.Module.from_file(self._engine, self.wasm_path)
+            self._store = wasmtime.Store(self._engine)
+            self._instance = wasmtime.Instance(self._store, self._module, [])
+            exports = self._instance.exports(self._store)
+        except Exception as exc:  # noqa: BLE001 - a corrupt module is unavailable, not a crash
+            raise VlaWasmUnavailable(f"WASM module could not be loaded: {type(exc).__name__}: {str(exc)[:160]}") from exc
         required = ("memory", "vla_check", "vla_check_len", "lokahi_alloc", "lokahi_free")
         missing = [name for name in required if exports.get(name) is None]
         if missing:
@@ -80,29 +131,27 @@ class VlaWasmGate:
             return {"available": True, "verdict": "REFUSE", "reasons": ["vla:input_too_large"], "gate_eval_us": 0.0, "layer": "layer1_wasm_vla"}
         with _LOCK:
             started = time.perf_counter_ns()
-            ptr = int(self._alloc(self._store, len(payload)))
-            if ptr == 0:
-                return {"available": True, "verdict": "REFUSE", "reasons": ["vla:alloc_failed"], "gate_eval_us": 0.0, "layer": "layer1_wasm_vla"}
             try:
-                self._memory.write(self._store, payload, start=ptr)
-                result_ptr = int(self._vla_check(self._store, ptr, len(payload)))
-                result_len = int(self._vla_check_len(self._store))
-                elapsed_us = round((time.perf_counter_ns() - started) / 1000.0, 3)
-                if result_ptr == 0 or result_len == 0:
-                    return {"available": True, "verdict": "REFUSE", "reasons": ["vla:result_unavailable"], "gate_eval_us": elapsed_us, "layer": "layer1_wasm_vla"}
+                ptr = int(self._alloc(self._store, len(payload)))
+                if ptr == 0:
+                    return {"available": True, "verdict": "REFUSE", "reasons": ["vla:alloc_failed"], "gate_eval_us": 0.0, "layer": "layer1_wasm_vla"}
                 try:
-                    raw = bytes(self._memory.read(self._store, start=result_ptr, stop=result_ptr + result_len))
+                    self._memory.write(self._store, payload, start=ptr)
+                    result_ptr = int(self._vla_check(self._store, ptr, len(payload)))
+                    result_len = int(self._vla_check_len(self._store))
+                    elapsed_us = round((time.perf_counter_ns() - started) / 1000.0, 3)
+                    if result_ptr == 0 or result_len <= 0:
+                        return {"available": True, "verdict": "REFUSE", "reasons": ["vla:result_unavailable"], "gate_eval_us": elapsed_us, "layer": "layer1_wasm_vla"}
+                    try:
+                        raw = bytes(self._memory.read(self._store, start=result_ptr, stop=result_ptr + result_len))
+                    finally:
+                        self._free(self._store, result_ptr, result_len)
                 finally:
-                    self._free(self._store, result_ptr, result_len)
-            finally:
-                self._free(self._store, ptr, len(payload))
-        doc = json.loads(raw.decode("utf-8"))
-        verdict = str(doc.get("verdict", "REFUSE"))
-        reasons = list(doc.get("reasons", []))
-        if elapsed_us > self.max_gate_eval_us:
-            verdict = "REFUSE"
-            reasons.append(f"vla:budget_exceeded:{elapsed_us:.1f}us>{self.max_gate_eval_us:.1f}us")
-        return {"available": True, "verdict": verdict, "reasons": reasons, "gate_eval_us": elapsed_us, "layer": str(doc.get("layer", "layer1_wasm_vla"))}
+                    self._free(self._store, ptr, len(payload))
+            except Exception as exc:  # noqa: BLE001 - a Wasmtime fault is a refusal
+                elapsed_us = round((time.perf_counter_ns() - started) / 1000.0, 3)
+                return _refusal(f"vla:wasm_error:{type(exc).__name__}:{str(exc)[:120]}", elapsed_us)
+        return parse_wasm_result(raw, elapsed_us, self.max_gate_eval_us)
 
 
 def default_vla_check(
@@ -116,13 +165,22 @@ def default_vla_check(
 ) -> dict[str, Any]:
     """Run the WASM check, or return UNAVAILABLE (callers fail closed)."""
     path = wasm_path or default_wasm_path()
-    key = (path, float(max_gate_eval_us))
+    budget_valid = (
+        isinstance(max_gate_eval_us, (int, float))
+        and not isinstance(max_gate_eval_us, bool)
+        and math.isfinite(float(max_gate_eval_us))
+    )
+    key = (path, float(max_gate_eval_us)) if budget_valid else None
     with _LOCK:
         try:
-            gate = _GATES.get(key)
+            gate = _GATES.get(key) if key is not None else None
             if gate is None:
                 gate = VlaWasmGate(wasm_path=path, max_gate_eval_us=max_gate_eval_us)
-                _GATES[key] = gate
-        except VlaWasmUnavailable as exc:
+                if key is not None:
+                    _GATES[key] = gate
+        except Exception as exc:  # noqa: BLE001 - any load failure is UNAVAILABLE
             return {"available": False, "verdict": "UNAVAILABLE", "reasons": ["wasm_unavailable"], "detail": str(exc), "gate_eval_us": None, "layer": "layer1_wasm_vla"}
-        return gate.check(state, chunk, joint_limits, max_delta_rad)
+        try:
+            return gate.check(state, chunk, joint_limits, max_delta_rad)
+        except Exception as exc:  # noqa: BLE001 - a check fault is a refusal, never a crash
+            return _refusal(f"vla:wasm_error:{type(exc).__name__}:{str(exc)[:120]}")
