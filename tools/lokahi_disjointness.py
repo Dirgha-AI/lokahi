@@ -184,17 +184,39 @@ def verify_attestation(document: Mapping[str, Any], verifier: Any, *,
     }
 
 
+def _resolve_verifier(verifiers: Any, operator: Optional[str]) -> Any:
+    if operator is None:
+        return None
+    if isinstance(verifiers, Mapping):
+        candidate = verifiers.get(operator)
+    elif callable(verifiers):
+        try:
+            candidate = verifiers(operator)
+        except Exception:  # noqa: BLE001 - a resolver error is a missing verifier
+            candidate = None
+    else:
+        candidate = None
+    if candidate is not None and callable(candidate) and not hasattr(candidate, "verify"):
+        try:
+            candidate = candidate(operator)
+        except Exception:  # noqa: BLE001
+            return None
+    return candidate
+
+
 def operator_graph(attestations: Iterable[Mapping[str, Any]],
-                   verifiers: Mapping[str, Any],
+                   verifiers: Any,
                    *,
                    now: Optional[float] = None,
                    dimensions: Iterable[str] = REQUIRED_DIMENSIONS) -> dict[str, Any]:
     """Verify attestations and report shared control across operators.
 
-    ``verifiers`` maps operator id to an Ed25519Verifier (or a callable that
-    returns one for that operator id). Returns ``operators`` (verified
-    records), ``refusals`` (operator -> code) and ``shared`` edges:
+    ``verifiers`` maps operator id to an Ed25519Verifier, or is a callable
+    taking the operator id and returning a verifier. Returns ``operators``
+    (verified records), ``refusals`` (operator -> code), ``duplicates``
+    (operator ids seen more than once) and ``shared`` edges:
     ``[{"a", "b", "dimension", "value"}]`` for every shared dimension value.
+    A duplicated operator id is excluded from ``operators`` entirely.
     """
     dims = tuple(dimensions)
     for dim in dims:
@@ -202,10 +224,11 @@ def operator_graph(attestations: Iterable[Mapping[str, Any]],
             raise DisjointnessError(f"unknown dimension {dim!r}", "dimension_invalid")
     verified: dict[str, dict[str, Any]] = {}
     refusals: dict[str, str] = {}
+    duplicates: set[str] = set()
     for document in attestations:
         operator = document.get("operator") if isinstance(document, Mapping) else None
         lookup = operator if isinstance(operator, str) else None
-        verifier = verifiers.get(lookup) if isinstance(verifiers, Mapping) and lookup else None
+        verifier = _resolve_verifier(verifiers, lookup)
         if verifier is None:
             refusals[str(lookup or "?")] = "verifier_missing"
             continue
@@ -215,6 +238,12 @@ def operator_graph(attestations: Iterable[Mapping[str, Any]],
             refusals[str(lookup or "?")] = exc.code
             continue
         if record["operator"] in verified:
+            duplicates.add(record["operator"])
+            refusals[record["operator"]] = "operator_duplicate"
+            verifier_existing = verified.pop(record["operator"], None)
+            continue
+        if record["operator"] in duplicates:
+            duplicates.add(record["operator"])
             refusals[record["operator"]] = "operator_duplicate"
             continue
         verified[record["operator"]] = record
@@ -227,7 +256,8 @@ def operator_graph(attestations: Iterable[Mapping[str, Any]],
                 vb = verified[b]["claims"][dim].get("value")
                 if va is not None and va == vb:
                     shared.append({"a": a, "b": b, "dimension": dim, "value": va})
-    return {"operators": verified, "refusals": refusals, "shared": shared}
+    return {"operators": verified, "refusals": refusals, "duplicates": sorted(duplicates),
+            "shared": shared}
 
 
 def check_attested_quorum(
@@ -248,8 +278,10 @@ def check_attested_quorum(
     """
     if not isinstance(quorum, int) or isinstance(quorum, bool) or quorum < 1:
         raise DisjointnessError("quorum must be a positive integer", "quorum_invalid")
-    graph = operator_graph(attestations, verifiers, now=now, dimensions=dimensions)
     dims = tuple(dimensions)
+    graph = operator_graph(attestations, verifiers, now=now, dimensions=dims)
+    if graph.get("duplicates"):
+        return {"sufficient": False, "quorum": quorum, "operators": [], "graph": graph}
     selected: list[str] = []
     for name in sorted(graph["operators"]):
         claims = graph["operators"][name]["claims"]

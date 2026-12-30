@@ -156,10 +156,33 @@ class TestQuorumGraph(unittest.TestCase):
             now=1500.0,
         )
         self.assertEqual(result["refusals"].get("op-1"), "operator_duplicate")
-        self.assertEqual(set(result["operators"]), {"op-1", "op-2"})
+        self.assertEqual(result["duplicates"], ["op-1"])
+        self.assertEqual(result["operators"], {"op-2": result["operators"]["op-2"]})
+        quorum = dj.check_attested_quorum([docs[0], docs[1], duplicate], self.verifiers, 1, now=1500.0)
+        self.assertFalse(quorum["sufficient"])
         result = dj.check_attested_quorum(docs, {"op-1": self.verifiers["op-1"]}, 2, now=1500.0)
         self.assertFalse(result["sufficient"])
         self.assertIn("op-2", result["graph"]["refusals"])
+
+    def test_iterator_dimensions_and_callable_verifier_resolver(self):
+        docs = self._docs([
+            ("acme-llc", "hsm-a", "cloud-a"),
+            ("beta-inc", "hsm-b", "cloud-b"),
+        ])
+        dims = iter(dj.REQUIRED_DIMENSIONS)
+        result = dj.check_attested_quorum(
+            docs, lambda op: self.verifiers.get(op), 2, now=1500.0, dimensions=dims,
+        )
+        self.assertTrue(result["sufficient"])
+        shared = self._docs([
+            ("acme-llc", "hsm-a", "cloud-a"),
+            ("acme-llc", "hsm-b", "cloud-b"),
+        ])
+        result = dj.check_attested_quorum(
+            shared, lambda op: self.verifiers.get(op), 2, now=1500.0,
+            dimensions=iter(dj.REQUIRED_DIMENSIONS),
+        )
+        self.assertFalse(result["sufficient"])
 
     def test_invalid_quorum_is_refused(self):
         for bad in (0, -1, True, "3", None):
