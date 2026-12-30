@@ -46,6 +46,7 @@ import lokahi_dak
 import lokahi_decision_log
 import lokahi_decision_log_ui
 import lokahi_discovery
+import lokahi_spiffe
 import lokahi_ops
 import lokahi_planner
 import lokahi_policy_repository
@@ -93,6 +94,7 @@ def make_handler(
     principal_binding: str = "auto",
     basic_auth_users=None,
     client_cert_principals=None,
+    spiffe_trust_domains=None,
     trusted_pep_clients=None,
     trusted_pep_tokens=None,
     bearer_principals=None,
@@ -390,8 +392,18 @@ def make_handler(
             cert_principals[fingerprint.lower().replace(":", "")] = principal
     else:
         raise HttpTransportError("client_cert_principals must be a mapping of fingerprint to principal")
+    if spiffe_trust_domains is None:
+        spiffe_domains: tuple[str, ...] = ()
+    else:
+        try:
+            spiffe_domains = lokahi_spiffe.validate_trust_domains(spiffe_trust_domains)
+        except lokahi_spiffe.SpiffeError as exc:
+            raise HttpTransportError(f"spiffe_trust_domains refused: {exc}") from exc
+        if not spiffe_domains:
+            raise HttpTransportError("spiffe_trust_domains must name at least one trust domain")
     transport_configured = (
-        oauth_verifier is not None or bool(tokens) or bool(basic_users) or bool(cert_principals)
+        oauth_verifier is not None or bool(tokens) or bool(basic_users)
+        or bool(cert_principals) or bool(spiffe_domains)
     )
     effective_binding = (
         ("bound" if transport_configured else "pep")
@@ -1559,6 +1571,30 @@ def make_handler(
                     "kind": "basic",
                     "principal": "basic:" + username,
                     "pep": "basic:" + username,
+                    "consumer": None,
+                    "trusted": False,
+                }
+                return identity, None, None, None
+            if spiffe_domains:
+                try:
+                    der = self.connection.getpeercert(binary_form=True)
+                except Exception:  # noqa: BLE001 - non-TLS connection has no peer cert
+                    der = None
+                if not der:
+                    bump("auth_failures")
+                    return None, None, {"error": "unauthorized", "reason": "client_cert_required"}, 401
+                fingerprint = hashlib.sha256(der).hexdigest()
+                try:
+                    resolved = lokahi_spiffe.spiffe_principal_from_der(
+                        der, spiffe_domains, certificate_fingerprint=fingerprint
+                    )
+                except lokahi_spiffe.SpiffeError as exc:
+                    bump("auth_failures")
+                    return None, None, {"error": "unauthorized", "reason": exc.code}, 401
+                identity = {
+                    "kind": "spiffe",
+                    "principal": resolved["principal"],
+                    "pep": resolved["pep"],
                     "consumer": None,
                     "trusted": False,
                 }
@@ -2862,6 +2898,7 @@ def build_server(
     principal_binding: str = "auto",
     basic_auth_users=None,
     client_cert_principals=None,
+    spiffe_trust_domains=None,
     tls_certfile: Optional[str] = None,
     tls_keyfile: Optional[str] = None,
     tls_client_ca: Optional[str] = None,
@@ -2936,6 +2973,7 @@ def build_server(
         principal_binding=principal_binding,
         basic_auth_users=basic_auth_users,
         client_cert_principals=client_cert_principals,
+        spiffe_trust_domains=spiffe_trust_domains,
         trusted_pep_clients=trusted_pep_clients,
         trusted_pep_tokens=trusted_pep_tokens,
         bearer_principals=bearer_principals,
@@ -2985,13 +3023,18 @@ def build_server(
     tls_configured = bool(tls_certfile or tls_keyfile)
     if bool(tls_certfile) != bool(tls_keyfile):
         raise HttpTransportError("tls_certfile and tls_keyfile must be configured together")
-    if (tls_client_ca or tls_require_client_cert or client_cert_principals) and not tls_configured:
+    if (tls_client_ca or tls_require_client_cert or client_cert_principals or spiffe_trust_domains) and not tls_configured:
         raise HttpTransportError(
             "tls_client_ca/client_cert_principals require tls_certfile and tls_keyfile"
         )
     if client_cert_principals and not tls_client_ca:
         raise HttpTransportError(
             "client_cert_principals requires tls_client_ca so client certificates are verified"
+        )
+    if spiffe_trust_domains and not (tls_client_ca and tls_require_client_cert):
+        raise HttpTransportError(
+            "spiffe_trust_domains requires tls_client_ca and tls_require_client_cert "
+            "so an SVID is verified before its SPIFFE ID is trusted"
         )
     if tls_require_client_cert and not tls_client_ca:
         raise HttpTransportError("tls_require_client_cert requires tls_client_ca")
@@ -3060,6 +3103,7 @@ def serve(
     principal_binding: str = "auto",
     basic_auth_users=None,
     client_cert_principals=None,
+    spiffe_trust_domains=None,
     tls_certfile: Optional[str] = None,
     tls_keyfile: Optional[str] = None,
     tls_client_ca: Optional[str] = None,
@@ -3123,6 +3167,7 @@ def serve(
         principal_binding=principal_binding,
         basic_auth_users=basic_auth_users,
         client_cert_principals=client_cert_principals,
+        spiffe_trust_domains=spiffe_trust_domains,
         tls_certfile=tls_certfile,
         tls_keyfile=tls_keyfile,
         tls_client_ca=tls_client_ca,
