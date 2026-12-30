@@ -493,6 +493,42 @@ jobs:
         fi
         echo "clean"
 
+  installed-vla:
+    # The 27-DoF DEX ARM 01 boundary against the wheel a user installs, not the
+    # checkout: build the WASM module and the wheel, install the wheel, and run
+    # tests/test_vla_installed_27dof.py, which refuses to run against tools/.
+    name: Installed 27-DoF VLA boundary
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+
+    steps:
+    - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+
+    - name: Set up Python 3.12
+      uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7
+      with:
+        python-version: "3.12"
+
+    - name: Build the WASM pre-flight module
+      uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # stable
+      with:
+        targets: wasm32-unknown-unknown
+    - name: cargo build (wasm)
+      working-directory: tools/wasm_preflight
+      run: cargo build --target wasm32-unknown-unknown --release
+
+    - name: Build the wheel and install it the way a user does
+      run: |
+        set -euo pipefail
+        python -m pip install --upgrade pip build
+        python -m build --wheel
+        python -m pip install dist/*.whl "cryptography>=42.0" "wasmtime>=15.0" "pytest>=7.0"
+
+    - name: Installed 27-DoF boundary tests (real WASM, not the source tree)
+      env:
+        LOKAHI_WASM_PREFLIGHT_PATH: ${{ github.workspace }}/tools/wasm_preflight/target/wasm32-unknown-unknown/release/lokahi_wasm_preflight.wasm
+      run: python -m pytest tests/test_vla_installed_27dof.py -q
+
   hardening:
     # Adversarial corpus, kill/tamper rig and bounded fuzz smoke campaigns
     # (moved from conformance-hardening.yml into the post-merge heavy suite).
@@ -536,7 +572,7 @@ jobs:
 
   open-regression-issue:
     name: open-regression-issue
-    needs: [suite, witness, policy, l7-corpus, receipt, python, rust, cargo-audit, packaging, hardening]
+    needs: [suite, witness, policy, l7-corpus, receipt, python, rust, cargo-audit, packaging, installed-vla, hardening]
     if: (failure() || cancelled()) && github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
     timeout-minutes: 10

@@ -355,7 +355,9 @@ if result["verdict"] != "COMPLIANT":
   only; hand joints are checked by limits and the delta bound, not by geometry.
   Joint velocities default to zero when the caller does not pass
   `joint_velocities_deg_s`. `tests/test_vla_dex_arm_01.py` covers the boundary,
-  the Rule 14 refusals and the hold profile.
+  the Rule 14 refusals and the hold profile; `tests/test_vla_installed_27dof.py`
+  runs the 27-DoF boundary at the joint-limit, per-step-delta and 100-row
+  edges against the installed wheel in the `installed-vla` CI job.
 
 ## Fail-closed completeness
 
