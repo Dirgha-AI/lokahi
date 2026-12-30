@@ -403,6 +403,10 @@ class LokahiVLAGate:
             raise ValueError("reset_max_age_s must be a positive finite number or None")
         if gate_id is not None and (not isinstance(gate_id, str) or not gate_id.strip()):
             raise ValueError("gate_id must be a non-empty string")
+        if reset_replay_path is not None and (
+            not isinstance(reset_replay_path, str) or not reset_replay_path.strip()
+        ):
+            raise ValueError("reset_replay_path must be a non-empty path or None")
         if not config.manifest_verified and not allow_unverified_manifest:
             raise VLAManifestError(
                 "unverified_manifest: this gate enforces bounds only from a manifest the "
@@ -484,7 +488,9 @@ class LokahiVLAGate:
         single-use ``nonce``. When ``now_ts_ns`` is omitted the signed
         timestamp is used; when supplied it must equal the signed one. A
         missing, stale, replayed or invalid authorization raises
-        :class:`VLAResetUnauthorized` and the latch stays set.
+        :class:`VLAResetUnauthorized` and the latch stays set. Replay state is
+        kept in memory unless ``reset_replay_path`` is configured; set it in
+        production so consumed nonces survive a restart.
         """
         if not isinstance(operator, str) or not operator.strip():
             raise ValueError("human_reset requires a named operator")
@@ -570,6 +576,23 @@ class LokahiVLAGate:
     # -- main path ----------------------------------------------------------
 
     def evaluate_step(
+        self,
+        obs_ts_ns: int,
+        now_ts_ns: int,
+        robot_state: Mapping[str, Any],
+        action_chunk: Sequence[Mapping[str, Any]],
+        wrench: Mapping[str, Any] | None = None,
+        source: str = "vla",
+        dynamic_keep_outs: Sequence[Mapping[str, Any]] | None = None,
+    ) -> VLADecisionResult:
+        """Evaluate one chunk under the gate lock (see ``_evaluate_step``)."""
+        with self._reset_lock:
+            return self._evaluate_step(
+                obs_ts_ns, now_ts_ns, robot_state, action_chunk,
+                wrench=wrench, source=source, dynamic_keep_outs=dynamic_keep_outs,
+            )
+
+    def _evaluate_step(
         self,
         obs_ts_ns: int,
         now_ts_ns: int,
