@@ -58,6 +58,11 @@ from collections.abc import Mapping
 from dataclasses import dataclass, field
 from typing import Any, Optional, Protocol, runtime_checkable
 
+try:  # G-34: optional seccomp-BPF child filter on Linux
+    import lokahi_seccomp
+except Exception:  # pragma: no cover
+    lokahi_seccomp = None  # type: ignore
+
 __all__ = [
     "CAPABILITY_COMMAND",
     "CAPABILITY_WASM",
@@ -723,10 +728,12 @@ class SubprocessToolExecutor(ToolExecutor):
         specs: Any = None,
         system: Optional[str] = None,
         which: Any = None,
+        seccomp: bool = True,
     ) -> None:
         self._specs = _specs_from(specs, commands=commands)
         self._system = (system or sys.platform).lower()
         self._which = which or shutil.which
+        self._seccomp = bool(seccomp)
 
     # -- registry ------------------------------------------------------
     def register(self, name: str, argv: Any, **kwargs: Any) -> "SubprocessToolExecutor":
@@ -799,6 +806,9 @@ class SubprocessToolExecutor(ToolExecutor):
         out["sandbox_available"] = self.has_sandbox()
         wrapped = self.sandbox_wrapper(["true"], 1.0)
         out["sandbox_backend"] = wrapped[1] if wrapped else None
+        out["seccomp_available"] = bool(
+            lokahi_seccomp is not None and lokahi_seccomp.available()
+        )
         return out
 
     # -- execution -----------------------------------------------------
@@ -867,6 +877,10 @@ class SubprocessToolExecutor(ToolExecutor):
         # environment, with spec entries overriding.
         env = dict(spec.env) if sandboxed else {**os.environ, **dict(spec.env)}
         stdin_text = json.dumps(arguments, sort_keys=True)
+        preexec_fn = None
+        if (not sandboxed and self._seccomp and lokahi_seccomp is not None
+                and lokahi_seccomp.available()):
+            preexec_fn = lokahi_seccomp.preexec_deny_fn()
         try:
             completed = subprocess.run(
                 argv,
@@ -877,6 +891,7 @@ class SubprocessToolExecutor(ToolExecutor):
                 cwd=spec.cwd,
                 env=env,
                 shell=False,
+                preexec_fn=preexec_fn,
             )
         except subprocess.TimeoutExpired as exc:
             return ExecutionResult(
@@ -884,6 +899,13 @@ class SubprocessToolExecutor(ToolExecutor):
                 sandboxed=sandboxed, exit_code=None,
                 stdout=_truncate(exc.stdout or ""), stderr=_truncate(exc.stderr or ""),
                 reason=f"timeout:{name}",
+                duration_seconds=time.perf_counter() - started,
+            )
+        except subprocess.SubprocessError as exc:
+            reason = "seccomp_install_failed" if preexec_fn is not None else "subprocess_error"
+            return ExecutionResult.refused(
+                name, backend, f"{reason}:{name}:{type(exc).__name__}",
+                capability=CAPABILITY_COMMAND, sandboxed=sandboxed,
                 duration_seconds=time.perf_counter() - started,
             )
         except OSError as exc:
