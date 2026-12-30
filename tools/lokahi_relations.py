@@ -65,17 +65,20 @@ Standard library only.
 """
 from __future__ import annotations
 
+import hashlib
 import json
+import sqlite3
 import threading
 from abc import ABC, abstractmethod
 from dataclasses import dataclass
-from typing import Any, Iterable, Iterator, Mapping, Optional
+from typing import Any, Iterable, Iterator, Mapping, Optional, Union
 
 __all__ = [
     "DEFAULT_MAX_DEPTH",
     "AuthorizationModel",
     "MemoryTupleStore",
     "InMemoryTupleStore",
+    "SqliteTupleStore",
     "RelationError",
     "RelationModelError",
     "ResolutionDepthExceeded",
@@ -397,6 +400,168 @@ class MemoryTupleStore(TupleStore):
 
 
 InMemoryTupleStore = MemoryTupleStore
+
+
+class SqliteTupleStore(TupleStore):
+    """Persistent SQLite tuple store with a revision consistency token.
+
+    Rows keep insertion order (``seq``), duplicate writes are idempotent, and
+    every committed mutation increments a monotonically increasing revision.
+    ``consistency_token()`` returns the revision and a digest of the full
+    tuple set; a caller holding an earlier token can compare it to detect
+    stale reads (``is_current(token)``).
+    """
+
+    def __init__(self, path: Union[str, "os.PathLike[str]"] = ":memory:") -> None:
+        self.path = str(path)
+        self._lock = threading.RLock()
+        self._conn = sqlite3.connect(self.path, check_same_thread=False)
+        with self._lock:
+            self._conn.execute(
+                "CREATE TABLE IF NOT EXISTS tuples ("
+                "seq INTEGER PRIMARY KEY AUTOINCREMENT, "
+                "object TEXT NOT NULL, relation TEXT NOT NULL, subject TEXT NOT NULL, "
+                "UNIQUE(object, relation, subject))"
+            )
+            self._conn.execute(
+                "CREATE TABLE IF NOT EXISTS meta (key TEXT PRIMARY KEY, value TEXT NOT NULL)"
+            )
+            row = self._conn.execute(
+                "SELECT value FROM meta WHERE key = 'revision'"
+            ).fetchone()
+            self._revision = int(row[0]) if row is not None else 0
+            self._conn.commit()
+
+    def _bump(self) -> None:
+        self._revision += 1
+        self._conn.execute(
+            "INSERT INTO meta(key, value) VALUES('revision', ?) "
+            "ON CONFLICT(key) DO UPDATE SET value = excluded.value",
+            (str(self._revision),),
+        )
+
+    def write(self, *tuples: Any) -> None:
+        parsed = _flatten_tuple_items(tuples) if tuples else []
+        if not parsed:
+            return
+        with self._lock:
+            changed = False
+            for item in parsed:
+                cursor = self._conn.execute(
+                    "INSERT OR IGNORE INTO tuples(object, relation, subject) VALUES (?, ?, ?)",
+                    (item.object, item.relation, item.subject),
+                )
+                changed = changed or cursor.rowcount > 0
+            if changed:
+                self._bump()
+            self._conn.commit()
+
+    def write_tuple(self, *tuples: Any) -> None:
+        self.write(*tuples)
+
+    def add(self, *tuples: Any) -> None:
+        self.write(*tuples)
+
+    def delete(self, *tuples: Any) -> None:
+        parsed = _flatten_tuple_items(tuples) if tuples else []
+        if not parsed:
+            return
+        with self._lock:
+            changed = False
+            for item in parsed:
+                cursor = self._conn.execute(
+                    "DELETE FROM tuples WHERE object = ? AND relation = ? AND subject = ?",
+                    (item.object, item.relation, item.subject),
+                )
+                changed = changed or cursor.rowcount > 0
+            if changed:
+                self._bump()
+            self._conn.commit()
+
+    def remove(self, *tuples: Any) -> None:
+        self.delete(*tuples)
+
+    def read(
+        self,
+        object: Optional[str] = None,
+        relation: Optional[str] = None,
+        subject: Optional[str] = None,
+        **filters: Any,
+    ) -> list[Tuple]:
+        if subject is None and "user" in filters:
+            subject = filters.pop("user")
+        if filters:
+            raise RelationError(f"unknown tuple filter(s): {sorted(filters)}")
+        clauses: list[str] = []
+        params: list[Any] = []
+        if object is not None:
+            clauses.append("object = ?")
+            params.append(object)
+        if relation is not None:
+            clauses.append("relation = ?")
+            params.append(relation)
+        if subject is not None:
+            clauses.append("subject = ?")
+            params.append(subject)
+        query = "SELECT object, relation, subject FROM tuples"
+        if clauses:
+            query += " WHERE " + " AND ".join(clauses)
+        query += " ORDER BY seq"
+        with self._lock:
+            rows = self._conn.execute(query, params).fetchall()
+        return [Tuple(o, r, s) for o, r, s in rows]
+
+    def read_all(self) -> list[Tuple]:
+        return self.read()
+
+    def all(self) -> list[Tuple]:
+        return self.read_all()
+
+    def list_tuples(self) -> list[Tuple]:
+        return self.read_all()
+
+    def __iter__(self) -> Iterator[Tuple]:
+        return iter(self.read_all())
+
+    def __len__(self) -> int:
+        with self._lock:
+            return int(self._conn.execute("SELECT COUNT(*) FROM tuples").fetchone()[0])
+
+    def __contains__(self, item: Any) -> bool:
+        try:
+            parsed = parse_tuple(item)
+        except RelationError:
+            return False
+        with self._lock:
+            row = self._conn.execute(
+                "SELECT 1 FROM tuples WHERE object = ? AND relation = ? AND subject = ?",
+                (parsed.object, parsed.relation, parsed.subject),
+            ).fetchone()
+        return row is not None
+
+    def revision(self) -> int:
+        with self._lock:
+            return self._revision
+
+    def consistency_token(self) -> dict[str, Any]:
+        with self._lock:
+            revision = self._revision
+            rows = self._conn.execute(
+                "SELECT object, relation, subject FROM tuples ORDER BY seq"
+            ).fetchall()
+        digest = hashlib.sha256(
+            json.dumps(rows, separators=(",", ":"), ensure_ascii=False).encode("utf-8")
+        ).hexdigest()
+        return {"revision": revision, "tuple_count": len(rows), "digest": digest}
+
+    def is_current(self, token: Mapping[str, Any]) -> bool:
+        if not isinstance(token, Mapping):
+            return False
+        return token == self.consistency_token()
+
+    def close(self) -> None:
+        with self._lock:
+            self._conn.close()
 
 
 # ---------------------------------------------------------------------------
