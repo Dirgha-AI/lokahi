@@ -68,6 +68,7 @@ SOFT_STOP = "SOFT_STOP"
 E_STOP = "E_STOP"
 HUMAN_RESET = "HUMAN_RESET"
 
+MAX_CHUNK_ROWS = 100
 VERDICT_COMPLIANT = "COMPLIANT"
 VERDICT_CLAMPED = "CLAMPED"
 VERDICT_FORBIDDEN = "FORBIDDEN"
@@ -450,6 +451,10 @@ class LokahiVLAGate:
             violations.append(("structural", "structural:action_chunk_not_a_sequence"))
         if not chunk:
             violations.append(("structural", "structural:empty_chunk"))
+        if len(chunk) > MAX_CHUNK_ROWS:
+            violations.append(
+                ("structural", f"structural:chunk_too_long:{len(chunk)}>{MAX_CHUNK_ROWS}"))
+            chunk = chunk[:MAX_CHUNK_ROWS]
         current = _try_vector(robot_state, "ee_pos", 3)
         joint_now = _try_vector(robot_state, "joint_pos", None)
         current_quat = _robot_quaternion(robot_state)
