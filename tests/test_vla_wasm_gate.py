@@ -90,6 +90,19 @@ def test_gate_refuses_malformed_python_input_instead_of_raising():
     assert gate.check([0.0, 0.0, 0.0], [[object(), 0.0, 0.0]], LIMITS_3, 0.5)["reasons"] == ["vla:malformed_input"]
 
 
+def test_warm_up_runs_at_construction_and_is_excluded_from_the_budget():
+    gate = VlaWasmGate(max_gate_eval_us=1500.0)
+    warmup = gate.warmup
+    assert warmup["performed"] is True
+    assert warmup["calls"] >= 1
+    assert warmup["elapsed_us"] > 0.0
+    assert warmup["charged_to_budget"] is False
+    result = gate.check([0.0, 0.0, 0.0], [[0.1, 0.0, 0.0]], LIMITS_3, 0.5)
+    assert result["verdict"] == "ALLOW"
+    assert result["warmup"] == warmup
+    assert result["gate_eval_us"] <= gate.max_gate_eval_us
+
+
 def test_concurrent_callers_never_crash_or_receive_another_calls_verdict():
     from concurrent.futures import ThreadPoolExecutor
 
