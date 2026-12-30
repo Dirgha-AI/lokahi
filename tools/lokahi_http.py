@@ -34,6 +34,7 @@ import os
 import ssl
 import threading
 import time
+import types
 from collections.abc import Mapping
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from typing import Any, Optional
@@ -48,6 +49,7 @@ import lokahi_decision_log_ui
 import lokahi_discovery
 import lokahi_ops
 import lokahi_planner
+import lokahi_policy_bundles
 import lokahi_policy_repository
 import lokahi_receipt_viewer
 import lokahi_schema
@@ -116,6 +118,9 @@ def make_handler(
     tool_executor=None,
     bundle_path=None,
     bundle_trusted_keys=None,
+    bundle_store_path=None,
+    bundle_store_bundle_id=None,
+    bundle_store_poll_interval=None,
     discovery_url=None,
     discovery_trusted_keys=None,
     discovery_poll_interval: float = 60.0,
@@ -561,6 +566,19 @@ def make_handler(
     def _bundle_dak_pack(loaded):
         return _dak_pack_from_policies(loaded.policies, source_label="bundle")
 
+    def _stored_bundle_view(verified):
+        """Expose a verified store bundle with the ``load_bundle`` attributes."""
+        payload = verified.get("payload") if isinstance(verified, Mapping) else None
+        policies = payload.get("policies") if isinstance(payload, Mapping) else None
+        data = payload.get("data") if isinstance(payload, Mapping) else None
+        return types.SimpleNamespace(
+            document=verified,
+            payload=payload,
+            policies=dict(policies) if isinstance(policies, Mapping) else {},
+            data=dict(data) if isinstance(data, Mapping) else {},
+            files={},
+        )
+
     def _evaluator_for_pack(pack):
         """A DAK evaluator for `pack` under the configured mode/issuer."""
         issuer = None
@@ -606,6 +624,91 @@ def make_handler(
             if adopted_pack is not None:
                 dak_pack = adopted_pack
 
+    bundle_store = None
+    bundle_store_id = None
+    bundle_store_watcher = None
+    if bundle_path is not None and bundle_store_path is not None:
+        raise HttpTransportError(
+            "bundle_path and bundle_store_path are alternative policy bundle "
+            "sources; configure exactly one"
+        )
+
+    def _apply_verified_bundle(loaded) -> None:
+        """Swap ``gateway.bundle`` (and a bundle-derived DAK evaluator) live."""
+        nonlocal dak_active, dak_enforce, dak_pack_obj
+        view = _stored_bundle_view(loaded)
+        new_pack = None
+        built_evaluator = None
+        if not dak_externally_configured and not dak_repository_managed:
+            new_pack = _bundle_dak_pack(view)
+            if new_pack is not None:
+                built_evaluator = _evaluator_for_pack(new_pack)
+        with decision_lock:
+            gateway.bundle = view  # type: ignore[attr-defined]
+            if not dak_externally_configured and not dak_repository_managed:
+                dak_active = built_evaluator
+                dak_pack_obj = new_pack
+                dak_enforce = dak_mode == "enforce" and built_evaluator is not None
+
+    if bundle_store_path is not None:
+        if not bundle_trusted_keys:
+            raise HttpTransportError(
+                "bundle_trusted_keys is required when bundle_store_path is configured; "
+                "refusing to load a policy bundle unverified"
+            )
+        try:
+            bundle_store = lokahi_policy_bundles.PolicyBundleStore(bundle_store_path)
+        except lokahi_policy_bundles.BundleStoreError as exc:
+            raise HttpTransportError(f"policy bundle store refused: {exc}") from exc
+        if bundle_store_bundle_id is None:
+            try:
+                bundle_ids = sorted(bundle_store.status().get("bundles", {}))
+            except lokahi_policy_bundles.BundleStoreError as exc:
+                raise HttpTransportError(f"policy bundle store refused: {exc}") from exc
+            if len(bundle_ids) != 1:
+                raise HttpTransportError(
+                    "bundle_store_bundle_id is required unless the store holds "
+                    "exactly one bundle"
+                )
+            bundle_store_id = bundle_ids[0]
+        else:
+            bundle_store_id = bundle_store_bundle_id
+        try:
+            bundle_obj = bundle_store.active(bundle_store_id, trusted_keys=bundle_trusted_keys)
+            active_version = bundle_store.status(bundle_store_id).get("active_version")
+        except lokahi_policy_bundles.BundleError as exc:
+            raise HttpTransportError(
+                f"policy bundle store has no loadable active bundle: {exc}"
+            ) from exc
+        store_view = _stored_bundle_view(bundle_obj)
+        try:
+            gateway.bundle = store_view  # type: ignore[attr-defined]
+        except Exception as exc:  # noqa: BLE001 - an unbindable bundle must not silently drop
+            raise HttpTransportError(
+                f"verified policy bundle cannot be bound to the gateway: {exc}"
+            ) from exc
+        if dak_pack is None and dak_evaluator is None:
+            adopted_pack = _bundle_dak_pack(store_view)
+            if adopted_pack is not None:
+                dak_pack = adopted_pack
+        try:
+            bundle_store_watcher = lokahi_policy_bundles.BundleStoreWatcher(
+                bundle_store,
+                bundle_store_id,
+                bundle_trusted_keys,
+                poll_interval=(
+                    bundle_store_poll_interval
+                    if bundle_store_poll_interval is not None
+                    else 1.0
+                ),
+                on_change=_apply_verified_bundle,
+            )
+        except lokahi_policy_bundles.BundleStoreError as exc:
+            raise HttpTransportError(
+                f"bundle store watcher refused: {exc}"
+            ) from exc
+        bundle_store_watcher.seed(active_version)
+
     # -- policy repository wiring (inactive unless configured) ----------
     # The repository is an alternative static policy source to
     # `bundle_path`: exactly one source may be configured. Live reload is
@@ -617,10 +720,10 @@ def make_handler(
             "live reload has no policy source to watch without one"
         )
     if policy_repository is not None:
-        if bundle_path is not None:
+        if bundle_path is not None or bundle_store_path is not None:
             raise HttpTransportError(
-                "policy_repository and bundle_path are alternative policy "
-                "sources; configure exactly one"
+                "policy_repository and bundle_path/bundle_store_path are alternative "
+                "policy sources; configure exactly one"
             )
         if not isinstance(policy_repository, lokahi_policy_repository.PolicyRepository):
             raise HttpTransportError(
@@ -2829,6 +2932,7 @@ def make_handler(
     # may start/stop it themselves via Handler.policy_live_reload_watcher.
     Handler.policy_repository = policy_repository  # type: ignore[attr-defined]
     Handler.policy_live_reload_watcher = policy_live_reload_watcher  # type: ignore[attr-defined]
+    Handler.bundle_store_watcher = bundle_store_watcher  # type: ignore[attr-defined]
     # Decision-log streaming logger (None while off by default). The caller
     # owns the sink's lifecycle; the built-in file sink holds no open
     # handle between writes, so there is nothing to stop on close.
@@ -2889,6 +2993,9 @@ def build_server(
     tool_executor=None,
     bundle_path=None,
     bundle_trusted_keys=None,
+    bundle_store_path=None,
+    bundle_store_bundle_id=None,
+    bundle_store_poll_interval=None,
     discovery_url=None,
     discovery_trusted_keys=None,
     discovery_poll_interval: float = 60.0,
@@ -2959,6 +3066,9 @@ def build_server(
         tool_executor=tool_executor,
         bundle_path=bundle_path,
         bundle_trusted_keys=bundle_trusted_keys,
+        bundle_store_path=bundle_store_path,
+        bundle_store_bundle_id=bundle_store_bundle_id,
+        bundle_store_poll_interval=bundle_store_poll_interval,
         discovery_url=discovery_url,
         discovery_trusted_keys=discovery_trusted_keys,
         discovery_poll_interval=discovery_poll_interval,
@@ -3028,6 +3138,8 @@ def build_server(
     server.authzen_relations_active = getattr(handler, "authzen_relations_active", False)  # type: ignore[attr-defined]
     watcher = getattr(handler, "policy_live_reload_watcher", None)
     server.policy_live_reload_watcher = watcher  # type: ignore[attr-defined]
+    bundle_watcher = getattr(handler, "bundle_store_watcher", None)
+    server.bundle_store_watcher = bundle_watcher  # type: ignore[attr-defined]
     closables = []
     if client is not None:
         client.start()
@@ -3035,6 +3147,9 @@ def build_server(
     if watcher is not None:
         watcher.start()
         closables.append(watcher)
+    if bundle_watcher is not None:
+        bundle_watcher.start()
+        closables.append(bundle_watcher)
     if closables:
         _orig_close = server.server_close
 
@@ -3087,6 +3202,9 @@ def serve(
     tool_executor=None,
     bundle_path=None,
     bundle_trusted_keys=None,
+    bundle_store_path=None,
+    bundle_store_bundle_id=None,
+    bundle_store_poll_interval=None,
     discovery_url=None,
     discovery_trusted_keys=None,
     discovery_poll_interval: float = 60.0,
@@ -3150,6 +3268,9 @@ def serve(
         tool_executor=tool_executor,
         bundle_path=bundle_path,
         bundle_trusted_keys=bundle_trusted_keys,
+        bundle_store_path=bundle_store_path,
+        bundle_store_bundle_id=bundle_store_bundle_id,
+        bundle_store_poll_interval=bundle_store_poll_interval,
         discovery_url=discovery_url,
         discovery_trusted_keys=discovery_trusted_keys,
         discovery_poll_interval=discovery_poll_interval,

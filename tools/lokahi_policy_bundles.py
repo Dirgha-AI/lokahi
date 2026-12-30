@@ -51,6 +51,8 @@ import json
 import os
 import sys
 import tempfile
+import threading
+import time
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Iterable, Mapping, Optional, Sequence, Union
@@ -1093,6 +1095,130 @@ class PolicyBundleStore:
                 bid: self.status(bid) for bid in sorted(self._bundles)
             },
         }
+
+
+class BundleStoreWatcher:
+    """Poll a :class:`PolicyBundleStore` and hot-swap the gateway on change.
+
+    ``check_once()`` reads the store's active version for ``bundle_id``; when
+    it differs from the last applied version the new bundle is loaded and
+    verified against ``trusted_keys`` through the store and handed to
+    ``on_change(loaded)``. A refusal is recorded in ``status()`` and keeps
+    the last good bundle active (the applied version only advances on a
+    successful swap). Single-flight like the other watchers.
+    """
+
+    def __init__(
+        self,
+        store: "PolicyBundleStore",
+        bundle_id: str,
+        trusted_keys: Any,
+        *,
+        poll_interval: float = 1.0,
+        clock: Any = None,
+        on_change: Any = None,
+    ) -> None:
+        if not isinstance(store, PolicyBundleStore):
+            raise BundleStoreError("store must be a PolicyBundleStore")
+        _validate_bundle_id(bundle_id)
+        if not isinstance(poll_interval, (int, float)) or isinstance(poll_interval, bool) \
+                or not (0 < float(poll_interval) <= 3600):
+            raise BundleStoreError("poll_interval must be a number of seconds in (0, 3600]")
+        if on_change is not None and not callable(on_change):
+            raise BundleStoreError("on_change must be callable")
+        self.store = store
+        self.bundle_id = bundle_id
+        self.trusted_keys = trusted_keys
+        self.poll_interval = float(poll_interval)
+        self._clock = clock if clock is not None else time.time
+        self._on_change = on_change
+        self._lock = threading.RLock()
+        self._check_lock = threading.Lock()
+        self._stop = threading.Event()
+        self._thread: Optional[threading.Thread] = None
+        self._applied_version: Optional[int] = None
+        self._last_error: Optional[str] = None
+        self._checks = 0
+        self._swaps = 0
+        self._failures = 0
+
+    @property
+    def running(self) -> bool:
+        with self._lock:
+            return self._thread is not None and self._thread.is_alive()
+
+    def seed(self, version: int) -> None:
+        with self._lock:
+            self._applied_version = version
+
+    def check_once(self) -> bool:
+        if not self._check_lock.acquire(blocking=False):
+            return False
+        try:
+            try:
+                store = PolicyBundleStore(self.store.path)
+                status = store.status(self.bundle_id)
+                active = status.get("active_version")
+                if active is None:
+                    raise BundleNotFoundError(
+                        f"no active version for bundle {self.bundle_id!r}"
+                    )
+                with self._lock:
+                    self._checks += 1
+                    changed = active != self._applied_version
+                if changed:
+                    loaded = store.active(self.bundle_id, trusted_keys=self.trusted_keys)
+                    if self._on_change is not None:
+                        self._on_change(loaded)
+                    with self._lock:
+                        self._applied_version = active
+                        self._swaps += 1
+                        self._last_error = None
+                return True
+            except Exception as exc:  # noqa: BLE001 - keep last good bundle
+                with self._lock:
+                    self._failures += 1
+                    self._last_error = f"{type(exc).__name__}: {exc}"
+                return False
+        finally:
+            self._check_lock.release()
+
+    def _run(self) -> None:
+        while not self._stop.is_set():
+            self.check_once()
+            self._stop.wait(self.poll_interval)
+
+    def start(self) -> bool:
+        with self._lock:
+            if self._thread is not None and self._thread.is_alive():
+                return False
+            self._stop.clear()
+            self._thread = threading.Thread(target=self._run, daemon=True)
+            self._thread.start()
+            return True
+
+    def stop(self, timeout: Optional[float] = None) -> bool:
+        self._stop.set()
+        with self._lock:
+            thread = self._thread
+            self._thread = None
+        if thread is not None:
+            thread.join(timeout=timeout if timeout is not None else max(2.0, self.poll_interval * 2))
+        return True
+
+    def status(self) -> dict:
+        with self._lock:
+            return {
+                "enabled": True,
+                "bundle_id": self.bundle_id,
+                "applied_version": self._applied_version,
+                "checks": self._checks,
+                "swaps": self._swaps,
+                "failures": self._failures,
+                "last_error": self._last_error,
+                "running": self.running,
+                "poll_interval_s": self.poll_interval,
+            }
 
 
 # ---------------------------------------------------------------------------
