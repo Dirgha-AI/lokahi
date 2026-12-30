@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import os
 import sys
+import tempfile
 import time
 import unittest
 
@@ -54,11 +55,16 @@ def _gate(**kwargs) -> LokahiVLAGate:
 @unittest.skipUnless(_ED25519, "cryptography (optional Ed25519 extra) not installed")
 class TestAuthenticatedReset(unittest.TestCase):
     def setUp(self):
+        self._tmp = tempfile.TemporaryDirectory()
+        self.tmp = self._tmp
         self.signer = Ed25519Signer.generate()
         self.verifier = Ed25519Verifier.from_public_bytes(self.signer.public_bytes())
         self.gate = _gate(reset_verifier=self.verifier)
         self.gate.trip_watchdog("test_latch")
         self.ts = time.time_ns()
+
+    def tearDown(self):
+        self._tmp.cleanup()
 
     def test_reset_requires_a_valid_operator_authorization(self):
         with self.assertRaises(VLAResetUnauthorized) as ctx:
@@ -66,49 +72,74 @@ class TestAuthenticatedReset(unittest.TestCase):
         self.assertEqual(str(ctx.exception), "reset_authorization_missing")
         self.assertEqual(self.gate.state, E_STOP)
 
-        bad = sign_reset_authorization(self.signer, "operator:salik", E_STOP, self.ts)
+        bad = sign_reset_authorization(self.signer, "operator:salik", E_STOP, self.ts, gate_id=self.gate.gate_id)
         bad["operator"] = "operator:someone-else"
         with self.assertRaises(VLAResetUnauthorized) as ctx:
             self.gate.human_reset("operator:salik", self.ts, authorization=bad)
         self.assertEqual(str(ctx.exception), "reset_authorization_mismatch")
 
-        wrong_state = sign_reset_authorization(self.signer, "operator:salik", ARMED, self.ts)
+        wrong_state = sign_reset_authorization(self.signer, "operator:salik", ARMED, self.ts, gate_id=self.gate.gate_id)
         with self.assertRaises(VLAResetUnauthorized):
             self.gate.human_reset("operator:salik", self.ts, authorization=wrong_state)
 
-        bad_sig = sign_reset_authorization(self.signer, "operator:salik", E_STOP, self.ts)
+        bad_sig = sign_reset_authorization(self.signer, "operator:salik", E_STOP, self.ts, gate_id=self.gate.gate_id)
         bad_sig["signature"] = "00" * 64
         with self.assertRaises(VLAResetUnauthorized) as ctx:
             self.gate.human_reset("operator:salik", self.ts, authorization=bad_sig)
         self.assertEqual(str(ctx.exception), "reset_authorization_invalid")
         self.assertEqual(self.gate.state, E_STOP)
 
-        auth = sign_reset_authorization(self.signer, "operator:salik", E_STOP, self.ts)
-        entry = self.gate.human_reset("operator:salik", self.ts, authorization=auth)
+        auth = sign_reset_authorization(self.signer, "operator:salik", E_STOP, self.ts, gate_id=self.gate.gate_id)
+        entry = self.gate.human_reset("operator:salik", authorization=auth)
         self.assertTrue(entry["authorization_verified"])
         self.assertEqual(entry["previous_state"], E_STOP)
         self.assertEqual(self.gate.state, ARMED)
 
     def test_another_operators_key_is_refused(self):
         other = Ed25519Signer.generate()
-        auth = sign_reset_authorization(other, "operator:salik", E_STOP, self.ts)
+        auth = sign_reset_authorization(other, "operator:salik", E_STOP, self.ts, gate_id=self.gate.gate_id)
         with self.assertRaises(VLAResetUnauthorized):
             self.gate.human_reset("operator:salik", self.ts, authorization=auth)
         self.assertEqual(self.gate.state, E_STOP)
 
     def test_replayed_or_stale_authorization_is_refused(self):
-        auth = sign_reset_authorization(self.signer, "operator:salik", E_STOP, self.ts)
-        self.gate.human_reset("operator:salik", self.ts, authorization=auth)
+        auth = sign_reset_authorization(self.signer, "operator:salik", E_STOP, self.ts, gate_id=self.gate.gate_id)
+        self.gate.human_reset("operator:salik", authorization=auth)
         self.gate.trip_watchdog("second_latch")
         with self.assertRaises(VLAResetUnauthorized) as ctx:
-            self.gate.human_reset("operator:salik", self.ts, authorization=auth)
+            self.gate.human_reset("operator:salik", authorization=auth)
         self.assertEqual(str(ctx.exception), "reset_authorization_replayed")
         old_ts = time.time_ns() - 10_000_000_000_000
-        old_auth = sign_reset_authorization(self.signer, "operator:salik", E_STOP, old_ts)
+        old_auth = sign_reset_authorization(self.signer, "operator:salik", E_STOP, old_ts, gate_id=self.gate.gate_id)
         with self.assertRaises(VLAResetUnauthorized) as ctx:
-            self.gate.human_reset("operator:salik", old_ts, authorization=old_auth)
+            self.gate.human_reset("operator:salik", authorization=old_auth)
         self.assertEqual(str(ctx.exception), "reset_authorization_stale")
         self.assertEqual(self.gate.state, E_STOP)
+
+    def test_authorization_is_bound_to_the_gate(self):
+        other_gate = _gate(reset_verifier=self.verifier, gate_id="another-gate")
+        other_gate.trip_watchdog("latch")
+        auth = sign_reset_authorization(
+            self.signer, "operator:salik", E_STOP, self.ts, gate_id=self.gate.gate_id,
+        )
+        with self.assertRaises(VLAResetUnauthorized) as ctx:
+            other_gate.human_reset("operator:salik", authorization=auth)
+        self.assertEqual(str(ctx.exception), "reset_authorization_mismatch")
+        self.assertEqual(other_gate.state, E_STOP)
+
+    def test_replay_state_survives_restart_when_a_path_is_configured(self):
+        path = os.path.join(self.tmp.name, "replay.json")
+        gate = _gate(reset_verifier=self.verifier, gate_id="persist-gate", reset_replay_path=path)
+        gate.trip_watchdog("latch")
+        auth = sign_reset_authorization(
+            self.signer, "operator:salik", E_STOP, self.ts, gate_id="persist-gate",
+        )
+        gate.human_reset("operator:salik", authorization=auth)
+        reopened = _gate(reset_verifier=self.verifier, gate_id="persist-gate", reset_replay_path=path)
+        reopened.trip_watchdog("latch")
+        with self.assertRaises(VLAResetUnauthorized) as ctx:
+            reopened.human_reset("operator:salik", authorization=auth)
+        self.assertEqual(str(ctx.exception), "reset_authorization_replayed")
 
     def test_legacy_reset_without_a_verifier_still_works(self):
         gate = _gate()

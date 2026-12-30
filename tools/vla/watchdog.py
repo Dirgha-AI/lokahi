@@ -3,11 +3,14 @@
 
 The gate's built-in watchdog only fires when the next ``evaluate_step`` arrives
 after a gap. If the policy stops calling it entirely, this monitor runs on its
-own thread, watches for silence since the last ``touch()`` (or last step) and
-latches the gate into E_STOP when the gap exceeds ``timeout_ms``.
+own thread, watches for silence since the last ``touch()`` and latches the gate
+into E_STOP when the gap exceeds ``timeout_ms``. The caller's control loop must
+call ``watchdog.touch()`` after every successfully evaluated step (the gate
+does not call it for you).
 """
 from __future__ import annotations
 
+import math
 import threading
 import time
 from typing import Any, Callable, Optional
@@ -35,6 +38,13 @@ class ExternalWatchdog:
         self.timeout_ms = float(timeout_ms)
         self._clock_ns = clock_ns or time.monotonic_ns
         self._now_ns = now_ns or time.time_ns
+        if poll_interval_s is not None and (
+            not isinstance(poll_interval_s, (int, float))
+            or isinstance(poll_interval_s, bool)
+            or not math.isfinite(float(poll_interval_s))
+            or poll_interval_s <= 0
+        ):
+            raise ValueError("poll_interval_s must be a positive finite number")
         self._poll_interval_s = float(poll_interval_s) if poll_interval_s else max(
             0.005, min(1.0, self.timeout_ms / 4000.0)
         )
@@ -97,10 +107,14 @@ class ExternalWatchdog:
         self._stop.set()
         with self._lock:
             thread = self._thread
-            self._thread = None
+        stopped = True
         if thread is not None:
             thread.join(timeout=timeout if timeout is not None else 2.0)
-        return True
+            stopped = not thread.is_alive()
+        with self._lock:
+            if stopped and self._thread is thread:
+                self._thread = None
+        return stopped
 
     def status(self) -> dict:
         with self._lock:
