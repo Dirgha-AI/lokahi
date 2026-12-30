@@ -41,6 +41,7 @@ from .rego import DEFAULT_QUERY, evaluate_rego
 from .predicates import (
     OpaqueSummary,
     PredicateSummary,
+    ReceiptSummary,
     ProvenanceSummary,
     SvrSummary,
     VsaSummary,
@@ -64,6 +65,7 @@ CONSTRAINT_KEYS = (
     "verified_levels_include",
     "properties_include",
     "max_age_s",
+    "receipt_issuer",
 )
 _KEY_FIELDS = ("pubkey", "label", "not_before", "expires_at", "revoked", "revoked_at")
 _REQUIREMENT_FIELDS = ("id", "predicate_type", "signers", "threshold", "subjects", "constraints")
@@ -141,6 +143,11 @@ def _validate_constraints(value: Any, path: str) -> dict[str, Any]:
     for name in ("builder_id", "build_type", "verifier_id"):
         if name in value:
             result[name] = _require_str(value[name], "%s.%s" % (path, name))
+    if "receipt_issuer" in value:
+        issuer = value["receipt_issuer"]
+        if not _is_hex64(issuer):
+            raise _fail("invalid_policy", path + ".receipt_issuer", "must be 64 lowercase hex characters")
+        result["receipt_issuer"] = issuer
     if "verification_result" in value:
         if value["verification_result"] not in ("PASSED", "FAILED"):
             raise _fail("invalid_policy", path + ".verification_result", "must be PASSED or FAILED")
@@ -329,6 +336,12 @@ def load_policy(
             "payload_type": envelope.payload_type,
             "signers": list(verification.valid_signers),
         }
+    if trusted_policy_keys:
+        raise _fail(
+            "policy_signature_required",
+            "policy",
+            "trusted_policy_keys requires a signed DSSE policy envelope",
+        )
     return validate_policy(raw), {"envelope": False, "payload_type": None, "signers": []}
 
 
@@ -502,6 +515,14 @@ def _check_constraints(summary: PredicateSummary, constraints: Mapping[str, Any]
         missing = [prop for prop in constraints["properties_include"] if prop not in summary.properties]
         if missing:
             return False, "properties missing %s" % ", ".join(missing)
+    if "receipt_issuer" in constraints:
+        if not isinstance(summary, ReceiptSummary):
+            return False, "receipt_issuer constraint requires a Dirgha receipt predicate"
+        if summary.issuer != constraints["receipt_issuer"]:
+            return False, "receipt issuer %r != %r" % (
+                summary.issuer,
+                constraints["receipt_issuer"],
+            )
     if "max_age_s" in constraints:
         stamp = summary.timestamp_unix()
         if stamp is None:
@@ -585,12 +606,14 @@ def verify_attestations(
                 )
             )
             continue
+        trusted_receipt_issuers = {key["pubkey"].lower() for key in keys.values()}
         try:
             statement = validate_statement(envelope.payload_json())
             summary = validate_predicate(
                 statement.predicate_type,
                 statement.predicate,
                 subjects=[item.to_json() for item in statement.subject],
+                trusted_receipt_issuers=trusted_receipt_issuers,
             )
         except AttestationError as exc:
             envelope_results.append(
