@@ -56,17 +56,18 @@ the gateway (so no compliant ledger entry is written for it); a relation
 pass still has to survive the gateway decision -- the gate only narrows.
 
 Trust model (SANC-306 / SW02, superseding T-177 F1): transport authentication
-proves the caller's identity, and the evaluated principal is bound to it. In
-bound mode (the default whenever OAuth is configured) the evaluated principal
-must equal the authenticated transport principal -- the OAuth token's ``sub``,
-or a static token's configured principal / fingerprint -- and a body
-``subject.id`` that differs is refused 403 ``principal_mismatch`` before the
-gateway is called. An explicitly configured trusted PEP (``trusted_pep_clients``
-/ ``trusted_pep_tokens``) may still assert a subject; in PEP mode (the default
-for a static shared bearer token) the asserted subject is evaluated as before.
-Every decision context echoes ``consumer`` (the evaluated principal) and, when
-a transport identity exists, ``pep`` (the authenticated caller) so an asserted
-subject is never silent.
+proves the caller's identity, and the evaluated principal is bound to it. Bound
+mode (the result of ``principal_binding="auto"`` in every configuration)
+requires the evaluated principal to equal the authenticated transport
+principal -- the OAuth token's ``sub``, or a static token's configured
+principal / fingerprint. A body ``subject.id`` that differs is refused 403
+``principal_mismatch`` before the gateway is called; anonymous requests fail
+closed because there is no authenticated principal to bind. An explicitly
+configured trusted PEP (``trusted_pep_clients`` / ``trusted_pep_tokens``) may
+still assert a subject. PEP mode (explicit ``principal_binding="pep"`` only)
+evaluates the asserted subject as before. Every decision context echoes
+``consumer`` (the evaluated principal) and, when a transport identity exists,
+``pep`` (the authenticated caller) so an asserted subject is never silent.
 
 Outcome vocabulary (T-164): AuthZEN's top-level ``decision`` is a boolean and
 cannot say *why* access failed. The context therefore also carries

@@ -2371,9 +2371,9 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--oauth-resource", help="Canonical resource URI published in RFC 9728 metadata.")
     parser.add_argument(
         "--principal-binding", choices=("auto", "bound", "pep"), default="auto",
-        help="AuthZEN/planner principal binding: auto (bound with OAuth or static bearer tokens; "
-             "pep only when unauthenticated), bound (body principal must equal the authenticated "
-             "identity), or pep (trusted PEP).",
+        help="AuthZEN/planner principal binding: auto or bound (body principal must equal the "
+             "authenticated identity; anonymous assertion is refused), or pep "
+             "(explicit trusted-PEP compatibility mode).",
     )
     parser.add_argument(
         "--trusted-pep-client",
