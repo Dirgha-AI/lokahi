@@ -64,8 +64,10 @@ def secret_fingerprint(value: str) -> str:
 
 
 def _validate_name(name: Any) -> str:
-    if not isinstance(name, str) or not name or not _ALLOWED_NAME.match(name):
+    if not isinstance(name, str) or not name or not _ALLOWED_NAME.fullmatch(name):
         raise CredentialError("credential name is invalid", "credential_name_invalid")
+    if name.startswith("-") or any(part.startswith("-") for part in name.split("/")):
+        raise CredentialError("credential name may not start with '-'", "credential_name_invalid")
     if ".." in name.split("/"):
         raise CredentialError("credential name may not contain '..'", "credential_name_invalid")
     return name
@@ -197,6 +199,15 @@ class CommandCredentialBackend(_Backend):
         return value
 
 
+class _NoRedirectHandler(urllib.request.HTTPRedirectHandler):
+    def redirect_request(self, req, fp, code, msg, headers, newurl):  # noqa: D401
+        return None
+
+
+def _is_loopback(host: Optional[str]) -> bool:
+    return host in ("localhost", "127.0.0.1", "::1")
+
+
 class VaultCredentialBackend(_Backend):
     """HashiCorp Vault KV v2 read; the token is read from a file, never env."""
 
@@ -211,19 +222,43 @@ class VaultCredentialBackend(_Backend):
         timeout_s: float = 5.0,
         opener: Optional[Callable[..., Any]] = None,
     ) -> None:
-        if not isinstance(address, str) or not address.startswith(("http://", "https://")):
+        if not isinstance(address, str):
+            raise CredentialError("vault address must be a URL string", "backend_invalid")
+        parsed = urllib.parse.urlparse(address)
+        if parsed.scheme not in ("http", "https") or not parsed.netloc:
             raise CredentialError("vault address must be an http(s) URL", "backend_invalid")
+        if parsed.scheme != "https" and not _is_loopback(parsed.hostname):
+            raise CredentialError(
+                "vault address must use https (http is only allowed for loopback)",
+                "backend_insecure_address",
+            )
+        if parsed.username or parsed.password:
+            raise CredentialError(
+                "vault address must not embed credentials", "backend_invalid",
+            )
         self.address = address.rstrip("/")
         self.token_file = token_file
         self.mount = mount.strip("/")
         self.timeout_s = timeout_s
-        self._opener = opener or urllib.request.urlopen
+        if opener is not None:
+            self._opener = opener
+        else:
+            self._opener = urllib.request.build_opener(_NoRedirectHandler()).open
 
     def _token(self) -> str:
         try:
-            return open(self.token_file, "r", encoding="utf-8").read().strip()
+            st = os.stat(self.token_file)
+            raw = open(self.token_file, "r", encoding="utf-8").read()
         except OSError as exc:
             raise CredentialError("vault token file unreadable", "backend_unavailable") from exc
+        if not stat.S_ISREG(st.st_mode):
+            raise CredentialError("vault token path must be a regular file", "token_file_invalid")
+        if os.name == "posix" and st.st_mode & (stat.S_IRWXG | stat.S_IRWXO):
+            raise CredentialError(
+                "vault token file must not be readable by group or others (chmod 600)",
+                "token_file_permissions",
+            )
+        return raw.strip()
 
     def resolve(self, name: str) -> str:
         token = self._token()
@@ -233,7 +268,12 @@ class VaultCredentialBackend(_Backend):
         request = urllib.request.Request(url, headers={"X-Vault-Token": token})
         try:
             with self._opener(request, timeout=self.timeout_s) as response:
-                payload = json.loads(response.read().decode("utf-8"))
+                raw = response.read(_MAX_SECRET_BYTES + 1)
+            if len(raw) > _MAX_SECRET_BYTES:
+                raise CredentialError("vault response is too large", "backend_invalid")
+            payload = json.loads(raw.decode("utf-8"))
+        except CredentialError:
+            raise
         except urllib.error.HTTPError as exc:
             status = getattr(exc, "code", 0)
             raise CredentialError(
@@ -274,8 +314,16 @@ class CredentialBroker:
         """
         records: list[dict[str, str]] = []
 
-        def walk(node: Any) -> Any:
-            if _is_reference(node):
+        def check_embedded(node: Any) -> Any:
+            if isinstance(node, str) and CREDENTIAL_REF_PREFIX in node:
+                raise CredentialError(
+                    "a credential reference must be the whole argument value",
+                    "credential_ref_embedded",
+                )
+            return node
+
+        def walk(node: Any, *, allow_ref: bool = True) -> Any:
+            if allow_ref and _is_reference(node):
                 name = _reference_name(node)
                 secret = self.backend.resolve(name)
                 records.append({
@@ -285,9 +333,17 @@ class CredentialBroker:
                 })
                 return secret
             if isinstance(node, Mapping):
-                return {key: walk(value) for key, value in node.items()}
-            if isinstance(node, list):
-                return [walk(value) for value in node]
+                out = {}
+                for key, value in node.items():
+                    if isinstance(key, str) and CREDENTIAL_REF_PREFIX in key:
+                        raise CredentialError(
+                            "a credential reference may not be a mapping key",
+                            "credential_ref_embedded",
+                        )
+                    out[key] = walk(value)
+                return out
+            if isinstance(node, (list, tuple)):
+                return type(node)(walk(value) for value in node)
             if isinstance(node, str) and CREDENTIAL_REF_PREFIX in node:
                 raise CredentialError(
                     "a credential reference must be the whole argument value",

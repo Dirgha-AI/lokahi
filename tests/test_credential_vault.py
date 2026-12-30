@@ -53,6 +53,24 @@ class TestStaticAndRedaction(unittest.TestCase):
             broker.inject({"url": "https://x/?token=cred://k"})
         self.assertEqual(ctx.exception.code, "credential_ref_embedded")
 
+    def test_leading_hyphen_names_are_refused(self):
+        broker = vault.CredentialBroker(vault.StaticCredentialBackend({"--option": SECRET}))
+        with self.assertRaises(vault.CredentialError) as ctx:
+            broker.inject({"arg": "cred://--option"})
+        self.assertEqual(ctx.exception.code, "credential_name_invalid")
+        backend = vault.CommandCredentialBackend(["echo"])
+        with self.assertRaises(vault.CredentialError):
+            backend.resolve("--option")
+
+    def test_inject_traverses_tuples_and_refuses_credential_keys(self):
+        broker = vault.CredentialBroker(vault.StaticCredentialBackend({"k": SECRET}))
+        resolved, records = broker.inject({"pair": ("cred://k", 2)})
+        self.assertEqual(resolved["pair"], (SECRET, 2))
+        self.assertEqual(len(records), 1)
+        with self.assertRaises(vault.CredentialError) as ctx:
+            broker.inject({"cred://k": "value"})
+        self.assertEqual(ctx.exception.code, "credential_ref_embedded")
+
     def test_credential_references_lists_every_reference(self):
         self.assertEqual(
             sorted(vault.credential_references({"a": "cred://one", "b": ["cred://two", 1]})),
@@ -134,6 +152,7 @@ class TestVaultBackend(unittest.TestCase):
         self.token_file = os.path.join(self.tmp.name, "token")
         with open(self.token_file, "w", encoding="utf-8") as handle:
             handle.write("vault-token-not-a-secret")
+        os.chmod(self.token_file, 0o600)
         _VaultHandler.seen_token = None
         self.server = HTTPServer(("127.0.0.1", 0), _VaultHandler)
         threading.Thread(target=self.server.serve_forever, daemon=True).start()
@@ -159,13 +178,53 @@ class TestVaultBackend(unittest.TestCase):
         self.assertEqual(ctx.exception.code, "credential_not_found")
 
     def test_vault_token_comes_from_file_only(self):
+        original = os.environ.get("VAULT_TOKEN")
         os.environ["VAULT_TOKEN"] = "env-token-must-not-be-used"
         try:
             backend = vault.VaultCredentialBackend(self.address, self.token_file)
             backend.resolve("api-key")
             self.assertEqual(_VaultHandler.seen_token, "vault-token-not-a-secret")
         finally:
-            os.environ.pop("VAULT_TOKEN", None)
+            if original is None:
+                os.environ.pop("VAULT_TOKEN", None)
+            else:
+                os.environ["VAULT_TOKEN"] = original
+
+    def test_vault_requires_https_except_loopback_and_refuses_redirects(self):
+        with self.assertRaises(vault.CredentialError) as ctx:
+            vault.VaultCredentialBackend("http://vault.example.com:8200", self.token_file)
+        self.assertEqual(ctx.exception.code, "backend_insecure_address")
+        with self.assertRaises(vault.CredentialError) as ctx:
+            vault.VaultCredentialBackend("https://user:pw@vault.example.com", self.token_file)
+        self.assertEqual(ctx.exception.code, "backend_invalid")
+        # https address is accepted
+        vault.VaultCredentialBackend("https://vault.example.com:8200", self.token_file)
+        # redirect response is not followed
+        class _RedirectHandler(BaseHTTPRequestHandler):
+            def log_message(self, fmt, *args):
+                pass
+            def do_GET(self):  # noqa: N802
+                self.send_response(302)
+                self.send_header("Location", "http://127.0.0.1:1/steal")
+                self.end_headers()
+        server = HTTPServer(("127.0.0.1", 0), _RedirectHandler)
+        threading.Thread(target=server.serve_forever, daemon=True).start()
+        try:
+            backend = vault.VaultCredentialBackend(
+                f"http://127.0.0.1:{server.server_address[1]}", self.token_file,
+            )
+            with self.assertRaises(vault.CredentialError):
+                backend.resolve("api-key")
+        finally:
+            server.shutdown()
+            server.server_close()
+
+    def test_vault_token_file_must_be_owner_only(self):
+        os.chmod(self.token_file, 0o644)
+        backend = vault.VaultCredentialBackend(self.address, self.token_file)
+        with self.assertRaises(vault.CredentialError) as ctx:
+            backend.resolve("api-key")
+        self.assertEqual(ctx.exception.code, "token_file_permissions")
 
 
 if __name__ == "__main__":
