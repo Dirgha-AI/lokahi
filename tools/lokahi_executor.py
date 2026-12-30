@@ -901,6 +901,13 @@ class SubprocessToolExecutor(ToolExecutor):
                 reason=f"timeout:{name}",
                 duration_seconds=time.perf_counter() - started,
             )
+        except subprocess.SubprocessError as exc:
+            reason = "seccomp_install_failed" if preexec_fn is not None else "subprocess_error"
+            return ExecutionResult.refused(
+                name, backend, f"{reason}:{name}:{type(exc).__name__}",
+                capability=CAPABILITY_COMMAND, sandboxed=sandboxed,
+                duration_seconds=time.perf_counter() - started,
+            )
         except OSError as exc:
             return ExecutionResult.refused(
                 name, backend, f"command_not_runnable:{name}:{type(exc).__name__}:{exc}",

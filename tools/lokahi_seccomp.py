@@ -27,6 +27,7 @@ __all__ = [
     "SeccompError",
     "DEFAULT_DENY",
     "supported",
+    "available",
     "syscall_number",
     "build_filter",
     "apply_filter",
@@ -45,6 +46,7 @@ BPF_W = 0x00
 BPF_ABS = 0x20
 BPF_JMP = 0x05
 BPF_JEQ = 0x10
+BPF_JGE = 0x30
 BPF_RET = 0x06
 BPF_K = 0x00
 SECCOMP_RET_ALLOW = 0x7FFF0000
@@ -147,8 +149,14 @@ def build_filter(denied: Iterable[str] = DEFAULT_DENY, *, machine: Optional[str]
         # load syscall nr (offset 0)
         _ins(BPF_LD | BPF_W | BPF_ABS, k=0),
     ]
+    if arch == "x86_64":
+        # The x32 ABI sets bit 30 on the syscall number; deny it so x32
+        # numbers cannot fall past the denylist to ALLOW.
+        insns.append(_ins(BPF_JMP | BPF_JGE | BPF_K, jt=0, jf=1, k=0x40000000))
+        insns.append(_ins(BPF_RET | BPF_K, k=SECCOMP_RET_ERRNO | EPERM))
     for nr in numbers:
-        # if equal, skip the next (allow) jump... layout: jeq nr jt=0 jf=1 ; ret ERRNO; ret ALLOW
+        # if nr == k, fall through (jt=0) to the EPERM return; otherwise skip
+        # it (jf=1) to the next check.
         insns.append(_ins(BPF_JMP | BPF_JEQ | BPF_K, jt=0, jf=1, k=nr))
         insns.append(_ins(BPF_RET | BPF_K, k=SECCOMP_RET_ERRNO | EPERM))
     insns.append(_ins(BPF_RET | BPF_K, k=SECCOMP_RET_ALLOW))
