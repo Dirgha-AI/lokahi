@@ -11,29 +11,43 @@ Run: python -m pytest tests/test_vla_installed_27dof.py -q
 """
 import os
 import sys
+import sysconfig
 
 import pytest
 
 ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), ".."))
 TOOLS = os.path.join(ROOT, "tools")
+STRICT_ENV = "LOKAHI_VLA_INSTALLED_STRICT"
+
+
+def _unavailable(reason):
+    if os.environ.get(STRICT_ENV) == "1":
+        raise AssertionError(f"installed VLA test cannot run: {reason}")
+    pytest.skip(reason, allow_module_level=True)
+
 
 try:
-    import lokahi  # noqa: F401
+    import lokahi
     from lokahi.vla.adapters.dex_arm_01 import (
         ACT_CHUNK_HORIZON,
         DOF,
         JOINT_LIMITS_RAD,
+        MAX_DELTA_RAD,
         DexArmActBoundary,
         dex_arm_01_manifest,
     )
     from lokahi.vla.wasm_gate import default_vla_check, default_wasm_path
 except (ImportError, ModuleNotFoundError) as exc:  # pragma: no cover - environment dependent
-    pytest.skip(f"lokahi is not installed in this interpreter: {exc}", allow_module_level=True)
+    _unavailable(f"lokahi is not installed in this interpreter: {exc}")
 
-INSTALLED_PATH = os.path.realpath(lokahi.__file__)
-if INSTALLED_PATH.startswith(os.path.realpath(TOOLS) + os.sep):
-    pytest.skip("lokahi resolves to the source checkout, not an installed distribution",
-                allow_module_level=True)
+INSTALLED_PATH = None if getattr(lokahi, "__file__", None) is None else os.path.realpath(lokahi.__file__)
+SITE_PACKAGES = tuple(
+    os.path.realpath(sysconfig.get_paths()[key]) for key in ("purelib", "platlib") if sysconfig.get_paths().get(key)
+)
+if INSTALLED_PATH is None:
+    _unavailable("lokahi has no __file__ (namespace package, not an installed distribution)")
+if not any(INSTALLED_PATH.startswith(root + os.sep) for root in SITE_PACKAGES):
+    _unavailable(f"lokahi resolves to {INSTALLED_PATH}, not a site-packages distribution")
 
 
 def wasm_ready():
@@ -47,11 +61,11 @@ def wasm_ready():
     return True
 
 
-pytestmark = pytest.mark.skipif(not wasm_ready(), reason="wasmtime or the built wasm_preflight module is absent")
+if not wasm_ready():
+    _unavailable("wasmtime or the built wasm_preflight module is absent")
 
 NOW = 2_000_000_000_000_000
 WRENCH = {"force_n": 0.0, "torque_nm": 0.0}
-MAX_DELTA_RAD = 0.21
 
 
 def state():
@@ -68,7 +82,8 @@ def live_boundary(**kwargs):
 
 
 def test_installed_package_location_is_not_the_source_tree():
-    assert INSTALLED_PATH != os.path.realpath(TOOLS)
+    assert not INSTALLED_PATH.startswith(os.path.realpath(TOOLS) + os.sep)
+    assert any(INSTALLED_PATH.startswith(root + os.sep) for root in SITE_PACKAGES)
     assert DOF == 27 and len(JOINT_LIMITS_RAD) == 27 and ACT_CHUNK_HORIZON == 100
 
 

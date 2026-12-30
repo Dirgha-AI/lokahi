@@ -527,6 +527,9 @@ jobs:
     - name: Installed 27-DoF boundary tests (real WASM, not the source tree)
       env:
         LOKAHI_WASM_PREFLIGHT_PATH: ${{ github.workspace }}/tools/wasm_preflight/target/wasm32-unknown-unknown/release/lokahi_wasm_preflight.wasm
+        # A skip exits 0; this job exists to run the tests, so a missing
+        # installed package or WASM module is a failure, not a skip.
+        LOKAHI_VLA_INSTALLED_STRICT: "1"
       run: python -m pytest tests/test_vla_installed_27dof.py -q
 
   hardening:
