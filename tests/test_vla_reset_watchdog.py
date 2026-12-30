@@ -207,6 +207,8 @@ class TestExternalWatchdog(unittest.TestCase):
         self.assertEqual(gate.state, E_STOP)
         gate.human_reset("operator:salik", 1)
         now_clock[0] = 400 * 1_000_000
+        self.assertFalse(watchdog.check_once())
+        now_clock[0] = 600 * 1_000_000
         self.assertTrue(watchdog.check_once())
         self.assertEqual(watchdog.status()["trips"], 2)
 
