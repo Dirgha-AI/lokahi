@@ -61,10 +61,14 @@ Open entries are the honest boundary of the safety claim in the README.
 ### L-03 The gate decides on tool requests; it is not OS sandboxing
 
 - **Raised:** 2026-12-04 (moved from README "Current limits" item 3)
-- **Status:** open
+- **Status:** open (partially mitigated: executor containment, 2026-12-30)
 - **Evidence:** Lokahi returns a decision and can proxy stdio or Streamable HTTP
-  MCP traffic with tool-schema pinning. It does not replace OS-level sandboxing
-  and does not inspect arbitrary downstream side effects.
+  MCP traffic with tool-schema pinning; it does not replace OS-level sandboxing
+  and does not inspect arbitrary downstream side effects. The tool executor's
+  command backend wraps sandboxed calls in bubblewrap/nsjail (and refuses when
+  neither is present), and its trusted unsandboxed path additionally installs a
+  seccomp-BPF denylist filter (`tools/lokahi_seccomp.py`) on Linux x86_64 and
+  aarch64; full OS/container isolation of the gateway remains the operator's.
 
 ### L-04 Remote auth scope
 
