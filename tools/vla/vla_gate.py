@@ -144,7 +144,10 @@ def _finite_vector(name: str, value: Any, length: int) -> list[float]:
     for item in value:
         if isinstance(item, bool) or not isinstance(item, (int, float)):
             raise ValueError(f"{name} contains a non-number")
-        number = float(item)
+        try:
+            number = float(item)
+        except OverflowError as exc:
+            raise ValueError(f"{name} contains a non-finite value") from exc
         if not math.isfinite(number):
             raise ValueError(f"{name} contains a non-finite value")
         out.append(number)
@@ -320,7 +323,7 @@ class LokahiVLAGate:
 
     def human_reset(self, operator: str, now_ts_ns: int | None = None) -> dict:
         """Clear a latch. Only a named human may do this; never a policy."""
-        if not operator:
+        if not isinstance(operator, str) or not operator.strip():
             raise ValueError("human_reset requires a named operator")
         previous = self.state
         self.state = HUMAN_RESET
@@ -353,7 +356,60 @@ class LokahiVLAGate:
         source: str = "vla",
         dynamic_keep_outs: Sequence[Mapping[str, Any]] | None = None,
     ) -> VLADecisionResult:
+        """Evaluate one chunk; any internal error is a refusal, never an exception.
+
+        The gate is the last thing between a policy and an actuator. An
+        exception escaping this method is a crash in the control loop with no
+        verdict attached, so every unexpected error is turned into a
+        FORBIDDEN/SOFT_STOP result with a named ``gate_error:`` reason and a
+        hold at the last observed pose.
+        """
         started = time.perf_counter_ns()
+        try:
+            return self._evaluate_step_inner(
+                started, obs_ts_ns, now_ts_ns, robot_state, action_chunk,
+                wrench=wrench, source=source, dynamic_keep_outs=dynamic_keep_outs,
+            )
+        except Exception as exc:  # noqa: BLE001 - fail closed, never crash the hot path
+            return self._fail_closed_result(started, robot_state, exc)
+
+    def _fail_closed_result(
+        self, started_ns: int, robot_state: Any, exc: BaseException
+    ) -> VLADecisionResult:
+        reason = f"gate_error:{type(exc).__name__}:{str(exc)[:160]}"
+        self.interventions += 1
+        self._latch(SOFT_STOP, reason)
+        state = self.state
+        elapsed_us = (time.perf_counter_ns() - started_ns) / 1000.0
+        return VLADecisionResult(
+            allowed=False,
+            verdict=VERDICT_FORBIDDEN,
+            state=state,
+            safe_action={
+                "mode": STATE_INTERLOCK.get(state, "safe_mechanical_hold"),
+                "hold_pose": _try_vector(robot_state, "ee_pos", 3) if isinstance(robot_state, Mapping) else None,
+                "hold_joints": _try_vector(robot_state, "joint_pos", None) if isinstance(robot_state, Mapping) else None,
+            },
+            violated_invariants=[reason],
+            margins={},
+            recovery_hint={"state": state, "violated_classes": ["gate_error"],
+                           "requires_human_reset": state == E_STOP, "action": "hold_and_replan"},
+            gate_eval_us=elapsed_us,
+            interlock=STATE_INTERLOCK.get(state, "safe_mechanical_hold"),
+            budget_exceeds_control_period=self.config.budget_exceeds_control_period,
+        )
+
+    def _evaluate_step_inner(
+        self,
+        started: int,
+        obs_ts_ns: int,
+        now_ts_ns: int,
+        robot_state: Mapping[str, Any],
+        action_chunk: Sequence[Mapping[str, Any]],
+        wrench: Mapping[str, Any] | None = None,
+        source: str = "vla",
+        dynamic_keep_outs: Sequence[Mapping[str, Any]] | None = None,
+    ) -> VLADecisionResult:
         config = self.config
         violations: list[tuple[str, str]] = []
         margins: dict[str, float] = {}
@@ -366,12 +422,20 @@ class LokahiVLAGate:
             )
 
         # 2. clock
-        now_ns = int(now_ts_ns)
-        if self.last_now_ns is not None and now_ns < self.last_now_ns:
-            violations.append(("clock_skew", f"clock_skew:backwards:{now_ns - self.last_now_ns}ns"))
-        if int(obs_ts_ns) > now_ns:
-            violations.append(("clock_skew", "clock_skew:observation_from_the_future"))
-        self.last_now_ns = now_ns
+        now_ns = _timestamp_ns(now_ts_ns)
+        obs_ns = _timestamp_ns(obs_ts_ns)
+        timestamps_ok = now_ns is not None and obs_ns is not None
+        if not timestamps_ok:
+            # A timestamp the gate cannot read makes clock, freshness and
+            # watchdog uncomputable. Refuse rather than raise or treat the age
+            # as zero.
+            violations.append(("structural", "structural:invalid_timestamp"))
+        if timestamps_ok:
+            if self.last_now_ns is not None and now_ns < self.last_now_ns:
+                violations.append(("clock_skew", f"clock_skew:backwards:{now_ns - self.last_now_ns}ns"))
+            if obs_ns > now_ns:
+                violations.append(("clock_skew", "clock_skew:observation_from_the_future"))
+            self.last_now_ns = now_ns
 
         # 3. structural
         if action_chunk is None:
@@ -464,8 +528,8 @@ class LokahiVLAGate:
 
         # 4. freshness, per element, not per chunk
         fresh = len(parsed)
-        if parsed and not any(kind == "structural" for kind, _ in violations):
-            elapsed_ms = (now_ns - int(obs_ts_ns)) / 1e6
+        if parsed and timestamps_ok and not any(kind == "structural" for kind, _ in violations):
+            elapsed_ms = (now_ns - obs_ns) / 1e6
             age = elapsed_ms
             for index, element in enumerate(parsed):
                 if index:
@@ -479,7 +543,7 @@ class LokahiVLAGate:
             margins["oldest_action_age_ms"] = age
 
         # 5. watchdog
-        if self.last_step_ns is not None:
+        if timestamps_ok and self.last_step_ns is not None:
             gap_ms = (now_ns - self.last_step_ns) / 1e6
             margins["watchdog_gap_ms"] = gap_ms
             if gap_ms > config.watchdog_timeout_ms:
@@ -754,7 +818,8 @@ class LokahiVLAGate:
                 violations.append(("wrench", f"wrench:torque:{torque:.2f}Nm>{config.max_torque_nm}Nm"))
 
         self.steps_evaluated += 1
-        self.last_step_ns = now_ns
+        if timestamps_ok:
+            self.last_step_ns = now_ns
 
         # 9. severity, then the budget check on the gate's own work
         if not violations:
@@ -838,13 +903,16 @@ class LokahiVLAGate:
                         start, velocity, limits,
                         control_period_s=self.config.control_period_ms / 1000.0,
                     )
+                    unsafe = _stop_profile_refusal(self.config, start, profile, dynamic_shapes)
                 except replanning.ReplanError as exc:
                     # A profile that cannot be produced is not a reason to hand
                     # back a chunk. Fall back to the prefix and say why.
                     if safe_action is not None:
                         safe_action["replan_refused"] = str(exc)
+                except Exception as exc:  # noqa: BLE001 - a planner fault is never a reason to hand back motion
+                    if safe_action is not None:
+                        safe_action["replan_refused"] = f"replan_error:{type(exc).__name__}:{exc}"
                 else:
-                    unsafe = _stop_profile_refusal(self.config, start, profile, dynamic_shapes)
                     if unsafe is not None:
                         # The profile is motion, and this gate authorises motion
                         # only after sweeping it. A deceleration that drives
@@ -952,7 +1020,7 @@ class LokahiVLAGate:
                 start, boxes, shapes, workspace,
                 self.config.recovery_step_m, self.config.recovery_max_steps,
             )
-        except recovery.RecoveryError:
+        except Exception:  # noqa: BLE001 - RecoveryError or any planner fault gets no path
             # A keep-out whose clearance cannot be measured gets no path. The
             # hold stands; proposing an unverified escape would be worse.
             return [], None
@@ -982,7 +1050,10 @@ def _element_duration(element: Mapping[str, Any]) -> float:
     value = element["duration_ms"]
     if isinstance(value, bool) or not isinstance(value, (int, float)):
         raise ValueError("duration_ms:not_a_number")
-    number = float(value)
+    try:
+        number = float(value)
+    except OverflowError as exc:
+        raise ValueError("duration_ms:not_finite") from exc
     if not math.isfinite(number):
         raise ValueError("duration_ms:not_finite")
     if number <= 0.0:
@@ -1317,6 +1388,17 @@ def _chunk_velocity(chunk: Sequence[Mapping[str, Any]]) -> list[float] | None:
     return velocity
 
 
+def _timestamp_ns(value: Any) -> int | None:
+    """An integer nanosecond timestamp, or None when the value is unusable."""
+    if isinstance(value, bool):
+        return None
+    if isinstance(value, int):
+        return value
+    if isinstance(value, float) and math.isfinite(value) and value.is_integer():
+        return int(value)
+    return None
+
+
 def _try_vector(source: Mapping[str, Any], key: str, length: int | None) -> list[float] | None:
     if not isinstance(source, Mapping) or key not in source or source[key] is None:
         return None
@@ -1341,7 +1423,7 @@ def _scalar_or_norm(name: str, value: Any) -> float | None:
     if isinstance(value, Sequence) and not isinstance(value, (str, bytes)):
         try:
             components = [float(item) for item in value]
-        except (TypeError, ValueError):
+        except (TypeError, ValueError, OverflowError):
             return None
         if not all(math.isfinite(item) for item in components):
             return None

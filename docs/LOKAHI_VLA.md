@@ -356,3 +356,26 @@ if result["verdict"] != "COMPLIANT":
   Joint velocities default to zero when the caller does not pass
   `joint_velocities_deg_s`. `tests/test_vla_dex_arm_01.py` covers the boundary,
   the Rule 14 refusals and the hold profile.
+
+## Fail-closed completeness
+
+Every gate path refuses on error; none raises out of the hot path or reports an
+allow when it could not decide.
+
+- **`LokahiVLAGate.evaluate_step`** — an unreadable timestamp is
+  `structural:invalid_timestamp`; any unexpected internal error returns
+  `FORBIDDEN`/`SOFT_STOP` with `gate_error:<type>:<detail>` and a hold, never
+  softening an `E_STOP` latch. A replanning fault drops the stop profile for the
+  clamped prefix (`replan_refused`); an escape-planner fault returns no path.
+- **`DexArmActBoundary.evaluate`** — malformed or huge-integer chunk, state,
+  velocity, timestamp or control-period inputs are `FORBIDDEN` with `input:*`
+  reasons and a zero-velocity safe hold; a raising or malformed WASM checker is
+  `wasm:wasm_error:*`/`wasm:wasm_invalid_result:*`; a gate fault is
+  `gate_error:*`; an unreadable approval is `rule14:approval_invalid:*`. The
+  constructor refuses non-finite/non-positive budgets, periods and acceleration
+  bounds and a non-positive steward timeout.
+- **`tools/vla/wasm_gate.py`** — a corrupt or missing module is `UNAVAILABLE`
+  (`wasm_unavailable`); a Wasmtime trap is `REFUSE` (`vla:wasm_error:*`);
+  unreadable or out-of-contract result buffers are `REFUSE` with a `vla:*`
+  reason; a non-finite `max_gate_eval_us` is `REFUSE` (`vla:budget_invalid`).
+  Pinned in `tests/test_vla_fail_closed_completeness.py`.
