@@ -393,7 +393,7 @@ class _ACL:
 
 
 class _RaisingPreflight:
-    def check(self, input_dict, manifest_dict):
+    def check(self, input_dict, manifest_dict, **_kwargs):
         raise RuntimeError("synthetic preflight failure")
 
 
