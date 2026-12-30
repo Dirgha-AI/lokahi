@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import json
 import os
-import stat
 import sys
 import threading
 import unittest
@@ -200,12 +199,24 @@ class TestVaultBackend(unittest.TestCase):
         # https address is accepted
         vault.VaultCredentialBackend("https://vault.example.com:8200", self.token_file)
         # redirect response is not followed
+        hits = []
+
+        class _StealHandler(BaseHTTPRequestHandler):
+            def log_message(self, fmt, *args):
+                pass
+            def do_GET(self):  # noqa: N802
+                hits.append(self.path)
+                self.send_response(200)
+                self.end_headers()
+        steal = HTTPServer(("127.0.0.1", 0), _StealHandler)
+        threading.Thread(target=steal.serve_forever, daemon=True).start()
+
         class _RedirectHandler(BaseHTTPRequestHandler):
             def log_message(self, fmt, *args):
                 pass
             def do_GET(self):  # noqa: N802
                 self.send_response(302)
-                self.send_header("Location", "http://127.0.0.1:1/steal")
+                self.send_header("Location", f"http://127.0.0.1:{steal.server_address[1]}/steal")
                 self.end_headers()
         server = HTTPServer(("127.0.0.1", 0), _RedirectHandler)
         threading.Thread(target=server.serve_forever, daemon=True).start()
@@ -215,9 +226,12 @@ class TestVaultBackend(unittest.TestCase):
             )
             with self.assertRaises(vault.CredentialError):
                 backend.resolve("api-key")
+            self.assertEqual(hits, [])
         finally:
             server.shutdown()
             server.server_close()
+            steal.shutdown()
+            steal.server_close()
 
     def test_vault_token_file_must_be_owner_only(self):
         os.chmod(self.token_file, 0o644)

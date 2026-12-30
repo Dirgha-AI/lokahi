@@ -51,6 +51,45 @@ _ALLOWED_NAME = re.compile(r"^[A-Za-z0-9._:/-]+$")
 _MAX_SECRET_BYTES = 1024 * 1024
 
 
+def _read_owner_only_file(path: str, *, label: str, permission_code: str) -> str:
+    """Open one regular owner-only file via a descriptor and bounded read."""
+    if not isinstance(path, str) or not path:
+        raise CredentialError(f"{label} path must be a non-empty string", "backend_invalid")
+    flags = os.O_RDONLY
+    if hasattr(os, "O_NOFOLLOW"):
+        flags |= os.O_NOFOLLOW
+    try:
+        fd = os.open(path, flags)
+    except OSError as exc:
+        raise CredentialError(f"{label} unreadable", "backend_unavailable") from exc
+    try:
+        info = os.fstat(fd)
+        if not stat.S_ISREG(info.st_mode):
+            raise CredentialError(f"{label} must be a regular file", "backend_invalid")
+        if os.name == "posix" and info.st_mode & (stat.S_IRWXG | stat.S_IRWXO):
+            raise CredentialError(
+                f"{label} must not be readable by group or others (chmod 600)",
+                permission_code,
+            )
+        chunks = []
+        remaining = _MAX_SECRET_BYTES + 1
+        while remaining > 0:
+            chunk = os.read(fd, min(65536, remaining))
+            if not chunk:
+                break
+            chunks.append(chunk)
+            remaining -= len(chunk)
+        raw = b"".join(chunks)
+    finally:
+        os.close(fd)
+    if len(raw) > _MAX_SECRET_BYTES:
+        raise CredentialError(f"{label} is too large", "backend_invalid")
+    try:
+        return raw.decode("utf-8")
+    except UnicodeDecodeError as exc:
+        raise CredentialError(f"{label} is not UTF-8", "backend_invalid") from exc
+
+
 class CredentialError(ValueError):
     """A credential reference or backend failed. ``code`` names the reason."""
 
@@ -140,16 +179,10 @@ class FileCredentialBackend(_Backend):
         self.path = path
 
     def resolve(self, name: str) -> str:
-        try:
-            mode = os.stat(self.path).st_mode
-            raw = open(self.path, "r", encoding="utf-8").read()
-        except OSError as exc:
-            raise CredentialError(f"credential file unreadable: {exc}", "backend_unavailable") from exc
-        if os.name == "posix" and mode & (stat.S_IRWXG | stat.S_IRWXO):
-            raise CredentialError(
-                "credential file must not be readable by group or others (chmod 600)",
-                "credential_file_permissions",
-            )
+        name = _validate_name(name)
+        raw = _read_owner_only_file(
+            self.path, label="credential file", permission_code="credential_file_permissions",
+        )
         try:
             document = json.loads(raw)
         except ValueError as exc:
@@ -172,9 +205,10 @@ class CommandCredentialBackend(_Backend):
         self.timeout_s = timeout_s
 
     def resolve(self, name: str) -> str:
+        name = _validate_name(name)
         try:
             proc = subprocess.run(
-                self.argv + [name], capture_output=True, timeout=self.timeout_s, check=False,
+                self.argv + ["--", name], capture_output=True, timeout=self.timeout_s, check=False,
             )
         except (OSError, subprocess.SubprocessError) as exc:
             raise CredentialError(f"credential command failed: {type(exc).__name__}", "backend_unavailable") from exc
@@ -246,21 +280,12 @@ class VaultCredentialBackend(_Backend):
             self._opener = urllib.request.build_opener(_NoRedirectHandler()).open
 
     def _token(self) -> str:
-        try:
-            st = os.stat(self.token_file)
-            raw = open(self.token_file, "r", encoding="utf-8").read()
-        except OSError as exc:
-            raise CredentialError("vault token file unreadable", "backend_unavailable") from exc
-        if not stat.S_ISREG(st.st_mode):
-            raise CredentialError("vault token path must be a regular file", "token_file_invalid")
-        if os.name == "posix" and st.st_mode & (stat.S_IRWXG | stat.S_IRWXO):
-            raise CredentialError(
-                "vault token file must not be readable by group or others (chmod 600)",
-                "token_file_permissions",
-            )
-        return raw.strip()
+        return _read_owner_only_file(
+            self.token_file, label="vault token file", permission_code="token_file_permissions",
+        ).strip()
 
     def resolve(self, name: str) -> str:
+        name = _validate_name(name)
         token = self._token()
         if not token:
             raise CredentialError("vault token is empty", "backend_unavailable")
