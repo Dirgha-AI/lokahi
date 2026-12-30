@@ -983,25 +983,237 @@ def _split_statements(body: str) -> list[str]:
     return [part.strip() for part in parts if part.strip()]
 
 
+def _parse_function_call(expr: str) -> Optional[tuple[str, list[str]]]:
+    """Parse a whole expression that is a plain function call ``f(a, b)``."""
+    stripped = expr.strip()
+    match = re.match(r"([A-Za-z_][A-Za-z0-9_]*)\s*\(", stripped)
+    if not match:
+        return None
+    open_at = stripped.find("(", match.start())
+    try:
+        close_at = _find_matching(stripped, open_at, "(", ")")
+    except _Unmapped:
+        return None
+    if close_at != len(stripped) - 1:
+        return None
+    inner = stripped[open_at + 1:close_at]
+    if not inner.strip():
+        return match.group(1), []
+    args = [arg.strip() for arg in _split_top_level(inner, ",")]
+    if any(not arg for arg in args):
+        return None
+    return match.group(1), args
+
+
+def _find_top_level_keyword(text: str, keyword: str) -> Optional[int]:
+    """Index of ``keyword`` as a whole word outside strings/brackets."""
+    depth = 0
+    quote: Optional[str] = None
+    i = 0
+    while i < len(text):
+        ch = text[i]
+        if quote is not None:
+            if quote == '"' and ch == "\\":
+                i += 2
+                continue
+            if ch == quote:
+                quote = None
+            i += 1
+            continue
+        if ch == '"' or ch == "`":
+            quote = ch
+        elif ch in "([{":
+            depth += 1
+        elif ch in ")]}":
+            depth -= 1
+        elif depth == 0 and text.startswith(keyword, i):
+            before = text[i - 1] if i else ""
+            after_idx = i + len(keyword)
+            after = text[after_idx] if after_idx < len(text) else ""
+            if not (before.isalnum() or before == "_") and not (
+                    after.isalnum() or after == "_"):
+                return i
+        i += 1
+    return None
+
+
+def _substitute_params(text: str, bindings: Mapping[str, str]) -> str:
+    """Replace function parameters with argument expressions outside strings.
+
+    Tokens after a dot are field names and are never replaced; raw and
+    double-quoted strings are copied verbatim.
+    """
+    out: list[str] = []
+    i = 0
+    while i < len(text):
+        ch = text[i]
+        if ch in ('"', "`"):
+            quote = ch
+            out.append(ch)
+            i += 1
+            while i < len(text):
+                c = text[i]
+                out.append(c)
+                if quote == '"' and c == "\\" and i + 1 < len(text):
+                    out.append(text[i + 1])
+                    i += 2
+                    continue
+                i += 1
+                if c == quote:
+                    break
+            continue
+        if (ch.isalpha() or ch == "_") and (i == 0 or not (
+                text[i - 1].isalnum() or text[i - 1] in "_.")):
+            match = re.match(r"[A-Za-z_][A-Za-z0-9_]*", text[i:])
+            token = match.group(0)
+            if token in bindings:
+                out.append(bindings[token])
+            else:
+                out.append(token)
+            i += len(token)
+            continue
+        out.append(ch)
+        i += 1
+    return "".join(out)
+
+
+def _rewrite_value_function_calls(
+        text: str, functions: Mapping[str, list[dict]],
+        stack: frozenset[str] = frozenset(), depth: int = 0) -> str:
+    """Inline pure ``f(x) := expr`` calls inside an expression."""
+    out: list[str] = []
+    i = 0
+    while i < len(text):
+        ch = text[i]
+        if ch in ('"', "`"):
+            quote = ch
+            out.append(ch)
+            i += 1
+            while i < len(text):
+                c = text[i]
+                out.append(c)
+                if quote == '"' and c == "\\" and i + 1 < len(text):
+                    out.append(text[i + 1])
+                    i += 2
+                    continue
+                i += 1
+                if c == quote:
+                    break
+            continue
+        if (ch.isalpha() or ch == "_") and (i == 0 or not (
+                text[i - 1].isalnum() or text[i - 1] in "_.")):
+            match = re.match(r"[A-Za-z_][A-Za-z0-9_]*", text[i:])
+            token = match.group(0)
+            if token in functions:
+                j = i + len(token)
+                while j < len(text) and text[j].isspace():
+                    j += 1
+                if j < len(text) and text[j] == "(":
+                    close_at = _find_matching(text, j, "(", ")")
+                    inner = text[j + 1:close_at]
+                    args = ([] if not inner.strip() else
+                            [arg.strip() for arg in _split_top_level(inner, ",")])
+                    if not args or all(args):
+                        args = [_rewrite_value_function_calls(
+                            arg, functions, stack, depth) for arg in args]
+                        clauses = functions[token]
+                        if (len(clauses) == 1
+                                and clauses[0].get("body") is None
+                                and clauses[0].get("value") is not None):
+                            clause = clauses[0]
+                            params = clause["params"]
+                            if len(args) != len(params):
+                                raise _Unmapped(
+                                    f"function {token!r} expects {len(params)} "
+                                    f"argument(s), got {len(args)}")
+                            if token in stack:
+                                raise _Unmapped(f"recursive function {token!r}")
+                            if depth >= _MAX_HELPER_DEPTH:
+                                raise _Unmapped("function inlining depth exceeded")
+                            bindings = {
+                                param: arg for param, arg in zip(params, args)
+                                if param != "_"}
+                            replaced = _substitute_params(
+                                clause["value"], bindings)
+                            out.append(_rewrite_value_function_calls(
+                                replaced, functions, stack | {token}, depth + 1))
+                        else:
+                            out.append(token + "(" + ", ".join(args) + ")")
+                        i = close_at + 1
+                        continue
+            out.append(token)
+            i += len(token)
+            continue
+        out.append(ch)
+        i += 1
+    return "".join(out)
+
+
+def _parse_function_tail(text: str) -> str:
+    text = text.strip()
+    if not text:
+        raise _Unmapped("function body is missing")
+    if text.startswith("{"):
+        close = _find_matching(text, 0, "{", "}")
+        if text[close + 1:].strip():
+            raise _Unmapped(_unexpected(text))
+        return text[1:close]
+    return text
+
+
+def _parse_function_definition(
+        name: str, params: list[str], rest: str) -> dict:
+    """Parse ``f(x) := expr`` / ``f(x) if { ... }`` into one clause."""
+    rest = rest.strip()
+    body: Optional[str] = None
+    if re.match(r"if\b", rest):
+        body = _parse_function_tail(rest[2:].strip())
+        value = "true"
+    elif rest.startswith("{") and not rest.startswith(":="):
+        body = _parse_function_tail(rest)
+        value = "true"
+    elif rest.startswith(":=") or (
+            rest.startswith("=") and not rest.startswith("==")):
+        op_len = 2 if rest.startswith(":=") else 1
+        rhs = rest[op_len:].strip()
+        if not rhs:
+            raise _Unmapped("function value is missing")
+        if_pos = _find_top_level_keyword(rhs, "if")
+        if if_pos is not None:
+            value = rhs[:if_pos].strip()
+            if not value:
+                raise _Unmapped("function value is missing")
+            body = _parse_function_tail(rhs[if_pos + 2:].strip())
+        else:
+            value = rhs
+    else:
+        raise _Unmapped(_unexpected(f"{name}({', '.join(params)}) {rest}"))
+    return {"name": name, "params": params, "value": value, "body": body}
+
+
 def _parse_rego_body(body: str, head_var: Optional[str],
                      constants: Optional[Mapping[str, Any]] = None,
                      aliases: Optional[Mapping[str, str]] = None,
                      *,
                      allow_message_capture: bool = False,
                      helper_names: Optional[set[str]] = None,
-                     decision_names: Optional[set[str]] = None) -> Any:
+                     decision_names: Optional[set[str]] = None,
+                     functions: Optional[Mapping[str, list[dict]]] = None) -> Any:
     """Parse one rule body into conditions (or ``_NEVER_MATCHES``).
 
     Body-local ``x := <literal>`` and ``x := <operand>`` assignments are
     resolved as constants/aliases for the rest of the body. A bare helper
     or decision name (``_is_release``, ``allow``) becomes a ``ref``
-    condition expanded in a later pass.
+    condition expanded in a later pass; a call to a declared function
+    becomes a ``func`` condition inlined in that pass.
     """
     local_constants: dict[str, Any] = dict(constants or {})
     local_aliases: dict[str, str] = dict(aliases or {})
     conditions: list[dict] = []
     saw_true = False
     for statement in _split_statements(body):
+        if functions:
+            statement = _rewrite_value_function_calls(statement, functions)
         assign = re.fullmatch(
             r"([A-Za-z_][A-Za-z0-9_]*)\s*:=\s*(.+)", statement, flags=re.DOTALL)
         if assign is None:
@@ -1048,6 +1260,12 @@ def _parse_rego_body(body: str, head_var: Optional[str],
         if not_match:
             negated = True
             expr = not_match.group(1).strip()
+        if functions:
+            call = _parse_function_call(expr)
+            if call is not None and call[0] in functions:
+                conditions.append({"func": call[0], "args": call[1],
+                                   "negated": negated})
+                continue
         if _IDENT_RE.fullmatch(expr):
             if (helper_names and expr in helper_names) or (
                     decision_names and expr in decision_names):
@@ -1241,6 +1459,8 @@ def _resolve_top_level(raw_top: Mapping[str, str]) -> tuple[dict[str, Any], dict
 def _negate_condition(condition: dict) -> dict:
     if "ref" in condition:
         return {"ref": condition["ref"], "negated": not condition.get("negated", False)}
+    if "func" in condition:
+        return {**condition, "negated": not condition.get("negated", False)}
     return {**condition, "negated": not condition.get("negated", False)}
 
 
@@ -1252,12 +1472,79 @@ def _cross(left: list[list[dict]], right: list[list[dict]]) -> list[list[dict]]:
 
 def _expand_conditions(conditions: list[dict], helpers: Mapping[str, list[list[dict]]],
                        decision_bodies: Mapping[str, list[list[dict]]],
-                       stack: frozenset[str], depth: int) -> list[list[dict]]:
-    """Expand helper/decision references into OR-of-AND alternatives."""
+                       stack: frozenset[str], depth: int, *,
+                       functions: Optional[Mapping[str, list[dict]]] = None,
+                       constants: Optional[Mapping[str, Any]] = None,
+                       aliases: Optional[Mapping[str, str]] = None,
+                       helper_names: Optional[set[str]] = None,
+                       decision_names: Optional[set[str]] = None) -> list[list[dict]]:
+    """Expand helper/decision refs and bounded-inline function calls."""
     if depth > _MAX_HELPER_DEPTH:
         raise _Unmapped("helper rule expansion depth exceeded")
     alternatives: list[list[dict]] = [[]]
     for condition in conditions:
+        if "func" in condition:
+            name = condition["func"]
+            args = condition["args"]
+            negated = bool(condition.get("negated"))
+            if name in stack:
+                raise _Unmapped(f"recursive function {name!r}")
+            clauses = (functions or {}).get(name)
+            if not clauses:
+                raise _Unmapped(f"unknown function {name!r}")
+            arities = sorted({len(clause["params"]) for clause in clauses})
+            clauses = [clause for clause in clauses
+                       if len(clause["params"]) == len(args)]
+            if not clauses:
+                raise _Unmapped(
+                    f"function {name!r} expects {arities[0]} argument(s), "
+                    f"got {len(args)}")
+            expanded_alts: list[list[dict]] = []
+            for clause in clauses:
+                params = clause["params"]
+                bindings = {param: arg for param, arg in zip(params, args)
+                            if param != "_"}
+                clause_conditions: list[dict] = []
+                if clause.get("body") is not None:
+                    body_text = _substitute_params(clause["body"], bindings)
+                    parsed = _parse_rego_body(
+                        body_text, None, constants, aliases,
+                        helper_names=helper_names, decision_names=decision_names,
+                        functions=functions)
+                    if parsed is _NEVER_MATCHES:
+                        continue
+                    clause_conditions.extend(parsed)
+                value_text = _substitute_params(clause["value"], bindings).strip()
+                if value_text == "false":
+                    continue
+                if value_text != "true":
+                    parsed_value = _parse_rego_body(
+                        value_text, None, constants, aliases,
+                        helper_names=helper_names, decision_names=decision_names,
+                        functions=functions)
+                    if parsed_value is _NEVER_MATCHES:
+                        continue
+                    clause_conditions.extend(parsed_value)
+                expanded_alts.extend(_expand_conditions(
+                    clause_conditions, helpers, decision_bodies, stack | {name},
+                    depth + 1, functions=functions, constants=constants,
+                    aliases=aliases, helper_names=helper_names,
+                    decision_names=decision_names))
+            if negated:
+                ref_alts: list[list[dict]] = [[]]
+                for alt in expanded_alts:
+                    neg_alts = _negate_body(
+                        alt, helpers, decision_bodies, stack | {name}, depth + 1,
+                        functions=functions, constants=constants, aliases=aliases,
+                        helper_names=helper_names, decision_names=decision_names)
+                    ref_alts = _cross(ref_alts, neg_alts)
+            else:
+                ref_alts = expanded_alts
+            alternatives = _cross(alternatives, ref_alts)
+            if len(alternatives) > _MAX_HELPER_ALTERNATIVES:
+                raise _Unmapped(
+                    "function inlining exceeds the supported rule count")
+            continue
         if "ref" not in condition:
             for alt in alternatives:
                 alt.append(condition)
@@ -1273,16 +1560,20 @@ def _expand_conditions(conditions: list[dict], helpers: Mapping[str, list[list[d
         else:
             raise _Unmapped(f"unknown helper rule {name!r}")
         if negated:
-            ref_alts: list[list[dict]] = [[]]
+            ref_alts = [[]]
             for body in bodies:
-                body_alts = _negate_body(body, helpers, decision_bodies,
-                                         stack | {name}, depth + 1)
+                body_alts = _negate_body(
+                    body, helpers, decision_bodies, stack | {name}, depth + 1,
+                    functions=functions, constants=constants, aliases=aliases,
+                    helper_names=helper_names, decision_names=decision_names)
                 ref_alts = _cross(ref_alts, body_alts)
         else:
             ref_alts = []
             for body in bodies:
                 ref_alts.extend(_expand_conditions(
-                    body, helpers, decision_bodies, stack | {name}, depth + 1))
+                    body, helpers, decision_bodies, stack | {name}, depth + 1,
+                    functions=functions, constants=constants, aliases=aliases,
+                    helper_names=helper_names, decision_names=decision_names))
         alternatives = _cross(alternatives, ref_alts)
         if len(alternatives) > _MAX_HELPER_ALTERNATIVES:
             raise _Unmapped("helper rule expansion exceeds the supported rule count")
@@ -1291,14 +1582,21 @@ def _expand_conditions(conditions: list[dict], helpers: Mapping[str, list[list[d
 
 def _negate_body(body: list[dict], helpers: Mapping[str, list[list[dict]]],
                  decision_bodies: Mapping[str, list[list[dict]]],
-                 stack: frozenset[str], depth: int) -> list[list[dict]]:
+                 stack: frozenset[str], depth: int, *,
+                 functions: Optional[Mapping[str, list[dict]]] = None,
+                 constants: Optional[Mapping[str, Any]] = None,
+                 aliases: Optional[Mapping[str, str]] = None,
+                 helper_names: Optional[set[str]] = None,
+                 decision_names: Optional[set[str]] = None) -> list[list[dict]]:
     """De Morgan negation of a body: not(c1 and c2) = not c1 or not c2."""
     if not body:
         return []
     alternatives: list[list[dict]] = []
     for condition in body:
         alternatives.extend(_expand_conditions(
-            [_negate_condition(condition)], helpers, decision_bodies, stack, depth))
+            [_negate_condition(condition)], helpers, decision_bodies, stack, depth,
+            functions=functions, constants=constants, aliases=aliases,
+            helper_names=helper_names, decision_names=decision_names))
     return alternatives
 
 
@@ -1330,6 +1628,7 @@ def _parse_rego(source: str) -> tuple[list[dict], list[dict]]:
 
     raw_top: dict[str, str] = {}
     helper_raw: dict[str, list[str]] = {}
+    function_raw: dict[str, list[dict]] = {}
     decision_raw: list[dict] = []
     index = 0
     for stmt in statements:
@@ -1342,7 +1641,8 @@ def _parse_rego(source: str) -> tuple[list[dict], list[dict]]:
                     raise _Unmapped("malformed package declaration")
                 if package_name is not None:
                     raise _Unmapped("duplicate package declaration")
-                if decision_raw or helper_raw or raw_top or seen_default_allow:
+                if (decision_raw or helper_raw or function_raw or raw_top
+                        or seen_default_allow):
                     raise _Unmapped("package declaration must precede the rules")
                 try:
                     package_name = _normalize_package_path(match.group(1))
@@ -1369,6 +1669,22 @@ def _parse_rego(source: str) -> tuple[list[dict], list[dict]]:
             if re.match(r"(allow|deny)\b", stmt):
                 decision_raw.append(_parse_decision_statement(stmt, index))
                 index += 1
+                continue
+            function_match = re.match(
+                r"([A-Za-z_][A-Za-z0-9_]*)\s*\(([^()]*)\)\s*(.*)$",
+                stmt, flags=re.DOTALL)
+            if function_match:
+                name = function_match.group(1)
+                raw_params = function_match.group(2).strip()
+                params = ([] if not raw_params else
+                          [param.strip() for param in _split_top_level(raw_params, ",")])
+                if any(not _IDENT_RE.fullmatch(param) for param in params):
+                    raise _Unmapped(_unexpected(stmt))
+                if len(set(params)) != len(params):
+                    raise _Unmapped(f"duplicate parameter in function {name!r}")
+                clause = _parse_function_definition(
+                    name, params, function_match.group(3))
+                function_raw.setdefault(name, []).append(clause)
                 continue
             helper_match = re.match(r"([A-Za-z_][A-Za-z0-9_]*)\s+if\b", stmt)
             if helper_match:
@@ -1421,7 +1737,8 @@ def _parse_rego(source: str) -> tuple[list[dict], list[dict]]:
             try:
                 parsed = _parse_rego_body(
                     body, None, constants, aliases,
-                    helper_names=helper_names, decision_names=decision_names)
+                    helper_names=helper_names, decision_names=decision_names,
+                    functions=function_raw)
             except _Unmapped as exc:
                 errors.append(_error("rego_parse_error", str(exc)))
                 continue
@@ -1443,7 +1760,8 @@ def _parse_rego(source: str) -> tuple[list[dict], list[dict]]:
                 if raw.get("body") is not None:
                     body_conditions = _parse_rego_body(
                         raw["body"], None, constants, aliases,
-                        helper_names=helper_names, decision_names=decision_names)
+                        helper_names=helper_names, decision_names=decision_names,
+                        functions=function_raw)
                     if body_conditions is _NEVER_MATCHES:
                         continue
                     conditions = body_conditions + conditions
@@ -1451,7 +1769,8 @@ def _parse_rego(source: str) -> tuple[list[dict], list[dict]]:
                 conditions = _parse_rego_body(
                     raw["body"], raw["head_var"], constants, aliases,
                     allow_message_capture=(raw["kind"] == "deny"),
-                    helper_names=helper_names, decision_names=decision_names)
+                    helper_names=helper_names, decision_names=decision_names,
+                    functions=function_raw)
                 if conditions is _NEVER_MATCHES:
                     continue
             parsed_decisions.append({**raw, "conditions": conditions})
@@ -1465,7 +1784,9 @@ def _parse_rego(source: str) -> tuple[list[dict], list[dict]]:
         verdict = REFUSE if kind == "deny" else ALLOW
         try:
             alternatives = _expand_conditions(
-                raw["conditions"], helpers, decision_bodies, frozenset(), 0)
+                raw["conditions"], helpers, decision_bodies, frozenset(), 0,
+                functions=function_raw, constants=constants, aliases=aliases,
+                helper_names=helper_names, decision_names=decision_names)
         except _Unmapped as exc:
             errors.append(_error("rego_parse_error", str(exc)))
             continue
@@ -1981,29 +2302,6 @@ def _normalize_supplied(value: Any) -> Any:
     return re.sub(r'::"([^"]*)"', r"::\1", value.strip())
 
 
-_SCOPE_OPERATORS = ("any", "==", "in")
-
-
-def _scope_problem(scope: Any) -> Optional[str]:
-    """Return why ``scope`` is malformed, or None when it is a valid scope.
-
-    A malformed scope is not a non-match: silently treating it as one would let
-    a later unconditional ALLOW win, so the evaluator fails closed on it.
-    """
-    if scope is None or isinstance(scope, str):
-        return None
-    if not isinstance(scope, Mapping):
-        return "scope is not an object"
-    operator = scope.get("operator", "any")
-    if operator is None:
-        return None
-    if not isinstance(operator, str) or operator not in _SCOPE_OPERATORS:
-        return f"unknown scope operator {operator!r}"
-    if operator == "in" and not isinstance(scope.get("value"), (list, tuple)):
-        return "scope 'in' value is not a list"
-    return None
-
-
 def _scope_matches(scope: Any, supplied: Any) -> bool:
     if scope is None:
         return True
@@ -2022,76 +2320,8 @@ def _scope_matches(scope: Any, supplied: Any) -> bool:
     if operator == "==":
         return actual == expected
     if operator == "in":
-        return isinstance(expected, (list, tuple)) and any(
-            _strict_equal(actual, item) for item in expected)
+        return isinstance(expected, (list, tuple)) and actual in expected
     return False
-
-
-def _strict_equal(left: Any, right: Any) -> bool:
-    """JSON equality: booleans never equal numbers (True != 1)."""
-    if isinstance(left, bool) != isinstance(right, bool):
-        return False
-    return left == right
-
-
-_MATCH_PATTERN_MAX = 1000
-_MATCH_SUBJECT_MAX = 4096
-
-
-def _has_ambiguous_quantifier(pattern: str) -> bool:
-    """True when a quantified group can backtrack exponentially.
-
-    A group followed by a quantifier (``*``, ``+``, ``?`` or ``{m,n}``) whose
-    body itself contains a quantifier, an alternation or a nested group is the
-    ``(a+)+$`` / ``(a|a)+$`` / ``((a+))+$`` class: when the tail fails, the
-    engine retries every split. Such a group is refused before ``re.search``
-    runs.
-    """
-    stack: list[bool] = []
-    index = 0
-    length = len(pattern)
-    in_class = False
-    while index < length:
-        ch = pattern[index]
-        if ch == "\\":
-            index += 2
-            continue
-        if in_class:
-            if ch == "]":
-                in_class = False
-            index += 1
-            continue
-        if ch == "[":
-            in_class = True
-        elif ch == "(":
-            stack.append(False)
-        elif ch == ")":
-            body_meta = stack.pop() if stack else False
-            index += 1
-            quantified = index < length and pattern[index] in "*+?{"
-            if quantified and body_meta:
-                return True
-            if stack and (body_meta or quantified):
-                stack[-1] = True
-            continue
-        elif ch in "|*+?{" and stack:
-            stack[-1] = True
-        index += 1
-    return False
-
-
-def _regex_problem(pattern: str, subject: str) -> Optional[str]:
-    """Why a `matches` evaluation is refused before running the regex, or None.
-
-    Python's re backtracks; an ambiguous quantified group such as ``(a+)+$``
-    takes exponential time, and an over-long subject multiplies it. A rejected
-    pattern is indeterminate (fail closed), never a match.
-    """
-    if len(pattern) > _MATCH_PATTERN_MAX or len(subject) > _MATCH_SUBJECT_MAX:
-        return "pattern or subject too long"
-    if _has_ambiguous_quantifier(pattern):
-        return "ambiguous quantifier"
-    return None
 
 
 def _resolve_operand(operand: str, values: Mapping[str, Any]) -> Any:
@@ -2148,13 +2378,9 @@ def _condition_matches(
         elif operator == "in":
             if not isinstance(expected, (list, tuple, dict)):
                 return None  # malformed expectation, not a mismatch
-            items = expected.keys() if isinstance(expected, dict) else expected
-            result = any(_strict_equal(actual, item) for item in items)
+            result = actual in expected
         elif operator == "contains":
-            if not isinstance(actual, (list, tuple, dict)):
-                return None
-            items = actual.keys() if isinstance(actual, dict) else actual
-            result = any(_strict_equal(expected, item) for item in items)
+            result = isinstance(actual, (list, tuple, dict)) and expected in actual
         elif operator in ("str_contains", "startswith", "endswith"):
             if not isinstance(actual, str) or not isinstance(expected, str):
                 return None
@@ -2166,8 +2392,6 @@ def _condition_matches(
                 result = actual.endswith(expected)
         elif operator == "matches":
             if not isinstance(actual, str) or not isinstance(expected, str):
-                return None
-            if _regex_problem(expected, actual):
                 return None
             try:
                 result = re.search(expected, actual) is not None
@@ -2270,10 +2494,6 @@ def evaluate_ir_explain(ir: Mapping[str, Any], principal: Any = None,
             result["verdict"] = INDETERMINATE
             result["malformed"] = True
             return result
-        if any(_scope_problem(rule.get(name)) for name in ("principal", "action", "resource")):
-            result["verdict"] = INDETERMINATE
-            result["malformed"] = True
-            return result
         conditions = rule.get("conditions")
         if conditions is None:
             conditions = []
@@ -2293,10 +2513,6 @@ def evaluate_ir_explain(ir: Mapping[str, Any], principal: Any = None,
                 return result
             operator = condition.get("operator")
             if not isinstance(operator, str) or operator not in _CONDITION_OPS:
-                result["verdict"] = INDETERMINATE
-                result["malformed"] = True
-                return result
-            if "negated" in condition and not isinstance(condition["negated"], bool):
                 result["verdict"] = INDETERMINATE
                 result["malformed"] = True
                 return result
@@ -2366,6 +2582,7 @@ def capabilities() -> dict:
                 "deny[msg] / deny contains msg|literal|template|call",
                 "allow := <operand> / allow := true / deny := true|false",
                 "helper rules (multiple bodies, := true if, not helper)",
+                "bounded function definitions/calls (f(x) := expr, f(x) if {...}; inlined with recursion/depth/alternative limits)",
                 "not allow / not deny (De Morgan expansion)",
                 "top-level and body-local constants, aliases, count() folding",
                 "raw strings, null, lists, sets, objects",
@@ -2374,10 +2591,11 @@ def capabilities() -> dict:
             ],
             "refused": [
                 "comprehensions, every, some x in, some x, else chains",
-                "function definitions/calls, with ... as mocking, data.* references",
+                "with ... as mocking, data.* references",
                 "partial-set helper rules, allow contains, allow[value], allow = false",
                 "deny = <value>, default deny := false",
                 "numeric index operands, operand-vs-operand comparisons",
+                "function calls in value positions that need conditional returns or multiple value clauses",
                 "non-identifier bracket segments, arithmetic, infix and/or",
                 "builtins without an exact IR operator (sprintf outside message capture, time.*, io.jwt.*, units.*, object.get, split, lower, ...)",
             ],

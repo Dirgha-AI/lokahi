@@ -94,6 +94,11 @@ subset into the same rule IR (no new dependency, still fail-closed):
   `deny contains "literal"`, `deny contains $"template"`,
   `deny contains sprintf(...)`, message-only `deny contains msg if { msg := ... }`
   (unconditional deny), `allow if { true }` / `allow if { false }`.
+- **Functions (bounded)**: `f(x) := <expr>` value calls used in conditions
+  or expressions, and `f(x) if { ... }` whole-condition calls (including
+  `not f(...)`, multiple body clauses and helper references inside the body)
+  are inlined with argument substitution. Recursion, arity mismatch, depth 8
+  and 32-alternative overflow refuse fail-closed.
 - **Literals**: raw strings (backticks), `null`, lists, sets, objects; `in`
   works on lists, sets and object keys; `contains` works on lists and object
   keys.
@@ -102,8 +107,9 @@ Still refused (fail-closed, reported as errors; the robot profile discards
 every rule and emits one fail-closed REFUSE rule):
 
 - comprehensions (`[x | ...]`, `{x | ...}`), `every`, `some x in ...`,
-  `some x` declarations, `else` chains, function definitions/calls,
-  `with ... as` mocking, `data.*` references;
+  `some x` declarations, `else` chains, conditional value returns or
+  multiple value clauses in functions, `with ... as` mocking,
+  `data.*` references;
 - partial-set helper rules (`reasons contains msg if ...`), `allow contains`,
   `allow[value]`, `allow = false`, `deny = <value>`, `default deny := false`
   (only `default allow = false` / `:= false` is accepted);

@@ -87,7 +87,7 @@ Ranked by first blocker (primary reason) among refused decision-policy files: ea
 | 2 | rule head that is not allow/deny | 13 | L | helper predicates called from decision rules; needs helper-rule evaluation |
 | 3 | condition outside the comparison subset | 6 | M | conditions outside the comparison subset (every/some/arithmetic/infix and-or); see the feature scan for the split |
 | 4 | default with := (Rego v1 spelling) | 3 | S | defaults for heads other than allow (the := spelling itself is supported) |
-| 5 | function definition or bare call at top level | 2 | L | function definitions need call evaluation or bounded inlining |
+| 5 | function definition or bare call at top level | 2 | L | bounded inlining shipped (`f(params) := expr` / `f(params) if {...}`); remaining hits are calls outside the slice |
 | 6 | function/builtin call as a condition | 2 | M | builtin calls in conditions (startswith/count/sprintf/...); only exact-match builtins can map to IR operators |
 | 7 | unsupported literal (object/set/null/ref value) | 1 | S | object/set/null literal values in comparisons |
 
@@ -121,4 +121,5 @@ Counts that rise are files whose first blocker moved past a newly supported cons
 - A file is *parsed* iff the frontend returns zero errors and at least one rule; anything else is *refused* (in the robot profile the whole file becomes one fail-closed REFUSE rule).
 - Primary reasons use the first error only; the frontend recovers per line, so later errors cascade and are only counted in the any-error column. Resync artifacts (`resync_cascade`) are excluded from both.
 - Feature prevalence is a heuristic regex scan over comment-stripped, string-blanked source; treat counts as evidence for ranking, not as a formal grammar audit.
+- Function definitions are supported via bounded inlining: value calls in expressions (`f(x) := expr`) and whole-condition calls (`f(x) if {...}`) are substituted with the helper depth (8), alternative (32), recursion and arity checks. Calls that need conditional value returns or multiple value clauses remain refused.
 - Refusal of a non-decision module (helpers, functions, formatter fixtures, fragments) is correct behaviour for a fail-closed decision frontend, not a coverage defect.
