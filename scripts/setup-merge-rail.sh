@@ -60,7 +60,7 @@ payload="$(jq -n --argjson contexts "$(printf '%s\n' "${CONTEXTS[@]}" | jq -R . 
   '{required_status_checks: {strict: true, contexts: $contexts}, enforce_admins: false, required_pull_request_reviews: null, restrictions: null, required_linear_history: true, allow_force_pushes: false, allow_deletions: false}')"
 
 current="$(gh api "repos/$REPO/branches/$BASE/protection" 2>/dev/null || true)"
-if [ -z "$current" ]; then
+if [ -z "$current" ] || ! printf '%s' "$current" | jq -e 'type == "object" and has("required_status_checks")' >/dev/null 2>&1; then
   echo "setup-merge-rail: branch protection for $REPO@$BASE is not readable with this token; payload:"
   printf '%s\n' "$payload"
   [ "$CHECK" -eq 1 ] && exit 1
