@@ -54,6 +54,9 @@ def _refusal(reason: str, elapsed_us: float | None = None) -> dict[str, Any]:
 
 def parse_wasm_result(raw: bytes, elapsed_us: float, max_gate_eval_us: float) -> dict[str, Any]:
     """Decode a WASM result buffer; anything unreadable or out of contract refuses."""
+    if (not isinstance(elapsed_us, (int, float)) or isinstance(elapsed_us, bool)
+            or not math.isfinite(float(elapsed_us)) or float(elapsed_us) < 0.0):
+        return _refusal("vla:elapsed_invalid")
     try:
         doc = json.loads(raw.decode("utf-8"))
     except Exception as exc:  # noqa: BLE001 - corrupt bytes must not raise out of the gate

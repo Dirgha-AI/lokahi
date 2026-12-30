@@ -24,6 +24,10 @@ Targets (weights in parentheses):
 | `scitt` (2) | `verify_statement` never raises and never verifies mutated signed content |
 | `verdict_chain` (2) | `verify_chain` never raises and never verifies a mutated chain |
 | `policy_bundle` (2) | `verify_policy_bundle` raises only `PolicyBundleError` and never verifies a mutated signed body |
+| `policy_cedar` (8) | `parse_cedar_to_ir` never raises and is deterministic; in the robot profile any error is the single fail-closed REFUSE rule and no ALLOW rule survives |
+| `policy_rego` (8) | same for `parse_rego_to_ir`; `lint_rego` never raises and returns well-formed `LOK001`-`LOK004` findings |
+| `policy_eval` (8) | `evaluate_ir_explain`/`evaluate_ir` never raise, agree on the verdict, never ALLOW past a matched REFUSE rule, a malformed rule or a non-mapping context |
+| `vla_wasm` (6) | `default_vla_check` never raises and never ALLOWs a chunk outside the documented shape, finite-value, joint-limit, delta-bound and 100-row contract |
 | `gateway` (1) | `intercept` never raises, never allows a tool outside the manifest, never allows non-JSON arguments, and never allows malformed JSON-RPC |
 
 Run from the repository root:
@@ -35,6 +39,13 @@ python conformance/fuzz/v1/fuzzer.py --cases 10000000 --workers 4 --seed 306 --j
 The final campaign run for SANC-306 executed **10,000,000 cases** across 4
 workers in 139.8 s (71,533 cases/s) with **0 findings** after the hardening
 fixes.
+
+The `policy_*` and `vla_wasm` targets added for SANC-528 hold each target to an
+independent contract predicate: the robot profile never keeps an ALLOW rule
+when the frontend reports an error, evaluation is deterministic and refuses
+past a matched REFUSE rule, and the WASM fast path never allows an action
+chunk outside the documented bounds. The `vla_wasm` target reports
+`UNAVAILABLE` (a valid outcome) when Wasmtime or the built module is absent.
 
 ## Rust/WASM campaign — `wasm_fuzzer/`
 

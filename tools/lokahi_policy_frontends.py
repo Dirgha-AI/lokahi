@@ -2045,7 +2045,7 @@ def _condition_matches(
     if actual is _MISSING:
         return None
     operator = condition.get("operator")
-    if operator not in _CONDITION_OPS:
+    if not isinstance(operator, str) or operator not in _CONDITION_OPS:
         return None
     expected = condition.get("value")
     try:
@@ -2116,11 +2116,17 @@ def evaluate_ir_explain(ir: Mapping[str, Any], principal: Any = None,
     "indeterminate", "malformed"}`` where the three lists hold rule ids
     (or ``rule:<index>`` when a rule has no id). ``evaluate_ir`` is a thin
     wrapper over this function, so the verdict semantics are identical.
+    A ``context`` that is not a mapping is a malformed request: the
+    verdict is INDETERMINATE with ``malformed`` set, never an exception.
     """
     result: dict[str, Any] = {
         "verdict": REFUSE, "matched_allow": [], "matched_refuse": [],
         "indeterminate": [], "malformed": False,
     }
+    if context is not None and not isinstance(context, Mapping):
+        result["verdict"] = INDETERMINATE
+        result["malformed"] = True
+        return result
     if not isinstance(ir, Mapping):
         return result
     rules = ir.get("rules")
@@ -2182,7 +2188,8 @@ def evaluate_ir_explain(ir: Mapping[str, Any], principal: Any = None,
                 result["verdict"] = INDETERMINATE
                 result["malformed"] = True
                 return result
-            if condition.get("operator") not in _CONDITION_OPS:
+            operator = condition.get("operator")
+            if not isinstance(operator, str) or operator not in _CONDITION_OPS:
                 result["verdict"] = INDETERMINATE
                 result["malformed"] = True
                 return result
