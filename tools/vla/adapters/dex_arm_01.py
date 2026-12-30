@@ -119,6 +119,8 @@ def dex_arm_01_manifest() -> dict[str, Any]:
 
 
 def _to_float(value: Any) -> float:
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
+        raise ValueError(f"not a finite number: {str(value)[:24]}")
     try:
         return float(value)
     except (TypeError, ValueError, OverflowError) as exc:

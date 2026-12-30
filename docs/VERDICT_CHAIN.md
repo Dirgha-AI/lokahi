@@ -121,6 +121,10 @@ The CLI `verify-chain` verifies either bundle format.
 - A single-call bundle (`lokahi-verdict-chain/1`) anchors one verdict
   (`tree_size: 1`). Multi-verdict epochs use the epoch bundle format above
   (one anchor over N verdicts, up to 1,024 entries).
+- `verify_chain` also accepts a single-entry bundle whose proof is for an
+  ordered epoch (`tree_size: N`), verifying the inclusion proof against the
+  anchor Merkle root; truncation, reorder and deletion fail through
+  inclusion-proof failure. Multi-entry epochs use the epoch format above.
 - Verification requires the verification key for the manifest/receipt/anchor
   signer; without it the report fails with `missing_verification_key`
   rather than passing unchecked signatures.

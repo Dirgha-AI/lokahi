@@ -1091,11 +1091,23 @@ def verify_chain(bundle: Any, key: Any = None) -> ChainReport:
     if not isinstance(proof.get("audit_path"), list):
         report.add("verdict inclusion", False, "verdict:inclusion_invalid",
                    "proof audit_path must be a list")
-    elif proof.get("leaf_index") != 0 or proof.get("tree_size") != 1:
-        report.add("verdict inclusion", False, "verdict:inclusion_invalid",
-                   "single-verdict chain proof must name leaf 0 of a 1-leaf tree")
     else:
-        report.add("verdict inclusion", True, detail="leaf 0 of tree size 1")
+        leaf_index = proof.get("leaf_index", 0)
+        tree_size = proof.get("tree_size", 1)
+        if not isinstance(leaf_index, int) or leaf_index < 0:
+            report.add("verdict inclusion", False, "verdict:inclusion_invalid",
+                       "proof leaf_index must be a non-negative integer")
+        elif not isinstance(tree_size, int) or tree_size < 1:
+            report.add("verdict inclusion", False, "verdict:inclusion_invalid",
+                       "proof tree_size must be a positive integer")
+        elif not verify_inclusion(merkle_leaf_hash(verdict), leaf_index,
+                                  tree_size, proof["audit_path"],
+                                  bundle["anchor"].get("merkle_root", "")):
+            report.add("verdict inclusion", False, "verdict:inclusion_invalid",
+                       "verdict leaf does not reproduce the anchor Merkle root")
+        else:
+            report.add("verdict inclusion", True,
+                       detail=f"leaf {leaf_index} of tree size {tree_size}")
 
     # ---- anchor ---------------------------------------------------------
     anchor = bundle["anchor"]
@@ -1118,16 +1130,19 @@ def verify_chain(bundle: Any, key: Any = None) -> ChainReport:
                    "anchor epoch does not match the verdict epoch")
     else:
         report.add("anchor epoch", True, detail=str(anchor.get("epoch")))
-    if anchor.get("tree_size") != 1 or proof.get("tree_size") != anchor.get("tree_size"):
+    if anchor.get("tree_size") != proof.get("tree_size"):
         report.add("anchor tree size", False, "anchor:tree_size_mismatch",
-                   "single-verdict anchor must commit to tree_size 1")
+                   "anchor tree_size does not match proof tree_size")
     else:
-        report.add("anchor tree size", True, detail="tree_size 1")
+        report.add("anchor tree size", True, detail=f"tree_size {anchor.get('tree_size')}")
+    leaf_index = proof.get("leaf_index", 0)
+    tree_size = proof.get("tree_size", 1)
     inclusion_ok = False
     try:
         inclusion_ok = verify_inclusion(
-            expected_leaf, 0, 1, proof.get("audit_path", []), anchor.get("merkle_root")
-        ) if expected_leaf else False
+            merkle_leaf_hash(verdict), leaf_index, tree_size,
+            proof["audit_path"], anchor.get("merkle_root", "")
+        ) if merkle_leaf_hash(verdict) else False
     except Exception:  # noqa
         inclusion_ok = False
     if not inclusion_ok:
@@ -1135,20 +1150,27 @@ def verify_chain(bundle: Any, key: Any = None) -> ChainReport:
                    "verdict leaf does not reproduce the anchor Merkle root")
     else:
         report.add("anchor merkle root", True, detail=str(anchor.get("merkle_root"))[:12])
-    if anchor.get("head_verdict_hash") != verdict.get("verdict_hash"):
-        report.add("anchor head", False, "anchor:head_mismatch",
-                   "anchor head verdict hash does not match the verdict")
+    if leaf_index == tree_size - 1:
+        if anchor.get("head_verdict_hash") != verdict.get("verdict_hash"):
+            report.add("anchor head", False, "anchor:head_mismatch",
+                       "anchor head verdict hash does not match the verdict")
+        else:
+            report.add("anchor head", True, detail="head verdict bound")
     else:
-        report.add("anchor head", True, detail="head verdict bound")
-    try:
-        expected_verdicts_digest = _jcs_digest([verdict])
-    except Exception:  # noqa
-        expected_verdicts_digest = ""
-    if anchor.get("verdicts_digest") != expected_verdicts_digest:
-        report.add("anchor verdicts digest", False, "anchor:verdicts_digest_mismatch",
-                   "anchor verdicts digest does not match the verdict array")
+        report.add("anchor head", True,
+                   detail=f"non-head leaf {leaf_index} of tree_size {tree_size}")
+    if anchor.get("tree_size") == 1:
+        try:
+            expected_verdicts_digest = _jcs_digest([verdict])
+        except Exception:  # noqa
+            expected_verdicts_digest = ""
+        if anchor.get("verdicts_digest") != expected_verdicts_digest:
+            report.add("anchor verdicts digest", False, "anchor:verdicts_digest_mismatch",
+                       "anchor verdicts digest does not match the verdict array")
+        else:
+            report.add("anchor verdicts digest", True, detail=expected_verdicts_digest[:12])
     else:
-        report.add("anchor verdicts digest", True, detail=expected_verdicts_digest[:12])
+        report.add("anchor verdicts digest", True, detail=f"tree_size {anchor.get('tree_size')} (multi-verdict epoch)")
     if "receipt_chain_head" in anchor and anchor.get("receipt_chain_head") != receipt.get("hash"):
         report.add("anchor receipt head", False, "anchor:receipt_head_mismatch",
                    "anchor receipt chain head does not match the receipt")

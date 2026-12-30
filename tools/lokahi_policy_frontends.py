@@ -1981,6 +1981,29 @@ def _normalize_supplied(value: Any) -> Any:
     return re.sub(r'::"([^"]*)"', r"::\1", value.strip())
 
 
+_SCOPE_OPERATORS = ("any", "==", "in")
+
+
+def _scope_problem(scope: Any) -> Optional[str]:
+    """Return why ``scope`` is malformed, or None when it is a valid scope.
+
+    A malformed scope is not a non-match: silently treating it as one would let
+    a later unconditional ALLOW win, so the evaluator fails closed on it.
+    """
+    if scope is None or isinstance(scope, str):
+        return None
+    if not isinstance(scope, Mapping):
+        return "scope is not an object"
+    operator = scope.get("operator", "any")
+    if operator is None:
+        return None
+    if not isinstance(operator, str) or operator not in _SCOPE_OPERATORS:
+        return f"unknown scope operator {operator!r}"
+    if operator == "in" and not isinstance(scope.get("value"), (list, tuple)):
+        return "scope 'in' value is not a list"
+    return None
+
+
 def _scope_matches(scope: Any, supplied: Any) -> bool:
     if scope is None:
         return True
@@ -1999,8 +2022,76 @@ def _scope_matches(scope: Any, supplied: Any) -> bool:
     if operator == "==":
         return actual == expected
     if operator == "in":
-        return isinstance(expected, (list, tuple)) and actual in expected
+        return isinstance(expected, (list, tuple)) and any(
+            _strict_equal(actual, item) for item in expected)
     return False
+
+
+def _strict_equal(left: Any, right: Any) -> bool:
+    """JSON equality: booleans never equal numbers (True != 1)."""
+    if isinstance(left, bool) != isinstance(right, bool):
+        return False
+    return left == right
+
+
+_MATCH_PATTERN_MAX = 1000
+_MATCH_SUBJECT_MAX = 4096
+
+
+def _has_ambiguous_quantifier(pattern: str) -> bool:
+    """True when a quantified group can backtrack exponentially.
+
+    A group followed by a quantifier (``*``, ``+``, ``?`` or ``{m,n}``) whose
+    body itself contains a quantifier, an alternation or a nested group is the
+    ``(a+)+$`` / ``(a|a)+$`` / ``((a+))+$`` class: when the tail fails, the
+    engine retries every split. Such a group is refused before ``re.search``
+    runs.
+    """
+    stack: list[bool] = []
+    index = 0
+    length = len(pattern)
+    in_class = False
+    while index < length:
+        ch = pattern[index]
+        if ch == "\\":
+            index += 2
+            continue
+        if in_class:
+            if ch == "]":
+                in_class = False
+            index += 1
+            continue
+        if ch == "[":
+            in_class = True
+        elif ch == "(":
+            stack.append(False)
+        elif ch == ")":
+            body_meta = stack.pop() if stack else False
+            index += 1
+            quantified = index < length and pattern[index] in "*+?{"
+            if quantified and body_meta:
+                return True
+            if stack and (body_meta or quantified):
+                stack[-1] = True
+            continue
+        elif ch in "|*+?{" and stack:
+            stack[-1] = True
+        index += 1
+    return False
+
+
+def _regex_problem(pattern: str, subject: str) -> Optional[str]:
+    """Why a `matches` evaluation is refused before running the regex, or None.
+
+    Python's re backtracks; an ambiguous quantified group such as ``(a+)+$``
+    takes exponential time, and an over-long subject multiplies it. A rejected
+    pattern is indeterminate (fail closed), never a match.
+    """
+    if len(pattern) > _MATCH_PATTERN_MAX or len(subject) > _MATCH_SUBJECT_MAX:
+        return "pattern or subject too long"
+    if _has_ambiguous_quantifier(pattern):
+        return "ambiguous quantifier"
+    return None
 
 
 def _resolve_operand(operand: str, values: Mapping[str, Any]) -> Any:
@@ -2057,9 +2148,13 @@ def _condition_matches(
         elif operator == "in":
             if not isinstance(expected, (list, tuple, dict)):
                 return None  # malformed expectation, not a mismatch
-            result = actual in expected
+            items = expected.keys() if isinstance(expected, dict) else expected
+            result = any(_strict_equal(actual, item) for item in items)
         elif operator == "contains":
-            result = isinstance(actual, (list, tuple, dict)) and expected in actual
+            if not isinstance(actual, (list, tuple, dict)):
+                return None
+            items = actual.keys() if isinstance(actual, dict) else actual
+            result = any(_strict_equal(expected, item) for item in items)
         elif operator in ("str_contains", "startswith", "endswith"):
             if not isinstance(actual, str) or not isinstance(expected, str):
                 return None
@@ -2071,6 +2166,8 @@ def _condition_matches(
                 result = actual.endswith(expected)
         elif operator == "matches":
             if not isinstance(actual, str) or not isinstance(expected, str):
+                return None
+            if _regex_problem(expected, actual):
                 return None
             try:
                 result = re.search(expected, actual) is not None
@@ -2173,6 +2270,10 @@ def evaluate_ir_explain(ir: Mapping[str, Any], principal: Any = None,
             result["verdict"] = INDETERMINATE
             result["malformed"] = True
             return result
+        if any(_scope_problem(rule.get(name)) for name in ("principal", "action", "resource")):
+            result["verdict"] = INDETERMINATE
+            result["malformed"] = True
+            return result
         conditions = rule.get("conditions")
         if conditions is None:
             conditions = []
@@ -2192,6 +2293,10 @@ def evaluate_ir_explain(ir: Mapping[str, Any], principal: Any = None,
                 return result
             operator = condition.get("operator")
             if not isinstance(operator, str) or operator not in _CONDITION_OPS:
+                result["verdict"] = INDETERMINATE
+                result["malformed"] = True
+                return result
+            if "negated" in condition and not isinstance(condition["negated"], bool):
                 result["verdict"] = INDETERMINATE
                 result["malformed"] = True
                 return result
