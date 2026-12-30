@@ -25,42 +25,43 @@ pub fn schema_check(tool: &str, arguments: &Value, manifest: &Value) -> CheckRes
         _ => return CheckResult::Refuse(format!("tool_policy_missing_args:{}", tool)),
     };
 
-    if let Value::Object(obj) = arguments {
-        for key in obj.keys() {
-            if !declared_args.contains_key(key) {
-                // Check if it's a forbidden target.
-                let forbidden = manifest.get("forbidden_targets").and_then(|v| v.as_array());
-                if let Some(f) = forbidden {
-                    if f.iter().any(|x| x.as_str() == Some(key)) {
-                        return CheckResult::Refuse(format!("forbidden_target:{}", key));
-                    }
+    let obj = match arguments {
+        Value::Object(obj) => obj,
+        _ => return CheckResult::Refuse("arguments_not_object".to_string()),
+    };
+
+    for key in obj.keys() {
+        if !declared_args.contains_key(key) {
+            // Check if it's a forbidden target.
+            let forbidden = manifest.get("forbidden_targets").and_then(|v| v.as_array());
+            if let Some(f) = forbidden {
+                if f.iter().any(|x| x.as_str() == Some(key)) {
+                    return CheckResult::Refuse(format!("forbidden_target:{}", key));
                 }
-                return CheckResult::Refuse(format!("argument_out_of_policy:{}", key));
             }
+            return CheckResult::Refuse(format!("argument_out_of_policy:{}", key));
         }
     }
 
     // Type-check each declared argument that is present.
-    if let Value::Object(obj) = arguments {
-        for (key, declared_feature) in declared_args {
-            if let Some(actual) = obj.get(key) {
-                match declared_feature {
-                    Value::String(feature_name) => {
-                        // feature_name is the informational feature this arg reveals;
-                        // we just verify the argument value type is sane.
-                        if !is_sane_value(actual) {
-                            return CheckResult::Refuse(format!("argument_type_mismatch:{}:{}", key, feature_name));
-                        }
+    for (key, declared_feature) in declared_args {
+        if let Some(actual) = obj.get(key) {
+            match declared_feature {
+                Value::String(feature_name) => {
+                    // feature_name is the informational feature this arg reveals;
+                    // we just verify the argument value type is sane.
+                    if !is_sane_value(actual) {
+                        return CheckResult::Refuse(format!("argument_type_mismatch:{}:{}", key, feature_name));
                     }
-                    Value::Null => {
-                        // null means the argument reveals no declared feature;
-                        // any value type is acceptable but we still sanity-check.
-                        if !is_sane_value(actual) {
-                            return CheckResult::Refuse(format!("argument_type_mismatch:{}:null", key));
-                        }
-                    }
-                    _ => {}
                 }
+                Value::Null => {
+                    // null means the argument reveals no declared feature;
+                    // any value type is acceptable but we still sanity-check.
+                    if !is_sane_value(actual) {
+                        return CheckResult::Refuse(format!("argument_type_mismatch:{}:null", key));
+                    }
+                }
+                _ => {}
             }
         }
     }
@@ -127,6 +128,17 @@ mod tests {
             &manifest_with_tools(),
         );
         assert!(matches!(result, CheckResult::Refuse(r) if r.starts_with("argument_out_of_policy")));
+    }
+
+    #[test]
+    fn non_object_arguments_refused() {
+        for arguments in [json!(null), json!([]), json!("x"), json!(5), json!(true)] {
+            let result = schema_check("read_meter", &arguments, &manifest_with_tools());
+            assert_eq!(
+                result,
+                CheckResult::Refuse("arguments_not_object".to_string())
+            );
+        }
     }
 
     #[test]
