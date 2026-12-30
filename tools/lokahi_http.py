@@ -1435,7 +1435,7 @@ def make_handler(
             if basic_users and header.startswith("Basic "):
                 return self._basic_auth_identity() is not None
             if cert_principals:
-                return self._client_cert_fingerprint() is not None
+                return self._client_cert_fingerprint() in cert_principals
             return False
 
         def _basic_auth_identity(self):
@@ -1527,7 +1527,7 @@ def make_handler(
                     "trusted": token in trusted_pep_token_set,
                 }
                 return identity, None, None, None
-            if basic_users:
+            if basic_users and (header.startswith("Basic ") or not cert_principals):
                 username = self._basic_auth_identity()
                 if username is None:
                     bump("auth_failures")
@@ -2938,8 +2938,14 @@ def build_server(
     tls_configured = bool(tls_certfile or tls_keyfile)
     if bool(tls_certfile) != bool(tls_keyfile):
         raise HttpTransportError("tls_certfile and tls_keyfile must be configured together")
-    if (tls_client_ca or tls_require_client_cert) and not tls_configured:
-        raise HttpTransportError("tls_client_ca requires tls_certfile and tls_keyfile")
+    if (tls_client_ca or tls_require_client_cert or client_cert_principals) and not tls_configured:
+        raise HttpTransportError(
+            "tls_client_ca/client_cert_principals require tls_certfile and tls_keyfile"
+        )
+    if client_cert_principals and not tls_client_ca:
+        raise HttpTransportError(
+            "client_cert_principals requires tls_client_ca so client certificates are verified"
+        )
     if tls_require_client_cert and not tls_client_ca:
         raise HttpTransportError("tls_require_client_cert requires tls_client_ca")
     ssl_context = None
@@ -3069,6 +3075,10 @@ def serve(
         principal_binding=principal_binding,
         basic_auth_users=basic_auth_users,
         client_cert_principals=client_cert_principals,
+        tls_certfile=tls_certfile,
+        tls_keyfile=tls_keyfile,
+        tls_client_ca=tls_client_ca,
+        tls_require_client_cert=tls_require_client_cert,
         trusted_pep_clients=trusted_pep_clients,
         trusted_pep_tokens=trusted_pep_tokens,
         bearer_principals=bearer_principals,

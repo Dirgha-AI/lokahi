@@ -161,12 +161,15 @@ class _CertsMixin:
         ca_cert, ca_key = _cert("Lokahi Test CA", None, ca_name, ca=True)
         server_cert, server_key = _cert("localhost", ca_key, ca_name, ca=False, ip="127.0.0.1")
         client_cert, client_key = _cert("pep-client", ca_key, ca_name, ca=False)
+        untrusted_cert, untrusted_key = _cert("other-client", ca_key, ca_name, ca=False)
         paths = {
             "ca": _write_pem(directory, "ca", ca_cert, ca_key)[0],
             "server_cert": _write_pem(directory, "server", server_cert, server_key)[0],
             "server_key": _write_pem(directory, "server", server_cert, server_key)[1],
             "client_cert": _write_pem(directory, "client", client_cert, client_key)[0],
             "client_key": _write_pem(directory, "client", client_cert, client_key)[1],
+            "untrusted_cert": _write_pem(directory, "untrusted", untrusted_cert, untrusted_key)[0],
+            "untrusted_key": _write_pem(directory, "untrusted", untrusted_cert, untrusted_key)[1],
         }
         paths["client_fingerprint"] = hashlib.sha256(
             client_cert.public_bytes(serialization.Encoding.DER)
@@ -285,6 +288,76 @@ class TestNativeHttpAuth(_CertsMixin, unittest.TestCase):
         url = f"https://127.0.0.1:{self.port}/access/v1/evaluation"
         with self.assertRaises(Exception):
             _post(url, _payload(), {}, context=ctx)
+
+    def test_untrusted_ca_signed_client_certificate_is_refused(self):
+        self._start(
+            tls_certfile=self.certs["server_cert"],
+            tls_keyfile=self.certs["server_key"],
+            tls_client_ca=self.certs["ca"],
+            tls_require_client_cert=True,
+            client_cert_principals={self.certs["client_fingerprint"]: "agent:pep-client"},
+        )
+        ctx = ssl.create_default_context(cafile=self.certs["ca"])
+        ctx.load_cert_chain(self.certs["untrusted_cert"], self.certs["untrusted_key"])
+        url = f"https://127.0.0.1:{self.port}/access/v1/evaluation"
+        status, body, _ = _post(url, _payload("agent:pep-client"), {}, context=ctx)
+        self.assertEqual(status, 401)
+        self.assertEqual(body.get("reason"), "client_cert_untrusted")
+
+    def test_combined_basic_and_client_cert_accepts_a_cert_only_client(self):
+        self._start(
+            tls_certfile=self.certs["server_cert"],
+            tls_keyfile=self.certs["server_key"],
+            tls_client_ca=self.certs["ca"],
+            tls_require_client_cert=True,
+            basic_auth_users={"alice": "correct-horse"},
+            client_cert_principals={self.certs["client_fingerprint"]: "agent:pep-client"},
+        )
+        ctx = ssl.create_default_context(cafile=self.certs["ca"])
+        ctx.load_cert_chain(self.certs["client_cert"], self.certs["client_key"])
+        url = f"https://127.0.0.1:{self.port}/access/v1/evaluation"
+        status, body, _ = _post(url, _payload("agent:pep-client"), {}, context=ctx)
+        self.assertEqual(status, 200)
+        self.assertTrue(body["decision"])
+        good = base64.b64encode(b"alice:correct-horse").decode()
+        status, body, _ = _post(url, _payload("basic:alice"),
+                                {"Authorization": f"Basic {good}"}, context=ctx)
+        self.assertEqual(status, 200)
+        self.assertTrue(body["decision"])
+
+    def test_client_cert_principals_require_tls_at_construction(self):
+        with self.assertRaises(HttpTransportError):
+            build_server(_gateway(), "127.0.0.1", 0,
+                         client_cert_principals={"00" * 32: "agent:x"})
+        with self.assertRaises(HttpTransportError):
+            build_server(_gateway(), "127.0.0.1", 0,
+                         tls_certfile=self.certs["server_cert"],
+                         tls_keyfile=self.certs["server_key"],
+                         client_cert_principals={"00" * 32: "agent:x"})
+
+    def test_serve_forwards_tls_options_to_build_server(self):
+        from unittest import mock
+        import lokahi_http
+
+        fake_server = mock.MagicMock()
+        fake_server.serve_forever = mock.MagicMock()
+        with mock.patch.object(lokahi_http, "build_server", return_value=fake_server) as patched:
+            lokahi_http.serve(
+                _gateway(), "127.0.0.1", 0,
+                tls_certfile=self.certs["server_cert"],
+                tls_keyfile=self.certs["server_key"],
+                tls_client_ca=self.certs["ca"],
+                tls_require_client_cert=True,
+                basic_auth_users={"alice": "pw"},
+                client_cert_principals={"00" * 32: "agent:x"},
+            )
+        kwargs = patched.call_args.kwargs
+        self.assertEqual(kwargs["tls_certfile"], self.certs["server_cert"])
+        self.assertEqual(kwargs["tls_keyfile"], self.certs["server_key"])
+        self.assertEqual(kwargs["tls_client_ca"], self.certs["ca"])
+        self.assertTrue(kwargs["tls_require_client_cert"])
+        self.assertEqual(kwargs["basic_auth_users"], {"alice": "pw"})
+        self.assertIn("client_cert_principals", kwargs)
 
 
 if __name__ == "__main__":
