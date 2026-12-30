@@ -169,9 +169,10 @@ class TestSpiffeIdParsing(unittest.TestCase):
     def test_rejects_malformed_ids(self):
         for bad in (
             "", "http://example.org/a", "spiffe://", "spiffe:///path",
-            "spiffe://Example.org/a", "spiffe://example.org/a/", "spiffe://example.org//a",
+            "spiffe://Example.org/a", "spiffe://example.org/", "spiffe://example.org/a/",
+            "spiffe://example.org//a", "spiffe://example.org/./a", "spiffe://example.org/../a",
             "spiffe://example.org/a b", "spiffe://example.org/a?x=1", "spiffe://example.org/a#frag",
-            "spiffe://bad domain/a", None, 7,
+            "spiffe://bad domain/a", "spiffe://example.org\n", None, 7,
         ):
             with self.subTest(bad=bad):
                 with self.assertRaises(spiffe.SpiffeError):
@@ -187,6 +188,8 @@ class TestSpiffeIdParsing(unittest.TestCase):
             spiffe.validate_trust_domains(["Bad Domain"])
         with self.assertRaises(spiffe.SpiffeError):
             spiffe.validate_trust_domains([""])
+        with self.assertRaises(spiffe.SpiffeError):
+            spiffe.validate_trust_domains(["example.org\n"])
 
 
 class TestSpiffeCertificateParsing(unittest.TestCase):

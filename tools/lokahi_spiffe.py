@@ -16,7 +16,7 @@ extra and is imported lazily.
 from __future__ import annotations
 
 import re
-from typing import Any, Iterable, Mapping, Optional
+from typing import Any, Iterable, Optional
 
 __all__ = [
     "SpiffeError",
@@ -28,8 +28,8 @@ __all__ = [
 ]
 
 _MAX_ID_LENGTH = 2048
-_DOMAIN_RE = re.compile(r"^[a-z0-9._-]+$")
-_SEGMENT_RE = re.compile(r"^[A-Za-z0-9._-]+$")
+_DOMAIN_RE = re.compile(r"[a-z0-9._-]+")
+_SEGMENT_RE = re.compile(r"[A-Za-z0-9._-]+")
 TRUST_DOMAIN = "trust_domain"
 
 
@@ -44,7 +44,7 @@ class SpiffeError(ValueError):
 def validate_trust_domain(value: str) -> str:
     if not isinstance(value, str) or not value:
         raise SpiffeError("trust domain must be a non-empty string", "trust_domain_invalid")
-    if len(value) > 255 or not _DOMAIN_RE.match(value):
+    if len(value) > 255 or not _DOMAIN_RE.fullmatch(value):
         raise SpiffeError(
             f"trust domain {value!r} is not a valid SPIFFE trust domain",
             "trust_domain_invalid",
@@ -92,14 +92,19 @@ def parse_spiffe_id(value: Any) -> dict[str, Any]:
         raise SpiffeError("SPIFFE ID is missing a trust domain", "spiffe_id_invalid")
     if rest.startswith("/"):
         raise SpiffeError("SPIFFE ID trust domain is empty", "spiffe_id_invalid")
-    domain, _, path = rest.partition("/")
+    if "/" not in rest:
+        domain, path = rest, None
+    else:
+        domain, _, path = rest.partition("/")
     validate_trust_domain(domain)
     segments: list[str] = []
-    if path:
+    if path is not None:
+        if not path:
+            raise SpiffeError("SPIFFE ID path is empty after '/'", "spiffe_id_invalid")
         if path.endswith("/"):
             raise SpiffeError("SPIFFE ID path has an empty trailing segment", "spiffe_id_invalid")
         for segment in path.split("/"):
-            if not segment or not _SEGMENT_RE.match(segment):
+            if not segment or segment in (".", "..") or not _SEGMENT_RE.fullmatch(segment):
                 raise SpiffeError(
                     f"SPIFFE ID path segment {segment!r} is invalid",
                     "spiffe_id_invalid",
