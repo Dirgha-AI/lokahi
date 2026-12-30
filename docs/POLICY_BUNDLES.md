@@ -143,6 +143,12 @@ usage or infrastructure error (bad invocation, unreadable file or key).
 ## Scope notes
 
 This slice covers the bundle format, verifier, version store, snapshot token
-replay, and CLI. The gateway does not yet load its active policy from a
-`PolicyBundleStore` directory at startup or hot-swap on activation; that
-wiring remains a separate integration step.
+replay, and CLI. The gateway loads the active bundle from a
+`PolicyBundleStore` at startup when `bundle_store_path` is configured
+(`bundle_store_bundle_id` is required unless the store holds exactly one
+bundle, and `bundle_trusted_keys` is always required), and a background
+`BundleStoreWatcher` (default poll 1 s, configurable with
+`bundle_store_poll_interval`) hot-swaps `gateway.bundle` and a bundle-derived
+DAK evaluator when the store's active version changes on activation or
+rollback; a failed refresh keeps the last good bundle and is recorded in the
+watcher status.
