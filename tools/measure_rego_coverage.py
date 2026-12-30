@@ -438,8 +438,9 @@ PRIMARY_NOTES: dict[str, tuple[str, str]] = {
                                    "environment or literal-constant propagation"),
     "non_decision_rule_head": ("L", "helper predicates called from decision "
                                      "rules; needs helper-rule evaluation"),
-    "function_definition_or_call": ("L", "function definitions need call "
-                                          "evaluation or bounded inlining"),
+    "function_definition_or_call": ("L", "bounded function inlining ships; "
+                                          "remaining calls need conditional "
+                                          "returns or multi-clause inlining"),
     "condition_function_call": ("M", "builtin calls in conditions "
                                      "(startswith/count/sprintf/...); only "
                                      "exact-match builtins can map to IR operators"),

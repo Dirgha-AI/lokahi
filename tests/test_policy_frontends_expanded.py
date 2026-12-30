@@ -185,6 +185,110 @@ def test_helper_alternative_explosion_is_refused():
 
 
 # ----------------------------------------------------------------------
+# Functions (bounded inlining)
+# ----------------------------------------------------------------------
+
+def test_function_body_inlined_with_arguments_and_helpers():
+    source = (
+        "package lokahi\n"
+        "default allow = false\n"
+        '_good if { input.ok == true }\n'
+        "is_admin(user) if {\n"
+        '    role := user.role\n'
+        '    role == "admin"\n'
+        "    _good\n"
+        "}\n"
+        "allow if {\n"
+        '    input.action == "read"\n'
+        "    is_admin(input.user)\n"
+        "}\n")
+    ir = parse(source)
+    assert ir["errors"] == [], ir
+    allow = ir["rules"][0]
+    assert allow["conditions"] == [
+        {"operand": "input.action", "operator": "==", "value": "read",
+         "negated": False},
+        {"operand": "input.user.role", "operator": "==", "value": "admin",
+         "negated": False},
+        {"operand": "input.ok", "operator": "==", "value": True,
+         "negated": False},
+    ]
+    assert evaluate_ir(ir, action="read", context={
+        "input": {"user": {"role": "admin"}, "ok": True}}) == "ALLOW"
+    assert evaluate_ir(ir, action="read", context={
+        "input": {"user": {"role": "guest"}, "ok": True}}) == "REFUSE"
+    assert evaluate_ir(ir, action="read", context={
+        "input": {"user": {"role": "admin"}, "ok": False}}) == "REFUSE"
+
+
+def test_value_function_calls_inline_in_comparisons_and_nest():
+    source = (
+        "package lokahi\n"
+        "default allow = false\n"
+        "role_of(user) := user.role\n"
+        "is_admin(user) := role_of(user) == \"admin\"\n"
+        "allow if {\n"
+        '    input.action == "read"\n'
+        "    is_admin(input.user)\n"
+        "    role_of(input.user) == \"admin\"\n"
+        "}\n")
+    ir = parse(source)
+    assert ir["errors"] == [], ir
+    assert len(ir["rules"]) == 1
+    assert [c["operand"] for c in ir["rules"][0]["conditions"]] == [
+        "input.action", "input.user.role", "input.user.role"]
+    assert evaluate_ir(ir, action="read", context={
+        "input": {"user": {"role": "admin"}}}) == "ALLOW"
+    assert evaluate_ir(ir, action="read", context={
+        "input": {"user": {"role": "guest"}}}) == "REFUSE"
+
+
+def test_negated_function_call_expands_alternatives():
+    source = (
+        "package lokahi\n"
+        "default allow = false\n"
+        'is_admin(user) if { user.role == "admin" }\n'
+        "allow if {\n"
+        '    input.action == "read"\n'
+        "    not is_admin(input.user)\n"
+        "}\n")
+    ir = parse(source)
+    assert ir["errors"] == [], ir
+    assert evaluate_ir(ir, action="read", context={
+        "input": {"user": {"role": "guest"}}}) == "ALLOW"
+    assert evaluate_ir(ir, action="read", context={
+        "input": {"user": {"role": "admin"}}}) == "REFUSE"
+
+
+def test_function_recursion_arity_and_limits_fail_closed():
+    recursive = (
+        "package lokahi\n"
+        "default allow = false\n"
+        "f(x) if { f(x) }\n"
+        "allow if { f(input.x) }\n")
+    ir = parse(recursive)
+    assert any("recursive function" in e["message"] for e in ir["errors"])
+    assert_robot_refuses(parse_rego_to_ir(recursive, profile="robot"))
+
+    wrong_arity = (
+        "package lokahi\n"
+        "default allow = false\n"
+        "f(x) if { x.a == 1 }\n"
+        "allow if { f(input.a, input.b) }\n")
+    ir = parse(wrong_arity)
+    assert any("expects 1 argument" in e["message"] for e in ir["errors"])
+    assert_robot_refuses(parse_rego_to_ir(wrong_arity, profile="robot"))
+
+    lines = ["package lokahi", "default allow = false",
+             "allow if { f0(input) }"]
+    for i in range(12):
+        lines.append(f"f{i}(x) if {{ f{i + 1}(x) }}")
+    lines.append("f12(x) if { x.a == 1 }")
+    ir = parse("\n".join(lines) + "\n")
+    assert any("depth exceeded" in e["message"] for e in ir["errors"])
+
+
+# ----------------------------------------------------------------------
 # Constants, aliases, literals
 # ----------------------------------------------------------------------
 
