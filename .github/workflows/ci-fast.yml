@@ -73,6 +73,7 @@ jobs:
         tests/test_dependency_discipline.py
         tests/test_exit_codes.py
         tests/test_policy_frontends.py
+        tests/test_vla_receipt_witness.py
 
   dak-rust:
     name: dak-rust

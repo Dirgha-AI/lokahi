@@ -29,6 +29,7 @@ GATE_MODULES = (
     "lokahi/vla/vla_gate.py",
     "lokahi/vla/physical_manifest.py",
     "lokahi/vla/rollout_receipt.py",
+    "lokahi/vla/receipt_witness.py",
 )
 
 
