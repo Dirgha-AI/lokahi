@@ -18,7 +18,7 @@ and verified against a `hetu-key-trust/1` store by
 | Witness minter | `witness.verifier.mint_witness` | Lokahi IR → signed `hetu-policy/1` manifest + `hetu-witness/1` witness |
 | Replay runner | `witness.runner.run_replay` | Host replay (`replay_witness_host`) and digest-pinned container replay (`replay_witness_container`) |
 | Ledger primitives | `witness.ledger.*` | Merkle (RFC 6962), checkpoints, receipts, transparency log, anchors, key history/revocation |
-| VLA receipt binding | `vla.receipt_witness` (`lokahi-vla-bind`) | Binds a `lokahi-vla-receipt/1` into a signed `hetu-receipt/1` envelope (integer/string-only body pinning the rollout digest and summary) and verifies both layers together |
+| VLA receipt binding | `vla.receipt_witness` (`lokahi-vla-bind`) | Binds a `lokahi-vla-receipt/1` into a signed `hetu-receipt/1` envelope (integer/string-only body pinning the rollout digest and summary) and verifies both layers together; `--max-age` adds the receipt freshness window |
 | Attestations | `witness.attestation.*` | DSSE envelope, Statement v1, 14 vetted predicates, policy verification, layout/TUF/Sigstore |
 | Policy engine | `witness.policy.*` | Three-valued deny-by-default matcher engine |
 | Monitor | `witness.monitor.*` | Split-view / consistency monitor |
