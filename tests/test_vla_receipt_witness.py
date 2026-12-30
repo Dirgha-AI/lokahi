@@ -232,7 +232,7 @@ def test_huge_int_json_is_unreadable_and_bool_body_value_does_not_match(receipt,
     trust_path.write_text(json.dumps(trust), encoding="utf-8")
     digit_limit = getattr(sys, "get_int_max_str_digits", None)
     limit = digit_limit() if digit_limit is not None else 0
-    expected = 2 if limit and limit <= 5000 else 1
+    expected = 2 if limit and limit < 5000 else 1
     assert bind_main(["verify", "--receipt", str(huge), "--bound", str(bound_path),
                       "--trust", str(trust_path), "--now", str(ISSUED_AT + 1)]) == expected
     err = capsys.readouterr().err
