@@ -26,6 +26,7 @@ use checks::{
     rate_limit_check::rate_limit_check,
     manifest_check::manifest_check,
     arniko_check::arniko_check,
+    tool_check::tool_check,
     CheckResult,
 };
 use checks::budget;
@@ -151,6 +152,18 @@ pub extern "C" fn preflight_check(
     // Run all Layer 1 checks in order (cheapest and most certain first).
     let mut reasons: Vec<String> = Vec::new();
     let mut refuse = false;
+
+    // 0. Tool identity: the tool must be declared in the signed manifest
+    match tool_check(&input.tool, &manifest) {
+        CheckResult::Allow => {}
+        CheckResult::Refuse(r) => {
+            refuse = true;
+            reasons.push(r);
+        }
+        CheckResult::Escalate(r) => {
+            reasons.push(r);
+        }
+    }
 
     // 1. Regex allowlist / blocklist
     match regex_check(&input.tool, &input.arguments, &manifest) {

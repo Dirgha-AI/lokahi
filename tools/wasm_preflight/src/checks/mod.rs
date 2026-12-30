@@ -6,6 +6,7 @@ pub mod manifest_check;
 pub mod rate_limit_check;
 pub mod regex_check;
 pub mod schema_check;
+pub mod tool_check;
 pub mod vla_check;
 
 /// Result of a single check.

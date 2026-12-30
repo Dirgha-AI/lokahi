@@ -93,6 +93,7 @@ Lokahi v1.0.0 enforces a four-layer cascade plus a fail-secure fallback:
 **Deterministic Checks**
 | Check | What it does | Budget |
 |-------|-------------|--------|
+| Tool identity | The called tool must be non-empty, unpadded, and declared in the signed manifest's `tools` map (`missing_tool`, `malformed_tool`, `missing_tool_manifest`, `unknown_tool`) | < 10 µs |
 | Regex allowlist / blocklist | Tool name and argument values must match allowlisted patterns; blocklist for known injection strings | < 100 µs |
 | Schema validation | Args validated against the signed manifest's per-tool JSON Schema | < 150 µs |
 | Manifest integrity | Signature (HMAC v1 / Ed25519 v2) and expiry pre-check | < 150 µs |
