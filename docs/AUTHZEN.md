@@ -113,7 +113,7 @@ When supplied and valid, `X-Request-ID` is echoed in the response header on deci
 - Resource and context data cannot alter tool arguments or policy.
 - The deterministic manifest, consent and receipt layers remain authoritative.
 - The endpoint is single-node and serialized with MCP decisions, matching the existing HTTP gateway.
-- Run behind TLS in deployment. The built-in server is HTTP only.
+- Run behind TLS in deployment. The built-in server now supports native TLS (`build_server(..., tls_certfile=..., tls_keyfile=...)`), optional mutual TLS (`tls_client_ca`, `tls_require_client_cert`, `client_cert_principals` fingerprint→principal), and HTTP Basic auth (`basic_auth_users`); a reverse proxy is still supported and recommended where it terminates TLS.
 
 ## Not implemented in this milestone
 
