@@ -125,7 +125,7 @@ class VlaWasmGate:
                 },
                 separators=(",", ":"),
             ).encode("utf-8")
-        except (TypeError, ValueError):
+        except (TypeError, ValueError, OverflowError):
             return {"available": True, "verdict": "REFUSE", "reasons": ["vla:malformed_input"], "gate_eval_us": 0.0, "layer": "layer1_wasm_vla"}
         if len(payload) > self.max_input_bytes:
             return {"available": True, "verdict": "REFUSE", "reasons": ["vla:input_too_large"], "gate_eval_us": 0.0, "layer": "layer1_wasm_vla"}

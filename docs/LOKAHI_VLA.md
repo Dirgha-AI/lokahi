@@ -360,27 +360,22 @@ if result["verdict"] != "COMPLIANT":
 ## Fail-closed completeness
 
 Every gate path refuses on error; none raises out of the hot path or reports an
-allow when it could not decide. The refusal reasons are named:
+allow when it could not decide.
 
-- **`LokahiVLAGate.evaluate_step`** — an unreadable `obs_ts_ns`/`now_ts_ns`
-  is `structural:invalid_timestamp`; any unexpected internal error (solver,
-  planner, escape or result assembly) returns `FORBIDDEN` / `SOFT_STOP` with
-  `gate_error:<type>:<detail>` and a hold at the last observed pose, and never
-  softens an `E_STOP` latch. A failed replanning call drops the stop profile and
-  falls back to the clamped prefix (`replan_refused`); a failed escape planner
-  returns no path.
-- **`DexArmActBoundary.evaluate`** — a malformed chunk, state, velocity vector,
-  timestamp or control period is `FORBIDDEN` with an `input:*` reason and a
-  zero-velocity safe hold; a raising or malformed WASM checker is
-  `wasm:wasm_error:*` / `wasm:wasm_invalid_result:*`; a gate fault is
+- **`LokahiVLAGate.evaluate_step`** — an unreadable timestamp is
+  `structural:invalid_timestamp`; any unexpected internal error returns
+  `FORBIDDEN`/`SOFT_STOP` with `gate_error:<type>:<detail>` and a hold, never
+  softening an `E_STOP` latch. A replanning fault drops the stop profile for the
+  clamped prefix (`replan_refused`); an escape-planner fault returns no path.
+- **`DexArmActBoundary.evaluate`** — malformed or huge-integer chunk, state,
+  velocity, timestamp or control-period inputs are `FORBIDDEN` with `input:*`
+  reasons and a zero-velocity safe hold; a raising or malformed WASM checker is
+  `wasm:wasm_error:*`/`wasm:wasm_invalid_result:*`; a gate fault is
   `gate_error:*`; an unreadable approval is `rule14:approval_invalid:*`. The
-  constructor refuses a non-finite or non-positive budget, control period or
-  acceleration bound and a non-positive steward timeout.
+  constructor refuses non-finite/non-positive budgets, periods and acceleration
+  bounds and a non-positive steward timeout.
 - **`tools/vla/wasm_gate.py`** — a corrupt or missing module is `UNAVAILABLE`
-  (`wasm_unavailable`); a Wasmtime trap is `REFUSE` (`vla:wasm_error:*`); an
-  unreadable result buffer, non-object result, non-`ALLOW`/`REFUSE` verdict or
-  non-list reasons is `REFUSE` with a `vla:*` reason; a non-finite
-  `max_gate_eval_us` is `REFUSE` (`vla:budget_invalid`) instead of disabling
-  the budget check.
-
-Pinned in `tests/test_vla_fail_closed_completeness.py`.
+  (`wasm_unavailable`); a Wasmtime trap is `REFUSE` (`vla:wasm_error:*`);
+  unreadable or out-of-contract result buffers are `REFUSE` with a `vla:*`
+  reason; a non-finite `max_gate_eval_us` is `REFUSE` (`vla:budget_invalid`).
+  Pinned in `tests/test_vla_fail_closed_completeness.py`.

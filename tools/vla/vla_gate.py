@@ -144,7 +144,10 @@ def _finite_vector(name: str, value: Any, length: int) -> list[float]:
     for item in value:
         if isinstance(item, bool) or not isinstance(item, (int, float)):
             raise ValueError(f"{name} contains a non-number")
-        number = float(item)
+        try:
+            number = float(item)
+        except OverflowError as exc:
+            raise ValueError(f"{name} contains a non-finite value") from exc
         if not math.isfinite(number):
             raise ValueError(f"{name} contains a non-finite value")
         out.append(number)
@@ -389,12 +392,8 @@ class LokahiVLAGate:
             },
             violated_invariants=[reason],
             margins={},
-            recovery_hint={
-                "state": state,
-                "violated_classes": ["gate_error"],
-                "requires_human_reset": state == E_STOP,
-                "action": "hold_and_replan",
-            },
+            recovery_hint={"state": state, "violated_classes": ["gate_error"],
+                           "requires_human_reset": state == E_STOP, "action": "hold_and_replan"},
             gate_eval_us=elapsed_us,
             interlock=STATE_INTERLOCK.get(state, "safe_mechanical_hold"),
             budget_exceeds_control_period=self.config.budget_exceeds_control_period,
@@ -1051,7 +1050,10 @@ def _element_duration(element: Mapping[str, Any]) -> float:
     value = element["duration_ms"]
     if isinstance(value, bool) or not isinstance(value, (int, float)):
         raise ValueError("duration_ms:not_a_number")
-    number = float(value)
+    try:
+        number = float(value)
+    except OverflowError as exc:
+        raise ValueError("duration_ms:not_finite") from exc
     if not math.isfinite(number):
         raise ValueError("duration_ms:not_finite")
     if number <= 0.0:
@@ -1421,7 +1423,7 @@ def _scalar_or_norm(name: str, value: Any) -> float | None:
     if isinstance(value, Sequence) and not isinstance(value, (str, bytes)):
         try:
             components = [float(item) for item in value]
-        except (TypeError, ValueError):
+        except (TypeError, ValueError, OverflowError):
             return None
         if not all(math.isfinite(item) for item in components):
             return None

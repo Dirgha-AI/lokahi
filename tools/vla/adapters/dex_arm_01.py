@@ -118,6 +118,13 @@ def dex_arm_01_manifest() -> dict[str, Any]:
     }
 
 
+def _to_float(value: Any) -> float:
+    try:
+        return float(value)
+    except (TypeError, ValueError, OverflowError) as exc:
+        raise ValueError(f"not a finite number: {str(value)[:24]}") from exc
+
+
 def _rows(chunk: Any) -> list[list[float]]:
     value = chunk.tolist() if callable(getattr(chunk, "tolist", None)) else chunk
     if not isinstance(value, (list, tuple)) or not value:
@@ -130,7 +137,7 @@ def _rows(chunk: Any) -> list[list[float]]:
         values = row.tolist() if callable(getattr(row, "tolist", None)) else row
         if not isinstance(values, (list, tuple)) or len(values) != DOF:
             raise ValueError(f"chunk[{index}] must have {DOF} values")
-        out.append([float(v) for v in values])
+        out.append([_to_float(v) for v in values])
     return out
 
 
@@ -138,13 +145,16 @@ def _vector(values: Any, label: str) -> list[float]:
     raw = values.tolist() if callable(getattr(values, "tolist", None)) else values
     if not isinstance(raw, (list, tuple)) or len(raw) != DOF:
         raise ValueError(f"{label} must have {DOF} values")
-    return [float(v) for v in raw]
+    return [_to_float(v) for v in raw]
 
 
 def _finite_number(value: Any) -> float | None:
     if isinstance(value, bool) or not isinstance(value, (int, float)):
         return None
-    number = float(value)
+    try:
+        number = float(value)
+    except OverflowError:
+        return None
     return number if math.isfinite(number) else None
 
 
@@ -208,6 +218,9 @@ class DexArmActBoundary:
         checker = self.wasm_check or default_vla_check
         return checker(state, chunk, JOINT_LIMITS_RAD, max_delta_rad, max_gate_eval_us=self.max_gate_eval_us)
 
+    def _refusal_state(self) -> str:
+        return "E_STOP" if getattr(self.gate, "state", None) == "E_STOP" else "SOFT_STOP"
+
     def _hold(self, positions: list[float], velocities: list[float], duration_ms: float) -> dict[str, Any]:
         try:
             return safe_hold_profile(
@@ -245,8 +258,42 @@ class DexArmActBoundary:
         velocity vector, timestamp or control period is ``FORBIDDEN`` with a
         named ``input:`` reason, a WASM or gate fault is ``FORBIDDEN`` with a
         named ``wasm:``/``gate_error:`` reason, and every refusal carries a
-        zero-velocity safe hold computed from finite values.
+        zero-velocity safe hold computed from finite values. An unexpected
+        fault is a ``gate_error:`` refusal, never an exception.
         """
+        try:
+            return self._evaluate(
+                action_chunk_deg, observation_state_deg,
+                obs_ts_ns=obs_ts_ns, now_ts_ns=now_ts_ns, wrench=wrench,
+                high_risk=high_risk, approval=approval,
+                joint_velocities_deg_s=joint_velocities_deg_s,
+                control_period_ms=control_period_ms,
+            )
+        except Exception as exc:  # noqa: BLE001 - the boundary never raises out of the hot path
+            return {
+                "verdict": "FORBIDDEN",
+                "state": self._refusal_state(),
+                "allowed_rows_deg": [],
+                "gate_result": None,
+                "wasm": _not_run("not_run"),
+                "rule14": None,
+                "safe_hold": self._hold([0.0] * DOF, [0.0] * DOF, self.control_period_ms),
+                "reasons": [f"gate_error:{type(exc).__name__}:{str(exc)[:120]}"],
+            }
+
+    def _evaluate(
+        self,
+        action_chunk_deg: Any,
+        observation_state_deg: Any,
+        *,
+        obs_ts_ns: int,
+        now_ts_ns: int,
+        wrench: Mapping[str, Any] | None = None,
+        high_risk: bool = False,
+        approval: Mapping[str, Any] | None = None,
+        joint_velocities_deg_s: Sequence[float] | None = None,
+        control_period_ms: float | None = None,
+    ) -> dict[str, Any]:
         hold_state = [0.0] * DOF
         hold_velocities = [0.0] * DOF
         duration_ms = self.control_period_ms if control_period_ms is None else _finite_number(control_period_ms)
@@ -254,7 +301,7 @@ class DexArmActBoundary:
             duration_ms = self.control_period_ms
             return {
                 "verdict": "FORBIDDEN",
-                "state": "SOFT_STOP",
+                "state": self._refusal_state(),
                 "allowed_rows_deg": [],
                 "gate_result": None,
                 "wasm": _not_run("not_run"),
@@ -267,7 +314,7 @@ class DexArmActBoundary:
         def refused(reasons: list[str], wasm: dict, rule14: dict | None = None) -> dict[str, Any]:
             return {
                 "verdict": "FORBIDDEN",
-                "state": "SOFT_STOP",
+                "state": self._refusal_state(),
                 "allowed_rows_deg": [],
                 "gate_result": None,
                 "wasm": wasm,
@@ -282,15 +329,15 @@ class DexArmActBoundary:
             return refused(["input:invalid_timestamp"], _not_run("not_run"))
         try:
             state_deg = _vector(observation_state_deg, "observation.state")
-        except (TypeError, ValueError) as exc:
+        except (TypeError, ValueError, OverflowError) as exc:
             return refused([f"input:invalid_observation_state:{exc}"], _not_run("not_run"))
         try:
             chunk_deg = _rows(action_chunk_deg)
-        except (TypeError, ValueError) as exc:
+        except (TypeError, ValueError, OverflowError) as exc:
             return refused([f"input:invalid_action_chunk:{exc}"], _not_run("not_run"))
         try:
             velocities_deg = [0.0] * DOF if joint_velocities_deg_s is None else _vector(joint_velocities_deg_s, "joint_velocities")
-        except (TypeError, ValueError) as exc:
+        except (TypeError, ValueError, OverflowError) as exc:
             return refused([f"input:invalid_joint_velocities:{exc}"], _not_run("not_run"))
 
         state_rad = [math.radians(v) for v in state_deg]
