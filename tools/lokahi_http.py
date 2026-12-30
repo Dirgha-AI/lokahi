@@ -586,10 +586,10 @@ def make_handler(
     def _stored_bundle_view(verified):
         """Expose a verified store bundle with the ``load_bundle`` attributes.
 
-        A payload that carries a ``policies`` mapping uses it directly; any
-        other object payload is treated as one policy document named
-        ``bundle.json`` so a bundle carrying a DAK policy pack (or a rule set)
-        is still parsed by ``_bundle_dak_pack`` exactly like a file bundle.
+        A payload that carries a ``policies`` mapping uses it directly; a
+        ``rules`` list or ``manifest`` mapping is exposed as one policy
+        document named ``bundle.json`` so the same parser sees it; any other
+        payload yields an empty ``policies`` mapping.
         """
         payload = verified.get("payload") if isinstance(verified, Mapping) else None
         policies = {}
@@ -686,6 +686,10 @@ def make_handler(
             new_pack = _bundle_dak_pack(view)
             if new_pack is not None:
                 built_evaluator = _evaluator_for_pack(new_pack)
+                if dak_mode == "enforce" and built_evaluator is None:
+                    raise HttpTransportError(
+                        "bundle store hot-swap refused: bundle DAK pack produced no evaluator"
+                    )
             elif dak_mode == "enforce" and dak_pack_obj is not None:
                 raise HttpTransportError(
                     "bundle store hot-swap refused: bundle yielded no DAK pack "
@@ -693,10 +697,13 @@ def make_handler(
                 )
         with decision_lock:
             gateway.bundle = view  # type: ignore[attr-defined]
-            if manage_dak and new_pack is not None:
+            if manage_dak:
                 dak_active = built_evaluator
                 dak_pack_obj = new_pack
-                dak_enforce = dak_mode == "enforce" and built_evaluator is not None
+                dak_enforce = (
+                    dak_mode == "enforce" and built_evaluator is not None
+                    and new_pack is not None
+                )
 
     if bundle_store_path is not None:
         if not bundle_trusted_keys:
