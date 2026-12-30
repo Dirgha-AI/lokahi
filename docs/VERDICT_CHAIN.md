@@ -89,12 +89,38 @@ Exit codes: `0` verified, `1` verification failed (tamper or mismatch), `2`
 bundle unreadable, `3` usage or missing/invalid key. The pinned fixture lives
 in `tests/fixtures/verdict_chain/`.
 
+## Multi-verdict epochs (G-23)
+
+`tools/lokahi_verdict_epoch.py` anchors an ordered epoch of up to 1,024 tool
+calls in one bundle (`format: "lokahi-verdict-chain-epoch/1"`):
+
+```python
+from lokahi_verdict_epoch import build_epoch_chain
+from lokahi_verdict_chain import verify_chain
+
+bundle = build_epoch_chain([call_a, call_b, call_c], manifest, signer, now=1_800_000_000)
+report = verify_chain(bundle, key_text)
+assert report.ok, report.reasons
+```
+
+Each entry carries its own `tool_call`, `decision`, `receipt` (chained through
+`seq` 0..N-1 and `prev`), `verdict` (`seq` 0..N-1) and Merkle inclusion
+`proof` (`leaf_index` and `tree_size` N); the bundle carries the manifest and
+one signed `anchor` checkpoint with `tree_size: N`, the epoch Merkle root,
+`verdicts_digest`, `head_verdict_hash` and `receipt_chain_head`.
+`verify_chain` dispatches to `verify_epoch_chain` for this format and
+verifies every entry (hash recomputation, policy replay, receipt/verdict
+bindings, signatures, inclusion proof) and the anchor. Truncation, deletion,
+reordering, duplication and any tamper fail closed with a named reason
+(`anchor:tree_size_mismatch`, `entry[i]:verdict:inclusion_invalid`,
+`entry[i]:receipt:chain_broken`, `entry[i]:decision:replay_mismatch`, ...).
+The CLI `verify-chain` verifies either bundle format.
+
 ## Limits
 
-- A single-call bundle anchors one verdict (`tree_size: 1`); the Merkle
-  helpers (`build_verdict_epoch`, `inclusion_proof`, `verify_inclusion`)
-  support larger ordered epochs, while `verify_chain` validates the
-  single-verdict bundle shape.
+- A single-call bundle (`lokahi-verdict-chain/1`) anchors one verdict
+  (`tree_size: 1`). Multi-verdict epochs use the epoch bundle format above
+  (one anchor over N verdicts, up to 1,024 entries).
 - Verification requires the verification key for the manifest/receipt/anchor
   signer; without it the report fails with `missing_verification_key`
   rather than passing unchecked signatures.

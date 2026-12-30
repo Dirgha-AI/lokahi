@@ -89,6 +89,7 @@ __all__ = [
 ]
 
 CHAIN_FORMAT = "lokahi-verdict-chain/1"
+CHAIN_EPOCH_FORMAT = "lokahi-verdict-chain-epoch/1"
 TOOL_CALL_FORMAT = "lokahi-tool-call/1"
 DECISION_FORMAT = "lokahi-decision-record/1"
 VERDICT_FORMAT = "lokahi-verdict-record/1"
@@ -666,7 +667,8 @@ def _build_decision_record(normalized_call: Mapping[str, Any], manifest: Manifes
     return body
 
 
-def _build_receipt(decision_record: Mapping[str, Any], signer: Any) -> dict:
+def _build_receipt(decision_record: Mapping[str, Any], signer: Any, *,
+                   seq: int = 0, prev: str = RECEIPT_GENESIS) -> dict:
     summary = decision_record["decision"]
     payload = {
         "action": decision_record["action"],
@@ -680,8 +682,8 @@ def _build_receipt(decision_record: Mapping[str, Any], signer: Any) -> dict:
     }
     body = {
         "v": RECEIPT_FORMAT_VERSION,
-        "seq": 0,
-        "prev": RECEIPT_GENESIS,
+        "seq": int(seq),
+        "prev": prev,
         "kind": RECEIPT_KIND,
         "payload": payload,
     }
@@ -694,12 +696,12 @@ def _build_receipt(decision_record: Mapping[str, Any], signer: Any) -> dict:
 
 
 def _build_verdict(decision_record: Mapping[str, Any], receipt: Mapping[str, Any],
-                   *, epoch: int, ts: int) -> dict:
+                   *, epoch: int, ts: int, seq: int = 0) -> dict:
     summary = decision_record["decision"]
     body = {
         "format": VERDICT_FORMAT,
         "epoch": int(epoch),
-        "seq": 0,
+        "seq": int(seq),
         "receipt_hash": receipt["hash"],
         "decision_hash": decision_record["decision_hash"],
         "tool_call_hash": decision_record["tool_call_hash"],
@@ -857,6 +859,10 @@ def _check_required_links(bundle: Any, report: ChainReport) -> bool:
 
 def verify_chain(bundle: Any, key: Any = None) -> ChainReport:
     """Verify tool call -> decision -> receipt -> verdict -> anchor offline."""
+    if isinstance(bundle, Mapping) and bundle.get("format") == CHAIN_EPOCH_FORMAT:
+        import lokahi_verdict_epoch
+
+        return lokahi_verdict_epoch.verify_epoch_chain(bundle, key)
     report = ChainReport()
     if not _check_required_links(bundle, report):
         return report
