@@ -90,6 +90,31 @@ jobs:
           PY
       - name: Legacy gate tests (as in publish.yml)
         run: python tests/test_core.py && python tests/test_decisions.py
+      - name: Resolve release identity and configure Syft
+        id: release
+        env:
+          SYFT_CONFIG: ${{ runner.temp }}/lokahi-syft.yaml
+        run: |
+          python - <<'PY'
+          import json
+          import os
+          import pathlib
+          import tomllib
+
+          with open("pyproject.toml", "rb") as handle:
+              project = tomllib.load(handle)["project"]
+          name = project["name"]
+          version = project["version"]
+          pathlib.Path(os.environ["SYFT_CONFIG"]).write_text(
+              "source:\n"
+              f"  name: {json.dumps(name)}\n"
+              f"  version: {json.dumps(version)}\n",
+              encoding="utf-8",
+              newline="\n",
+          )
+          with open(os.environ["GITHUB_OUTPUT"], "a", encoding="utf-8") as output:
+              output.write(f"name={name}\nversion={version}\n")
+          PY
       - name: Create SBOM directory
         run: mkdir -p sbom
       - name: Generate CycloneDX SBOM
@@ -98,6 +123,8 @@ jobs:
           path: .
           format: cyclonedx-json
           output-file: sbom/lokahi.cdx.json
+          syft-version: v1.57.2
+          config: ${{ runner.temp }}/lokahi-syft.yaml
           upload-artifact: false
           upload-release-assets: false
       - name: Generate SPDX SBOM
@@ -106,8 +133,18 @@ jobs:
           path: .
           format: spdx-json
           output-file: sbom/lokahi.spdx.json
+          syft-version: v1.57.2
+          config: ${{ runner.temp }}/lokahi-syft.yaml
           upload-artifact: false
           upload-release-assets: false
+      - name: Validate release SBOM identity and structure
+        env:
+          RELEASE_NAME: ${{ steps.release.outputs.name }}
+          RELEASE_VERSION: ${{ steps.release.outputs.version }}
+        run: >-
+          python scripts/release_integrity.py sbom
+          sbom/lokahi.cdx.json sbom/lokahi.spdx.json
+          --name "$RELEASE_NAME" --version "$RELEASE_VERSION"
       - name: Set reproducible-build epoch
         id: epoch
         run: echo "value=$(git show -s --format=%ct HEAD)" >> "$GITHUB_OUTPUT"
@@ -116,34 +153,20 @@ jobs:
           SOURCE_DATE_EPOCH: ${{ steps.epoch.outputs.value }}
         run: |
           set -euo pipefail
-          python -m build --outdir dist-a
-          python -m build --outdir dist-b
-          sdist_name=$(basename dist-a/*.tar.gz)
-          python scripts/normalize_sdist.py "dist-a/$sdist_name" dist-a/normalized.tar.gz "$SOURCE_DATE_EPOCH"
-          python scripts/normalize_sdist.py "dist-b/$sdist_name" dist-b/normalized.tar.gz "$SOURCE_DATE_EPOCH"
-          python - <<'PY'
-          import hashlib
-          import pathlib
-          import sys
-
-          def digest(path):
-              return hashlib.sha256(pathlib.Path(path).read_bytes()).hexdigest()
-
-          wheel_a = next(pathlib.Path("dist-a").glob("*.whl"))
-          wheel_b = next(pathlib.Path("dist-b").glob("*.whl"))
-          checks = {
-              "wheel": (digest(wheel_a), digest(wheel_b)),
-              "sdist": (digest("dist-a/normalized.tar.gz"), digest("dist-b/normalized.tar.gz")),
-          }
-          for name, (first, second) in checks.items():
-              if first != second:
-                  sys.exit(f"reproducible build check failed for {name}: {first} != {second}")
-              print(f"reproducible {name}: {first}")
-          PY
+          first="$RUNNER_TEMP/lokahi-rebuild-a"
+          second="$RUNNER_TEMP/lokahi-rebuild-b"
+          mkdir -p "$first" "$second"
+          git archive --format=tar HEAD | tar -xf - -C "$first"
+          git archive --format=tar HEAD | tar -xf - -C "$second"
+          python -m build --outdir "$first/dist" "$first"
+          python -m build --outdir "$second/dist" "$second"
+          sdist_name=$(basename "$first"/dist/*.tar.gz)
+          python scripts/normalize_sdist.py "$first/dist/$sdist_name" "$first/normalized.tar.gz" "$SOURCE_DATE_EPOCH"
+          python scripts/normalize_sdist.py "$second/dist/$sdist_name" "$second/normalized.tar.gz" "$SOURCE_DATE_EPOCH"
+          python scripts/release_integrity.py compare "$first" "$second"
           mkdir -p dist
-          cp dist-a/*.whl dist/
-          cp dist-a/normalized.tar.gz "dist/$sdist_name"
-          rm -rf dist-a dist-b
+          cp "$first"/dist/*.whl dist/
+          cp "$first/normalized.tar.gz" "dist/$sdist_name"
       - name: Check distributions
         run: python -m twine check dist/*
       - name: Assemble release assets and SHA256SUMS
@@ -174,9 +197,62 @@ jobs:
           name: release-assets
           path: release/
 
+  verify-provenance:
+    name: Verify signed provenance before publication
+    needs: build
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      attestations: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: release-assets
+          path: release/
+      - name: Verify every asset and export its signed in-toto bundle
+        shell: bash
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          REPOSITORY: ${{ github.repository }}
+          SIGNER_WORKFLOW: ${{ github.repository }}/.github/workflows/publish-pypi.yml
+          SOURCE_DIGEST: ${{ github.sha }}
+          SOURCE_REF: ${{ github.ref }}
+          PREDICATE_TYPE: https://slsa.dev/provenance/v1
+        run: |
+          set -euo pipefail
+          policy=(
+            --repo "$REPOSITORY"
+            --signer-workflow "$SIGNER_WORKFLOW"
+            --source-digest "$SOURCE_DIGEST"
+            --source-ref "$SOURCE_REF"
+            --predicate-type "$PREDICATE_TYPE"
+          )
+          (cd release && sha256sum -c SHA256SUMS)
+          gh attestation verify release/SHA256SUMS "${policy[@]}" --format json \
+            > "${RUNNER_TEMP}/provenance-verification.json"
+          python scripts/release_integrity.py extract-provenance \
+            "${RUNNER_TEMP}/provenance-verification.json" --out release/lokahi.intoto.jsonl
+          for artifact in release/*; do
+            if [ "$artifact" = release/lokahi.intoto.jsonl ]; then
+              continue
+            fi
+            gh attestation verify "$artifact" "${policy[@]}" \
+              --bundle release/lokahi.intoto.jsonl > /dev/null
+            printf 'verified SLSA provenance: %s\n' "$(basename "$artifact")"
+          done
+      - name: Store verified release assets and signed provenance
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: verified-release-assets
+          path: release/
+
   publish:
     name: Publish to PyPI
-    needs: build
+    needs: [build, verify-provenance]
     # Release publications always upload. Manual dispatches upload only
     # when dry_run was explicitly set to false; the default (true) skips
     # this job entirely, so a default dispatch cannot upload.
@@ -192,13 +268,21 @@ jobs:
     steps:
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
-          name: dist
-          path: dist/
+          name: verified-release-assets
+          path: publish-input/
+      - name: Stage only verified Python packages
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p package-dist
+          cp publish-input/*.whl publish-input/*.tar.gz package-dist/
       - uses: pypa/gh-action-pypi-publish@7245906fb61fa33a13554f9d5fb856fe61758086 # v1.14.3
+        with:
+          packages-dir: package-dist/
 
   release-assets:
     name: Attach artifacts to the GitHub release
-    needs: [build, publish]
+    needs: [verify-provenance, publish]
     if: ${{ github.event_name == 'release' }}
     runs-on: ubuntu-latest
     timeout-minutes: 10
@@ -207,7 +291,7 @@ jobs:
     steps:
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
-          name: release-assets
+          name: verified-release-assets
           path: release/
       - name: Upload release assets
         env:
