@@ -163,10 +163,11 @@ class TestBundleStoreGateway(unittest.TestCase):
         try:
             self.assertTrue(server.bundle_store_watcher.running)
             self.store.activate(self.v2, self.verifier)
-            self.assertTrue(self._wait(lambda: gateway.bundle.payload == _payload(2)))
+            self.assertTrue(self._wait(lambda: server.bundle_store_watcher.status()["swaps"] == 1))
+            self.assertEqual(gateway.bundle.payload, _payload(2))
             self.store.rollback("safety", trusted_keys=self.verifier)
-            self.assertTrue(self._wait(lambda: gateway.bundle.payload == _payload(1)))
-            self.assertEqual(server.bundle_store_watcher.status()["swaps"], 2)
+            self.assertTrue(self._wait(lambda: server.bundle_store_watcher.status()["swaps"] == 2))
+            self.assertEqual(gateway.bundle.payload, _payload(1))
         finally:
             server.server_close()
         self.assertFalse(server.bundle_store_watcher.running)
