@@ -56,11 +56,15 @@ jobs:
           found=""
           for cand in "/usr/local/bin/python${want}" "/usr/bin/python${want}" "python${want}" "python$(printf '%s' "$want" | tr -d '.')"; do
             if command -v "$cand" >/dev/null 2>&1; then
-              got="$("$cand" -c 'import sys; print("%d.%d" % sys.version_info[:2])')"
+              if ! got="$("$cand" -c 'import sys; print("%d.%d" % sys.version_info[:2])' 2>&1)"; then
+                echo "Python candidate $cand failed: $got" >&2
+                continue
+              fi
               if [ "$got" = "$want" ]; then
                 found="$cand"
                 break
               fi
+              echo "Python candidate $cand reports $got; need $want" >&2
             fi
           done
           if [ -z "$found" ]; then
@@ -173,11 +177,15 @@ jobs:
           found=""
           for cand in "/usr/local/bin/python${want}" "/usr/bin/python${want}" "python${want}" "python$(printf '%s' "$want" | tr -d '.')"; do
             if command -v "$cand" >/dev/null 2>&1; then
-              got="$("$cand" -c 'import sys; print("%d.%d" % sys.version_info[:2])')"
+              if ! got="$("$cand" -c 'import sys; print("%d.%d" % sys.version_info[:2])' 2>&1)"; then
+                echo "Python candidate $cand failed: $got" >&2
+                continue
+              fi
               if [ "$got" = "$want" ]; then
                 found="$cand"
                 break
               fi
+              echo "Python candidate $cand reports $got; need $want" >&2
             fi
           done
           if [ -z "$found" ]; then
