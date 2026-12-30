@@ -58,7 +58,7 @@ class TestAuthenticatedReset(unittest.TestCase):
         self.verifier = Ed25519Verifier.from_public_bytes(self.signer.public_bytes())
         self.gate = _gate(reset_verifier=self.verifier)
         self.gate.trip_watchdog("test_latch")
-        self.ts = 1_800_000_000_000_000_000
+        self.ts = time.time_ns()
 
     def test_reset_requires_a_valid_operator_authorization(self):
         with self.assertRaises(VLAResetUnauthorized) as ctx:
@@ -96,6 +96,20 @@ class TestAuthenticatedReset(unittest.TestCase):
             self.gate.human_reset("operator:salik", self.ts, authorization=auth)
         self.assertEqual(self.gate.state, E_STOP)
 
+    def test_replayed_or_stale_authorization_is_refused(self):
+        auth = sign_reset_authorization(self.signer, "operator:salik", E_STOP, self.ts)
+        self.gate.human_reset("operator:salik", self.ts, authorization=auth)
+        self.gate.trip_watchdog("second_latch")
+        with self.assertRaises(VLAResetUnauthorized) as ctx:
+            self.gate.human_reset("operator:salik", self.ts, authorization=auth)
+        self.assertEqual(str(ctx.exception), "reset_authorization_replayed")
+        old_ts = time.time_ns() - 10_000_000_000_000
+        old_auth = sign_reset_authorization(self.signer, "operator:salik", E_STOP, old_ts)
+        with self.assertRaises(VLAResetUnauthorized) as ctx:
+            self.gate.human_reset("operator:salik", old_ts, authorization=old_auth)
+        self.assertEqual(str(ctx.exception), "reset_authorization_stale")
+        self.assertEqual(self.gate.state, E_STOP)
+
     def test_legacy_reset_without_a_verifier_still_works(self):
         gate = _gate()
         gate.trip_watchdog("test_latch")
@@ -104,7 +118,6 @@ class TestAuthenticatedReset(unittest.TestCase):
         self.assertEqual(gate.state, ARMED)
 
 
-@unittest.skipUnless(_ED25519, "cryptography (optional Ed25519 extra) not installed")
 class TestExternalWatchdog(unittest.TestCase):
     def test_silence_trips_the_gate_once(self):
         gate = _gate()
@@ -150,6 +163,21 @@ class TestExternalWatchdog(unittest.TestCase):
         finally:
             watchdog.stop()
         self.assertFalse(watchdog.running)
+
+    def test_watchdog_trips_again_after_a_gate_reset(self):
+        gate = _gate()
+        now_clock = [0]
+        watchdog = ExternalWatchdog(
+            gate, timeout_ms=100.0, clock_ns=lambda: now_clock[0],
+            now_ns=lambda: 1_800_000_000_000_000_000, poll_interval_s=0.01,
+        )
+        now_clock[0] = 200 * 1_000_000
+        self.assertTrue(watchdog.check_once())
+        self.assertEqual(gate.state, E_STOP)
+        gate.human_reset("operator:salik", 1)
+        now_clock[0] = 400 * 1_000_000
+        self.assertTrue(watchdog.check_once())
+        self.assertEqual(watchdog.status()["trips"], 2)
 
     def test_invalid_configuration_is_refused(self):
         with self.assertRaises(ValueError):

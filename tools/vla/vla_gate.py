@@ -48,6 +48,7 @@ from __future__ import annotations
 
 import json
 import math
+import threading
 import time
 from dataclasses import dataclass, field
 from typing import Any, Mapping, Sequence
@@ -309,7 +310,14 @@ class LokahiVLAGate:
         allow_unverified_manifest: bool = False,
         allow_unbounded_manifest: bool = False,
         reset_verifier: Any = None,
+        reset_max_age_s: Any = 300.0,
     ) -> None:
+        if reset_max_age_s is not None and (
+            not isinstance(reset_max_age_s, (int, float))
+            or isinstance(reset_max_age_s, bool)
+            or reset_max_age_s <= 0
+        ):
+            raise ValueError("reset_max_age_s must be a positive number or None")
         if not config.manifest_verified and not allow_unverified_manifest:
             raise VLAManifestError(
                 "unverified_manifest: this gate enforces bounds only from a manifest the "
@@ -332,6 +340,9 @@ class LokahiVLAGate:
         self.steps_evaluated = 0
         self.interventions = 0
         self.reset_verifier = reset_verifier
+        self.reset_max_age_s = reset_max_age_s
+        self._reset_lock = threading.RLock()
+        self._used_reset_signatures: set[str] = set()
 
     @classmethod
     def from_manifest(
@@ -342,6 +353,7 @@ class LokahiVLAGate:
         allow_unverified_manifest: bool = False,
         allow_unbounded_manifest: bool = False,
         reset_verifier: Any = None,
+        reset_max_age_s: Any = 300.0,
     ) -> "LokahiVLAGate":
         if isinstance(source, Mapping):
             config = load_physical_vla(source, verifier=verifier)
@@ -352,6 +364,7 @@ class LokahiVLAGate:
             allow_unverified_manifest=allow_unverified_manifest,
             allow_unbounded_manifest=allow_unbounded_manifest,
             reset_verifier=reset_verifier,
+            reset_max_age_s=reset_max_age_s,
         )
 
     # -- state transitions --------------------------------------------------
@@ -367,60 +380,68 @@ class LokahiVLAGate:
         """
         if not isinstance(operator, str) or not operator.strip():
             raise ValueError("human_reset requires a named operator")
-        previous = self.state
-        ts_ns = int(now_ts_ns if now_ts_ns is not None else time.time_ns())
-        authorized = False
-        if self.reset_verifier is not None:
-            if not isinstance(authorization, Mapping):
-                raise VLAResetUnauthorized("reset_authorization_missing")
-            try:
-                doc_ts = int(authorization.get("ts_ns"))
-            except (TypeError, ValueError):
-                raise VLAResetUnauthorized("reset_authorization_invalid") from None
-            if (authorization.get("format") != RESET_AUTH_FORMAT
-                    or authorization.get("operator") != operator
-                    or authorization.get("previous_state") != previous
-                    or doc_ts != ts_ns):
-                raise VLAResetUnauthorized("reset_authorization_mismatch")
-            signature = authorization.get("signature")
-            if not isinstance(signature, str) or not signature:
-                raise VLAResetUnauthorized("reset_authorization_invalid")
-            payload = reset_auth_payload(operator, previous, ts_ns)
-            verifier = self.reset_verifier
-            try:
-                if hasattr(verifier, "verify"):
-                    ok = bool(verifier.verify(payload, signature))
-                else:
-                    ok = bool(verifier(payload, signature))
-            except Exception:  # noqa: BLE001 - any verifier error is a refusal
-                ok = False
-            if not ok:
-                raise VLAResetUnauthorized("reset_authorization_invalid")
-            authorized = True
-        self.state = HUMAN_RESET
-        self.latch_reason = None
-        entry = {
-            "kind": "vla_human_reset",
-            "operator": operator,
-            "previous_state": previous,
-            "ts_ns": ts_ns,
-            "authorization_verified": authorized,
-        }
-        self.state = ARMED
-        return entry
+        with self._reset_lock:
+            previous = self.state
+            ts_ns = int(now_ts_ns if now_ts_ns is not None else time.time_ns())
+            authorized = False
+            if self.reset_verifier is not None:
+                if not isinstance(authorization, Mapping):
+                    raise VLAResetUnauthorized("reset_authorization_missing")
+                try:
+                    doc_ts = int(authorization.get("ts_ns"))
+                except (TypeError, ValueError):
+                    raise VLAResetUnauthorized("reset_authorization_invalid") from None
+                if (authorization.get("format") != RESET_AUTH_FORMAT
+                        or authorization.get("operator") != operator
+                        or authorization.get("previous_state") != previous
+                        or doc_ts != ts_ns):
+                    raise VLAResetUnauthorized("reset_authorization_mismatch")
+                signature = authorization.get("signature")
+                if not isinstance(signature, str) or not signature:
+                    raise VLAResetUnauthorized("reset_authorization_invalid")
+                if self.reset_max_age_s is not None:
+                    if abs(time.time_ns() - ts_ns) > int(self.reset_max_age_s * 1e9):
+                        raise VLAResetUnauthorized("reset_authorization_stale")
+                if signature in self._used_reset_signatures:
+                    raise VLAResetUnauthorized("reset_authorization_replayed")
+                payload = reset_auth_payload(operator, previous, ts_ns)
+                verifier = self.reset_verifier
+                try:
+                    if hasattr(verifier, "verify"):
+                        ok = bool(verifier.verify(payload, signature))
+                    else:
+                        ok = bool(verifier(payload, signature))
+                except Exception:  # noqa: BLE001 - any verifier error is a refusal
+                    ok = False
+                if not ok:
+                    raise VLAResetUnauthorized("reset_authorization_invalid")
+                self._used_reset_signatures.add(signature)
+                authorized = True
+            self.state = HUMAN_RESET
+            self.latch_reason = None
+            entry = {
+                "kind": "vla_human_reset",
+                "operator": operator,
+                "previous_state": previous,
+                "ts_ns": ts_ns,
+                "authorization_verified": authorized,
+            }
+            self.state = ARMED
+            return entry
 
     def trip_watchdog(self, reason: str, now_ts_ns: int | None = None) -> dict:
         """External watchdog trip: latch E_STOP when the pipeline goes silent."""
         if not isinstance(reason, str) or not reason.strip():
             raise ValueError("trip_watchdog requires a named reason")
-        self._latch(E_STOP, reason.strip())
-        self.interventions += 1
-        return {
-            "kind": "vla_watchdog_trip",
-            "reason": reason.strip(),
-            "ts_ns": int(now_ts_ns if now_ts_ns is not None else time.time_ns()),
-            "state": self.state,
-        }
+        with self._reset_lock:
+            self._latch(E_STOP, reason.strip())
+            self.interventions += 1
+            return {
+                "kind": "vla_watchdog_trip",
+                "reason": reason.strip(),
+                "ts_ns": int(now_ts_ns if now_ts_ns is not None else time.time_ns()),
+                "state": self.state,
+            }
 
     def _latch(self, state: str, reason: str) -> None:
         if state == E_STOP:

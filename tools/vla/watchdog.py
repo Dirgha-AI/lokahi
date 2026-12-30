@@ -49,6 +49,8 @@ class ExternalWatchdog:
     def touch(self) -> None:
         with self._lock:
             self._last_touch_ns = self._clock_ns()
+            if self._tripped and getattr(self.gate, "state", None) != "E_STOP":
+                self._tripped = False
 
     @property
     def running(self) -> bool:
@@ -59,14 +61,22 @@ class ExternalWatchdog:
         """Trip the gate if silence exceeds ``timeout_ms``; return True on trip."""
         now_clock = self._clock_ns()
         with self._lock:
+            if self._tripped and getattr(self.gate, "state", None) != "E_STOP":
+                # The gate was re-armed (an authorised human reset); re-arm
+                # the watchdog too so a renewed silence can trip it again.
+                self._tripped = False
             gap_ms = (now_clock - self._last_touch_ns) / 1e6
             if self._tripped or gap_ms <= self.timeout_ms:
                 return False
+            reason = f"watchdog:external_silence:{gap_ms:.1f}ms"
+        try:
+            self.gate.trip_watchdog(reason, self._now_ns())
+        except Exception:  # noqa: BLE001 - a failed trip must be retried next poll
+            return False
+        with self._lock:
             self._tripped = True
             self._trips += 1
-            self._last_trip_reason = f"watchdog:external_silence:{gap_ms:.1f}ms"
-            reason = self._last_trip_reason
-        self.gate.trip_watchdog(reason, self._now_ns())
+            self._last_trip_reason = reason
         return True
 
     def _run(self) -> None:
