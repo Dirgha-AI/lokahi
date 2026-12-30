@@ -338,12 +338,13 @@ jobs:
 
     # Four tests in this module skip themselves when the compiled module is
     # absent, so they only mean anything in a job that has just built it. The
-    # Hypothesis bridge target (`tests/test_wasm_bridge_fuzz.py`) skips the same
-    # way, so it runs here beside them rather than in the module-less suite job.
-    # This is the same module the `suite` job runs, narrowed to the reason it
-    # exists here: the artefact.
+    # Hypothesis targets (`tests/test_wasm_bridge_fuzz.py`, and the VLA WASM
+    # fast-path properties in `tests/test_vla_wasm_fuzz.py`) skip the same
+    # way, so they run here beside them rather than in the module-less suite
+    # job. This is the same module the `suite` job runs, narrowed to the reason
+    # it exists here: the artefact.
     - name: Audit regression tests that need the compiled WASM module
-      run: python -m pytest tests/test_audit_regressions.py tests/test_wasm_bridge_fuzz.py -q
+      run: python -m pytest tests/test_audit_regressions.py tests/test_wasm_bridge_fuzz.py tests/test_vla_wasm_fuzz.py -q
 
     # The rest of the unit tests live in the `suite` job, which collects a
     # superset of what `python tests/<file>.py` ran (verified file by file) and

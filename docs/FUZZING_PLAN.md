@@ -12,6 +12,8 @@ Fuzzing strategy for the Layer 1 WebAssembly deterministic pre-flight checks (`t
 | `manifest_check` | Rust function (manifest → CheckResult) | Rust | cargo-fuzz |
 | `arniko_check` | Rust function (findings → Option<String>) | Rust | cargo-fuzz |
 | Python bridge | `WasmtimePreflight.check(input_dict, manifest_dict)` | Python | Hypothesis (pytest) |
+| Policy frontends (`policy_cedar`, `policy_rego`, `policy_eval`) | `parse_cedar_to_ir`, `parse_rego_to_ir`, `lint_rego`, `evaluate_ir_explain` | Python | conformance fuzzer + Hypothesis (pytest) |
+| VLA WASM fast path (`vla_wasm`) | `default_vla_check(state, chunk, joint_limits, max_delta_rad)` | Python | conformance fuzzer + Hypothesis (pytest) |
 
 **Status of these targets, 2026-12-02.** All six are implemented and tracked in this tree. Five are
 Rust `cargo-fuzz` targets:
@@ -23,9 +25,13 @@ dependency: it is a libFuzzer binding that needs a native toolchain in the test 
 repository's runner is pytest, and Hypothesis gives the same property — no generated input crashes
 the bridge, and every result is a valid `PreflightVerdict`. The bridge target skips itself when
 `preflight.wasm` has not been built (the bridge's own fall-back contract), so it runs in the CI job
-that builds the module and skips in the one that does not. This document describes what the targets
-are meant to do; it is not a claim that fuzzing has been *run*, and no fuzzing result is quoted
-anywhere in this repository.
+that builds the module and skips in the one that does not. The policy-frontend targets
+(`policy_cedar`, `policy_rego`, `policy_eval`) and the VLA fast-path target (`vla_wasm`) are
+implemented in `conformance/fuzz/v1/fuzzer.py`, with the same contracts pinned as Hypothesis property
+tests in `tests/test_policy_frontends_fuzz.py` and `tests/test_vla_wasm_fuzz.py` (the VLA tests skip
+when the WASM module is absent and run in the `python` CI job that builds it). This document
+describes what the targets are meant to do; it is not a claim that fuzzing has been *run*, and no
+fuzzing result is quoted anywhere in this repository.
 
 ## Native Rust Fuzzing (cargo-fuzz)
 
