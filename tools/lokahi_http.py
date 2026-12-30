@@ -143,6 +143,11 @@ def make_handler(
 ):
     """Build a request handler class bound to one gateway.
 
+    When `spiffe_trust_domains` is configured the handler reads the peer
+    certificate's single ``spiffe://`` URI SAN and binds the full SPIFFE ID; the
+    caller (build_server/serve enforce this) must present the handler only
+    behind a TLS context that verifies client certificates against a trusted CA.
+
     `oauth_verifier`, when supplied, validates bearer JWTs (R1-02) and supplies
     the consumer identity for tool ACLs. `resource_metadata` is a
     `ResourceMetadata` used both for `/.well-known/oauth-protected-resource` and
@@ -1544,7 +1549,8 @@ def make_handler(
                 }
                 return identity, None, None, None
             header = self.headers.get("Authorization", "")
-            if tokens and (header.startswith("Bearer ") or not (basic_users or cert_principals)):
+            if tokens and (header.startswith("Bearer ")
+                           or not (basic_users or cert_principals or spiffe_domains)):
                 token = header[len("Bearer "):].strip() if header.startswith("Bearer ") else ""
                 matched = False
                 for known in tokens:
@@ -1562,7 +1568,7 @@ def make_handler(
                     "trusted": token in trusted_pep_token_set,
                 }
                 return identity, None, None, None
-            if basic_users and (header.startswith("Basic ") or not cert_principals):
+            if basic_users and (header.startswith("Basic ") or not (cert_principals or spiffe_domains)):
                 username = self._basic_auth_identity()
                 if username is None:
                     bump("auth_failures")

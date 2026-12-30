@@ -203,6 +203,10 @@ class TestSpiffeCertificateParsing(unittest.TestCase):
             "multi", cls.ca_key, cls.ca_name,
             uris=[SVID_ID, "spiffe://example.org/ns/default/sa/other"],
         )
+        cls.mixed_cert, _ = _cert(
+            "mixed", cls.ca_key, cls.ca_name,
+            uris=[SVID_ID, "https://example.org/x"],
+        )
         cls.http_cert, _ = _cert("http", cls.ca_key, cls.ca_name, uris=["https://example.org/x"])
 
     def _der(self, cert):
@@ -228,6 +232,9 @@ class TestSpiffeCertificateParsing(unittest.TestCase):
         self.assertEqual(ctx.exception.code, "svid_uri_missing")
         with self.assertRaises(spiffe.SpiffeError) as ctx:
             spiffe.spiffe_principal_from_der(self._der(self.multi_cert), ["example.org"])
+        self.assertEqual(ctx.exception.code, "svid_uri_ambiguous")
+        with self.assertRaises(spiffe.SpiffeError) as ctx:
+            spiffe.spiffe_principal_from_der(self._der(self.mixed_cert), ["example.org"])
         self.assertEqual(ctx.exception.code, "svid_uri_ambiguous")
 
 

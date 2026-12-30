@@ -23,6 +23,7 @@ __all__ = [
     "validate_trust_domain",
     "validate_trust_domains",
     "parse_spiffe_id",
+    "uri_sans_from_der",
     "spiffe_ids_from_der",
     "spiffe_principal_from_der",
 ]
@@ -119,8 +120,8 @@ def parse_spiffe_id(value: Any) -> dict[str, Any]:
     }
 
 
-def spiffe_ids_from_der(der: bytes) -> list[str]:
-    """Return every ``spiffe://`` URI SAN on a DER-encoded X.509 certificate."""
+def uri_sans_from_der(der: bytes) -> list[str]:
+    """Return every URI SAN on a DER-encoded X.509 certificate."""
     if not isinstance(der, (bytes, bytearray)) or not der:
         raise SpiffeError("certificate DER is empty", "certificate_invalid")
     try:
@@ -137,8 +138,12 @@ def spiffe_ids_from_der(der: bytes) -> list[str]:
         return []
     except Exception as exc:  # noqa: BLE001 - any parse failure is a refusal
         raise SpiffeError("certificate could not be parsed", "certificate_invalid") from exc
-    uris = [str(uri) for uri in san.get_values_for_type(x509.UniformResourceIdentifier)]
-    return [uri for uri in uris if uri.startswith("spiffe://")]
+    return [str(uri) for uri in san.get_values_for_type(x509.UniformResourceIdentifier)]
+
+
+def spiffe_ids_from_der(der: bytes) -> list[str]:
+    """Return every ``spiffe://`` URI SAN on a DER-encoded X.509 certificate."""
+    return [uri for uri in uri_sans_from_der(der) if uri.startswith("spiffe://")]
 
 
 def spiffe_principal_from_der(
@@ -158,11 +163,15 @@ def spiffe_principal_from_der(
     domains = validate_trust_domains(trusted_domains)
     if not domains:
         raise SpiffeError("no SPIFFE trust domains configured", "trust_domain_invalid")
-    ids = spiffe_ids_from_der(der)
+    uris = uri_sans_from_der(der)
+    ids = [uri for uri in uris if uri.startswith("spiffe://")]
     if not ids:
         raise SpiffeError("certificate has no SPIFFE URI SAN", "svid_uri_missing")
-    if len(ids) != 1:
-        raise SpiffeError("certificate carries more than one SPIFFE URI SAN", "svid_uri_ambiguous")
+    if len(uris) != 1:
+        raise SpiffeError(
+            "certificate must carry exactly one URI SAN (the SPIFFE ID)",
+            "svid_uri_ambiguous",
+        )
     parsed = parse_spiffe_id(ids[0])
     if parsed["trust_domain"] not in domains:
         raise SpiffeError(
