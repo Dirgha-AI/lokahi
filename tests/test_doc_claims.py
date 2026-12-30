@@ -204,6 +204,9 @@ def test_release_workflow_gates_upload_on_strict_signed_provenance():
     assert "--format json" in text
     assert "needs: [build, verify-provenance]" in text
     assert "name: verified-release-assets" in text
+    verify = text.index("  verify-provenance:")
+    publish = text.index("  publish:")
+    release_assets = text.index("  release-assets:")
     publish_block = text[publish:release_assets]
     assert "name: verified-release-assets" in publish_block
     assert "path: publish-input/" in publish_block
