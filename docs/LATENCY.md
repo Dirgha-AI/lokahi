@@ -10,7 +10,8 @@ runtime dependency to the core.
 - **In-process only.** The timed loop calls `lokahi.evaluate`,
   `lokahi.evaluate_rules` and `lokahi.outcome_for_verdict` directly. There is
   no gateway, HTTP, MCP transport, ledger append, signature keygen or disk I/O
-  inside the timed call. Gateway/transport latency is not measured here.
+  inside the timed call. The gateway's own HTTP decision path is measured separately
+  below (see "Gateway HTTP latency").
 - **This host's numbers, not a certification.** Timings are wall/CPU readings
   from one shared Linux x86_64 host (2 vCPU, load average around 16 during the
   measurement). They vary with host load and are reproduced by the command
@@ -42,6 +43,26 @@ scheduler preemption, not engine work. The gate is asserted on the CPU p99;
 wall-clock samples are reported alongside so nothing is hidden. On an unloaded
 host wall-clock p50/p95 track CPU time closely. See
 `benchmarks/results/policy_latency.json` for the raw stats.
+
+## Gateway HTTP latency
+
+`benchmarks/gateway_latency_bench.py` measures the built-in gateway end to end over
+localhost HTTP: client -> `POST /access/v1/evaluation` -> AuthZEN adapter -> policy
+engine -> response, on one keep-alive connection. B7 targets: **p95 < 10 ms,
+p99 < 25 ms**.
+
+Measured 2026-12-30 on the dock host (`Linux x86_64`, Python 3.13.5), 2,000 timed
+iterations after 50 warmup requests, command
+`python benchmarks/gateway_latency_bench.py --iterations 2000 --warmup 50 --out json`:
+
+| p50 (ms) | p95 (ms) | p99 (ms) | max (ms) | errors | B7 targets |
+|---|---|---|---|---|---|
+| 0.7516 | **1.9646** | **2.4581** | 3.7785 | 0 | **PASS** |
+
+The gateway sets `disable_nagle_algorithm` on its handler so the HTTP/1.1
+header/body split does not stall on TCP delayed-ACK (the same path measured above
+was ~44 ms p50 before that fix). A single shared-host reading — reproduce with the
+command above, do not quote it as a portable budget.
 
 ## Methodology
 
