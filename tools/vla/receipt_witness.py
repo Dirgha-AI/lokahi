@@ -193,7 +193,8 @@ def verify_bound_receipt(
                 if extra:
                     problems.append(f"binding_unexpected_member:{extra[0]}")
                 for key, value in expected.items():
-                    if body.get(key) != value:
+                    actual = body.get(key)
+                    if type(actual) is not type(value) or actual != value:
                         problems.append(f"binding_mismatch:{key}")
                         break
     return {
@@ -209,7 +210,7 @@ def _load_json(path: str, what: str) -> Any:
     try:
         with open(path, "r", encoding="utf-8") as handle:
             return json.load(handle)
-    except (OSError, UnicodeDecodeError, json.JSONDecodeError, RecursionError) as exc:
+    except (OSError, UnicodeDecodeError, ValueError, RecursionError) as exc:
         raise ReceiptBindingError("unreadable", f"cannot read {what} {path}: {exc}") from exc
 
 

@@ -222,6 +222,25 @@ def test_cli_verify_exit_codes(receipt, bound, tmp_path, capsys):
     assert exc.value.code == 3
 
 
+def test_huge_int_json_is_unreadable_and_bool_body_value_does_not_match(receipt, bound, tmp_path, capsys):
+    envelope, trust = bound
+    huge = tmp_path / "huge.json"
+    huge.write_text('{"a": ' + "9" * 5000 + "}", encoding="utf-8")
+    bound_path = tmp_path / "bound.json"
+    bound_path.write_text(json.dumps(envelope), encoding="utf-8")
+    trust_path = tmp_path / "trust.json"
+    trust_path.write_text(json.dumps(trust), encoding="utf-8")
+    assert bind_main(["verify", "--receipt", str(huge), "--bound", str(bound_path),
+                      "--trust", str(trust_path), "--now", str(ISSUED_AT + 1)]) == 2
+    assert "UNVERIFIABLE" in capsys.readouterr().err
+    forged = copy.deepcopy(envelope)
+    forged["body"]["step_count"] = True
+    forged = witness_receipts.sign_receipt(
+        {key: value for key, value in forged.items() if key != "signature"}, SIGNING_KEY)
+    assert verify_bound_receipt(receipt, forged, trust, now=ISSUED_AT + 1)["problems"] == [
+        "binding_mismatch:step_count"]
+
+
 def test_make_vla_receipt_witness_bind_writes_artifacts(artefacts):
     document, envelope = artefacts["receipt"], artefacts["witness-receipt"]
     trust, tampered = artefacts["witness-trust"], artefacts["witness-tampered"]
