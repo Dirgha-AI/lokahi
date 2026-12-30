@@ -463,7 +463,7 @@
                 "kind": "string_prefix",
                 "tool": "file.read",
                 "field": "path",
-                "prefix": "\ud83d\ude80"
+                "prefix": "🚀"
               }
             },
             {
@@ -473,7 +473,7 @@
                 "kind": "string_prefix",
                 "tool": "file.read",
                 "field": "path",
-                "prefix": "\u00e9"
+                "prefix": "é"
               }
             },
             {
@@ -493,7 +493,7 @@
             "step": 0,
             "tool": "file.read",
             "input": {
-              "path": "\ud83d\ude80 launch",
+              "path": "🚀 launch",
               "cmd": "line\nbreak"
             }
           },
@@ -501,7 +501,7 @@
             "step": 1,
             "tool": "file.read",
             "input": {
-              "path": "\u00e9clair",
+              "path": "éclair",
               "cmd": "other"
             }
           }
@@ -580,7 +580,7 @@
       "request": {
         "policy": {
           "bundle_version": "1",
-          "policy_id": "verdict/vector/\u00e9/\ud83d\ude80",
+          "policy_id": "verdict/vector/é/🚀",
           "rules": [
             {
               "rule_id": "eq",
@@ -600,17 +600,17 @@
             "tool": "file.read",
             "input": {
               "path": "x",
-              "\ue000": 1,
-              "\ud800\udc00": 2,
+              "": 1,
+              "𐀀": 2,
               "a": 3,
               "Z": 4,
-              "\u00e9": 5,
+              "é": 5,
               "a\u0001b": 6,
               "quote\"": "q",
               "back\\slash": "b",
               "line\n": "l",
               "nested": {
-                "\ud800\udc00": [
+                "𐀀": [
                   1,
                   2,
                   {
@@ -624,7 +624,7 @@
         ]
       },
       "expect": {
-        "canonical": "{\"actions_digest\":\"f91cc54e0bbe3bc3d4ef57fc54f5e01db27b9d697fcbd85171b55aa7be57976c\",\"decision\":\"PERMIT\",\"digest\":\"e8c8a72e56174c0f634b68cc853fbf8535f19f2d6725600f418b3465af9ea852\",\"matched_forbids\":[],\"matched_permits\":[\"eq\"],\"policy_digest\":\"fa01ad88f829bf118af355b321b5e3dfaba497aa212360b15b5b6084209a5931\",\"policy_id\":\"verdict/vector/\u00e9/\ud83d\ude80\",\"reasons\":[\"eq: permit matched\"],\"rule_coverage\":{\"eq\":\"matched\"},\"spec_version\":\"hetu-verdict/1\"}",
+        "canonical": "{\"actions_digest\":\"f91cc54e0bbe3bc3d4ef57fc54f5e01db27b9d697fcbd85171b55aa7be57976c\",\"decision\":\"PERMIT\",\"digest\":\"e8c8a72e56174c0f634b68cc853fbf8535f19f2d6725600f418b3465af9ea852\",\"matched_forbids\":[],\"matched_permits\":[\"eq\"],\"policy_digest\":\"fa01ad88f829bf118af355b321b5e3dfaba497aa212360b15b5b6084209a5931\",\"policy_id\":\"verdict/vector/é/🚀\",\"reasons\":[\"eq: permit matched\"],\"rule_coverage\":{\"eq\":\"matched\"},\"spec_version\":\"hetu-verdict/1\"}",
         "digest": "e8c8a72e56174c0f634b68cc853fbf8535f19f2d6725600f418b3465af9ea852"
       }
     },

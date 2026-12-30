@@ -526,7 +526,7 @@ function ruleCrossed(matcher, action) {
   if (kind === "tool_absent") return true;
   const field = matcher.field ? String(matcher.field) : "";
   const value = fieldValue(action.input, field);
-  if (value === MISSING) return false;
+  if (value === MISSING) return null;
   if (kind === "host_cidr") {
     if (typeof value !== "string") return null;
     if (typeof matcher.cidr === "string" && matcher.cidr.includes("/")) {

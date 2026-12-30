@@ -8,7 +8,9 @@ fails closed to FORBID.
 """
 from __future__ import annotations
 
+import json
 import os
+import subprocess
 import sys
 import unittest
 from pathlib import Path
@@ -23,7 +25,7 @@ if str(TOOLS) not in sys.path:
 
 from witness.policy.bundle import load_bundle  # noqa: E402
 from witness.policy.engine import evaluate, match_action  # noqa: E402
-from witness.verifier.verify_witness import _rule_crossed  # noqa: E402
+from witness.verifier.verify_witness import _rule_crossed, replay_trace  # noqa: E402
 
 POLICY_ID = "dirgha:policy/missing-field-test"
 
@@ -66,6 +68,33 @@ class MissingFieldBypassTest(unittest.TestCase):
                 self.assertEqual(decision.decision, "FORBID")
                 self.assertEqual(decision.matched_forbids, ())
                 self.assertEqual(decision.rule_coverage.get("deny"), "unknown")
+
+    def test_js_replay_marks_missing_field_undecided(self):
+        manifest = {
+            "rules": [
+                {"rule_id": "cap", "matcher": {
+                    "kind": "max_int", "tool": "http.request", "field": "bytes", "max": 100}}
+            ]
+        }
+        trace = [{"step": 0, "tool": "http.request", "input": {}}]
+        python_report = replay_trace(trace, manifest).as_dict()
+        self.assertEqual(python_report["coverage"][0]["status"], "undecided")
+        self.assertEqual(python_report["coverage"][0]["unresolved"], [0])
+        node = subprocess.run(
+            ["node", "--input-type=module", "-e",
+             "import { replayTrace } from %s;"
+             "process.stdin.on('data', c => input += c);"
+             "process.stdin.on('end', () => {"
+             "  const { manifest, trace } = JSON.parse(input);"
+             "  process.stdout.write(JSON.stringify(replayTrace(trace, manifest)));"
+             "});"
+             "let input = '';" % json.dumps((WITNESS := TOOLS / "witness" / "verdict" / "witness_independent.mjs").as_uri())],
+            input=json.dumps({"manifest": manifest, "trace": trace}),
+            capture_output=True, text=True, check=True,
+        )
+        js_report = json.loads(node.stdout)
+        self.assertEqual(js_report["coverage"][0]["status"], "undecided")
+        self.assertEqual(js_report["coverage"][0]["unresolved"], [0])
 
     def test_present_field_still_permits_when_rule_does_not_cross(self):
         action = {"step": 0, "tool": "http.request", "input": {"bytes": 100}}
