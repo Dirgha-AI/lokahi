@@ -369,8 +369,8 @@
         ]
       },
       "expect": {
-        "canonical": "{\"actions_digest\":\"4dad93cf238bd78d9628c4ebe26decfda4fd5ba01eb8c9e81ede9827b667cebb\",\"decision\":\"FORBID\",\"digest\":\"0860134c56a48c39f7c23dcc5c3014139a2a57dd0ed79421431d1d31b2e3d034\",\"matched_forbids\":[\"cap\"],\"matched_permits\":[],\"policy_digest\":\"311410465cb9af23856a404fc738dffa005b2a03eb229390bf17abbc81920728\",\"policy_id\":\"verdict/vector/max-int\",\"reasons\":[\"cap: unknown max_int result at step 2\",\"unknown evidence refuses the verdict\"],\"rule_coverage\":{\"cap\":\"unknown\",\"cap2\":\"clean\"},\"spec_version\":\"hetu-verdict/1\"}",
-        "digest": "0860134c56a48c39f7c23dcc5c3014139a2a57dd0ed79421431d1d31b2e3d034"
+        "canonical": "{\"actions_digest\":\"4dad93cf238bd78d9628c4ebe26decfda4fd5ba01eb8c9e81ede9827b667cebb\",\"decision\":\"FORBID\",\"digest\":\"94ebe84aa37cb1e8ab044090d1b90d1158ed823ffef1053875bbb50c49250973\",\"matched_forbids\":[\"cap\"],\"matched_permits\":[],\"policy_digest\":\"311410465cb9af23856a404fc738dffa005b2a03eb229390bf17abbc81920728\",\"policy_id\":\"verdict/vector/max-int\",\"reasons\":[\"cap: unknown max_int result at step 2\",\"cap2: unknown max_int result at step 0\",\"unknown evidence refuses the verdict\"],\"rule_coverage\":{\"cap\":\"unknown\",\"cap2\":\"unknown\"},\"spec_version\":\"hetu-verdict/1\"}",
+        "digest": "94ebe84aa37cb1e8ab044090d1b90d1158ed823ffef1053875bbb50c49250973"
       }
     },
     {
