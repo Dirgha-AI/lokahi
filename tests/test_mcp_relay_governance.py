@@ -182,3 +182,20 @@ def test_invalid_classifier_config_fails_closed_at_startup(tmp_path):
         assert "LOKAHI_CONTENT_CLASSIFIER" in relay.stderr_text()
     finally:
         relay.close_quietly()
+
+
+def test_allowlist_and_strict_contract_work_together(tmp_path):
+    with start_governed_relay(
+        tmp_path,
+        relay_args=["--allowed-method", "resources/read", "--response-contract", "strict"],
+    ) as relay:
+        relay.send({"jsonrpc": "2.0", "id": 1, "method": "resources/list"})
+        refused = relay.read_json()
+        assert refused["id"] == 1
+        assert refused["error"]["code"] == -32601
+
+        relay.send({"jsonrpc": "2.0", "id": 2, "method": "resources/read"})
+        allowed = relay.read_json()
+        assert allowed["id"] == 2
+        assert allowed["result"]["method"] == "resources/read"
+        assert relay.close_and_wait() == 0

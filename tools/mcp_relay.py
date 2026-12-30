@@ -101,9 +101,11 @@ Method allowlist and strict response contract (G-33):
   JSON-RPC ``-32601`` error (notifications are dropped), never the host.
 * ``response_contract="strict"`` (CLI ``--response-contract strict``) refuses
   anything the relay cannot scan or correlate: host error responses (no
-  ``result``), uncorrelated ids, id-less notifications, unparseable lines and
-  a classifier config that fails to resolve all return a ``-32001`` refusal
-  instead of passing through. ``compat`` keeps the legacy pass-through.
+  ``result``), uncorrelated ids, unparseable lines and a classifier config
+  that fails to resolve all return a ``-32001`` refusal instead of passing
+  through; id-less host notifications are dropped and logged. Allowlisted
+  non-``tools/call`` replies are correlated and pass through unscanned.
+  ``compat`` keeps the legacy pass-through.
 
 Concurrency: two daemon threads (agent->host, host->agent) plus the main
 thread supervising lifecycle. One relay lock serialises ledger appends
@@ -564,8 +566,23 @@ class McpRelay:
                 if decision.verdict == lokahi_ops.PASSTHROUGH:
                     # Non-tools/call (or a response/notification): the
                     # gateway decided passthrough with no ledger entry;
-                    # forward the original bytes untouched.
-                    if not self._forward_to_host(raw, pending=None):
+                    # forward the original bytes untouched. An allowlisted
+                    # request with an id is correlated so a strict response
+                    # contract recognises its reply instead of refusing it.
+                    pending_info: Optional[dict[str, Any]] = None
+                    if (isinstance(msg, dict)
+                            and isinstance(msg.get("method"), str)
+                            and msg.get("method") != "tools/call"
+                            and msg.get("id") is not None):
+                        key = _id_key(msg.get("id"))
+                        if key is not None:
+                            pending_info = {
+                                "key": key,
+                                "tool": None,
+                                "action_digest": "",
+                                "request_id": msg.get("id"),
+                            }
+                    if not self._forward_to_host(raw, pending=pending_info):
                         break
                     continue
 
@@ -662,7 +679,9 @@ class McpRelay:
                         if key is not None:
                             with self._pending_lock:
                                 info = self._pending.pop(key, None)
-                        if info is not None and "result" in msg:
+                        if info is not None and info.get("tool") is None:
+                            chunk = raw  # allowlisted passthrough reply, not a tool result
+                        elif info is not None and "result" in msg:
                             try:
                                 chunk = self._scan_host_result(raw, msg, info)
                             except RelayClassifierConfigError as exc:
