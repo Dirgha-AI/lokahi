@@ -852,8 +852,6 @@ def target_policy_cedar(rng: random.Random, seeds: Seeds) -> None:
     for profile in ("robot", "agent"):
         try:
             ir = policy.parse_cedar_to_ir(source, profile=profile)
-        except policy.PolicyFrontendError:
-            continue
         except Exception as exc:  # noqa: BLE001
             raise Finding(f"parse_cedar_to_ir({profile}) raised {type(exc).__name__}: {exc}")
         _check_policy_ir(ir, "cedar", profile)
@@ -865,8 +863,6 @@ def target_policy_rego(rng: random.Random, seeds: Seeds) -> None:
     for profile in ("robot", "agent"):
         try:
             ir = policy.parse_rego_to_ir(source, profile=profile)
-        except policy.PolicyFrontendError:
-            continue
         except Exception as exc:  # noqa: BLE001
             raise Finding(f"parse_rego_to_ir({profile}) raised {type(exc).__name__}: {exc}")
         _check_policy_ir(ir, "rego", profile)
@@ -880,6 +876,29 @@ def target_policy_rego(rng: random.Random, seeds: Seeds) -> None:
             finding.rule_id in ("LOK001", "LOK002", "LOK003", "LOK004")
             and isinstance(finding.to_dict(), dict) for finding in findings),
             "lint_rego returned a malformed finding list")
+
+
+def _ir_well_formed(ir: Any) -> bool:
+    if not isinstance(ir, Mapping) or not isinstance(ir.get("rules"), list):
+        return False
+    for rule in ir["rules"]:
+        if not isinstance(rule, Mapping) or rule.get("verdict", rule.get("effect")) not in (policy.ALLOW, policy.REFUSE):
+            return False
+        conditions = rule.get("conditions")
+        if conditions is None:
+            continue
+        if not isinstance(conditions, (list, tuple)):
+            return False
+        for condition in conditions:
+            if not isinstance(condition, Mapping):
+                return False
+            operand = condition.get("operand")
+            operator = condition.get("operator")
+            if not isinstance(operand, str) or not operand:
+                return False
+            if not isinstance(operator, str) or operator not in policy._CONDITION_OPS:
+                return False
+    return True
 
 
 def target_policy_eval(rng: random.Random, seeds: Seeds) -> None:
@@ -910,8 +929,10 @@ def target_policy_eval(rng: random.Random, seeds: Seeds) -> None:
     if explain["matched_refuse"]:
         _check(verdict == policy.REFUSE, "a REFUSE rule matched but the verdict is not REFUSE")
     if verdict == policy.ALLOW:
-        _check(explain["matched_allow"] and not explain["indeterminate"] and not explain["malformed"],
-               "ALLOW without a matched allow rule or with indeterminate/malformed state")
+        _check(explain["matched_allow"] and not explain["indeterminate"] and not explain["malformed"]
+               and _ir_well_formed(ir)
+               and (context is None or isinstance(context, Mapping)),
+               "ALLOW without a matched allow rule, from a malformed IR, or with a malformed context")
 
 
 def _floats(value: Any) -> Optional[list[float]]:

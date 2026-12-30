@@ -54,8 +54,13 @@ def _refusal(reason: str, elapsed_us: float | None = None) -> dict[str, Any]:
 
 def parse_wasm_result(raw: bytes, elapsed_us: float, max_gate_eval_us: float) -> dict[str, Any]:
     """Decode a WASM result buffer; anything unreadable or out of contract refuses."""
-    if (not isinstance(elapsed_us, (int, float)) or isinstance(elapsed_us, bool)
-            or not math.isfinite(float(elapsed_us)) or float(elapsed_us) < 0.0):
+    elapsed_f: float | None = None
+    if isinstance(elapsed_us, (int, float)) and not isinstance(elapsed_us, bool):
+        try:
+            elapsed_f = float(elapsed_us)
+        except (OverflowError, ValueError):
+            elapsed_f = None
+    if elapsed_f is None or not math.isfinite(elapsed_f) or elapsed_f < 0.0:
         return _refusal("vla:elapsed_invalid")
     try:
         doc = json.loads(raw.decode("utf-8"))
@@ -73,12 +78,18 @@ def parse_wasm_result(raw: bytes, elapsed_us: float, max_gate_eval_us: float) ->
     layer = doc.get("layer")
     if not isinstance(layer, str) or not layer:
         layer = "layer1_wasm_vla"
-    if not isinstance(max_gate_eval_us, (int, float)) or isinstance(max_gate_eval_us, bool) or not math.isfinite(float(max_gate_eval_us)):
+    budget_f: float | None = None
+    if isinstance(max_gate_eval_us, (int, float)) and not isinstance(max_gate_eval_us, bool):
+        try:
+            budget_f = float(max_gate_eval_us)
+        except (OverflowError, ValueError):
+            budget_f = None
+    if budget_f is None or not math.isfinite(budget_f):
         verdict = "REFUSE"
         reasons.append("vla:budget_invalid")
-    elif elapsed_us > max_gate_eval_us:
+    elif elapsed_f > budget_f:
         verdict = "REFUSE"
-        reasons.append(f"vla:budget_exceeded:{elapsed_us:.1f}us>{max_gate_eval_us:.1f}us")
+        reasons.append(f"vla:budget_exceeded:{elapsed_f:.1f}us>{budget_f:.1f}us")
     return {
         "available": True,
         "verdict": verdict,
@@ -97,7 +108,10 @@ class VlaWasmGate:
         self.wasm_path = wasm_path or default_wasm_path()
         if not os.path.exists(self.wasm_path):
             raise VlaWasmUnavailable(f"WASM module not found: {self.wasm_path}")
-        self.max_gate_eval_us = float(max_gate_eval_us)
+        try:
+            self.max_gate_eval_us = float(max_gate_eval_us)
+        except (OverflowError, ValueError, TypeError):
+            self.max_gate_eval_us = float("nan")
         self.max_input_bytes = max_input_bytes
         try:
             self._engine = wasmtime.Engine()
@@ -168,11 +182,12 @@ def default_vla_check(
 ) -> dict[str, Any]:
     """Run the WASM check, or return UNAVAILABLE (callers fail closed)."""
     path = wasm_path or default_wasm_path()
-    budget_valid = (
-        isinstance(max_gate_eval_us, (int, float))
-        and not isinstance(max_gate_eval_us, bool)
-        and math.isfinite(float(max_gate_eval_us))
-    )
+    budget_valid = False
+    if isinstance(max_gate_eval_us, (int, float)) and not isinstance(max_gate_eval_us, bool):
+        try:
+            budget_valid = math.isfinite(float(max_gate_eval_us))
+        except (OverflowError, ValueError):
+            budget_valid = False
     key = (path, float(max_gate_eval_us)) if budget_valid else None
     with _LOCK:
         try:

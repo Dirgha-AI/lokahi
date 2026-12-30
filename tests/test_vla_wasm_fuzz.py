@@ -149,9 +149,9 @@ RAW = st.one_of(
 )
 BUDGET = st.one_of(
     st.floats(-10, 10000), SPECIAL_FLOATS,
-    st.integers(-5, 10000), st.sampled_from([True, False, None, "2000"]),
+    st.integers(-5, 10000), st.sampled_from([True, False, None, "2000", 10**400, -(10**400)]),
 )
-ELAPSED = st.one_of(st.floats(-10, 10000), SPECIAL_FLOATS)
+ELAPSED = st.one_of(st.floats(-10, 10000), SPECIAL_FLOATS, st.sampled_from([10**400, -(10**400)]))
 
 
 @given(raw=RAW, elapsed=ELAPSED, budget=BUDGET)
@@ -160,14 +160,27 @@ def test_parse_wasm_result_never_raises_and_refuses_out_of_contract(raw, elapsed
     result = parse_wasm_result(raw, elapsed, budget)
     assert result["verdict"] in ("ALLOW", "REFUSE")
     assert isinstance(result["reasons"], list) and all(isinstance(r, str) for r in result["reasons"])
-    budget_ok = (isinstance(budget, (int, float)) and not isinstance(budget, bool)
-                 and math.isfinite(float(budget)))
+    budget_ok = False
+    if isinstance(budget, (int, float)) and not isinstance(budget, bool):
+        try:
+            budget_ok = math.isfinite(float(budget))
+        except OverflowError:
+            budget_ok = False
     if result["verdict"] == "ALLOW":
         assert budget_ok and math.isfinite(elapsed) and elapsed <= float(budget)
         doc = json.loads(raw.decode("utf-8"))
         assert isinstance(doc, dict) and doc.get("verdict") == "ALLOW"
         assert isinstance(doc.get("reasons", []), list)
         assert all(isinstance(reason, str) for reason in doc.get("reasons", []))
+
+
+def test_huge_int_elapsed_and_budget_refuse_without_raising():
+    assert parse_wasm_result(b'{"verdict":"ALLOW"}', 10**400, 2000.0)["reasons"] == ["vla:elapsed_invalid"]
+    assert parse_wasm_result(b'{"verdict":"ALLOW"}', 10.0, 10**400)["reasons"] == ["vla:budget_invalid"]
+    result = default_vla_check([0.0], [[0.0]], [[-1.0, 1.0]], 0.5, max_gate_eval_us=10**400)
+    assert result["verdict"] in ("REFUSE", "UNAVAILABLE")
+    if result["available"]:
+        assert result["verdict"] == "REFUSE" and result["reasons"] == ["vla:budget_invalid"]
 
 
 @requires_wasm

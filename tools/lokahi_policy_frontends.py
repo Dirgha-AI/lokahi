@@ -2173,7 +2173,9 @@ def evaluate_ir_explain(ir: Mapping[str, Any], principal: Any = None,
             result["verdict"] = INDETERMINATE
             result["malformed"] = True
             return result
-        conditions = rule.get("conditions") or []
+        conditions = rule.get("conditions")
+        if conditions is None:
+            conditions = []
         if not isinstance(conditions, Sequence) or isinstance(conditions, (str, bytes)):
             result["verdict"] = INDETERMINATE
             result["malformed"] = True
@@ -2201,7 +2203,8 @@ def evaluate_ir_explain(ir: Mapping[str, Any], principal: Any = None,
                 and _scope_matches(rule.get("action"), supplied_action)
                 and _scope_matches(rule.get("resource"), supplied_resource)):
             return False
-        for condition in rule.get("conditions") or []:
+        conditions = rule.get("conditions")
+        for condition in ([] if conditions is None else conditions):
             matched = _condition_matches(condition, values)
             if matched is None:
                 return None

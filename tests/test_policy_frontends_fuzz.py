@@ -156,7 +156,8 @@ RULE = st.fixed_dictionaries(
         "principal": JSON_VALUES,
         "action": JSON_VALUES,
         "resource": JSON_VALUES,
-        "conditions": st.lists(CONDITION, max_size=3),
+        "conditions": st.one_of(st.lists(CONDITION, max_size=3),
+                                st.sampled_from([None, 0, False, "", {}])),
     },
     optional={"effect": st.sampled_from(["ALLOW", "REFUSE"])},
 )
@@ -235,6 +236,21 @@ def test_unhashable_condition_operator_is_indeterminate_not_a_crash():
     for operator in ([1, 2], {"op": "=="}):
         condition = {"operand": "context.region", "operator": operator, "value": "eu"}
         assert pf._condition_matches(condition, values) is None
+
+
+def test_falsey_non_sequence_conditions_are_malformed_not_unconditional():
+    def doc(conditions):
+        return {"format": "lokahi-rule-ir/1", "default": REFUSE, "rules": [{
+            "id": "allow-all", "verdict": ALLOW, "principal": {"operator": "any"},
+            "action": {"operator": "any"}, "resource": {"operator": "any"},
+            "conditions": conditions}]}
+
+    for conditions in (0, False, "", {}, 1):
+        explain = evaluate_ir_explain(doc(conditions), context={})
+        assert explain["verdict"] == INDETERMINATE and explain["malformed"] is True
+        assert evaluate_ir(doc(conditions), context={}) == INDETERMINATE
+    for conditions in (None, []):
+        assert evaluate_ir(doc(conditions), context={}) == ALLOW
 
 
 def test_robot_profile_discards_allow_rules_on_any_parse_error():
