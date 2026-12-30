@@ -259,7 +259,7 @@ serial chain.
 
 Receipts are **in this tree**: `tools/vla/rollout_receipt.py` builds a signed, hash-chained record of an episode, and `verify_receipt` checks it offline — recomputing the chain and the summary, enforcing the verdict vocabulary, requiring `allowed` to agree with the verdict, and requiring a per-step `gate_eval_us`. A malformed receipt (non-mapping entries, non-numeric latency, non-string signature value, deeply nested JSON) returns a failed verification report instead of raising; an unreadable file stays exit 2 and a tampered receipt exit 1. The `lokahi-vla-verify` CLI ships with it. Two things a receipt does **not** prove, and the verifier now says so in its own report: `manifest_hash` names a manifest the verifier never saw (*declared, not verified*), and the latency is the value the gate recorded at the time. The latency and injection benchmark harness is in this tree (`benchmarks/vla_lag_and_safety_bench.py`; results and limits in `docs/BENCHMARKS.md` §1). Its correctness columns are published there; latency numbers from the synthetic rig are explicitly not citable, and no hardware benchmark has been run. No performance number is quoted in this document.
 
-The folded Dirgha Witness layer (`lokahi.witness`, `docs/WITNESS.md`) is in the same package and CI run: it verifies `hetu-witness/1` witnesses and `hetu-receipt/1` receipts and carries the Merkle, checkpoint and transparency-log primitives. The VLA rollout receipt (`lokahi-vla-receipt/1`) is verified by `lokahi-vla-verify`, and `tools/vla/receipt_witness.py` (`lokahi-vla-bind`) binds it into a signed `hetu-receipt/1` envelope whose integer/string-only body pins the rollout receipt's canonical SHA-256 digest, ledger root, manifest hash, policy, execution mode, episode id, counts and timestamps; `verify_bound_receipt` (CLI `lokahi-vla-bind verify`) checks both layers together against a `hetu-key-trust/1` store. The `receipt` CI job runs `lokahi-vla-verify`, `lokahi-witness witness ledger receipts verify` and `lokahi-vla-bind verify` on the same artefacts in the same run, and expects exit 1 for a tampered rollout receipt or a tampered binding. The binding is a `hetu-receipt/1` receipt, not a `hetu-witness/1` refutation witness; the two wire formats stay separate.
+The folded Dirgha Witness layer (`lokahi.witness`, `docs/WITNESS.md`) is in the same package and CI run: it verifies `hetu-witness/1` witnesses and `hetu-receipt/1` receipts and carries the Merkle, checkpoint and transparency-log primitives. The VLA rollout receipt (`lokahi-vla-receipt/1`) is verified by `lokahi-vla-verify`, and `tools/vla/receipt_witness.py` (`lokahi-vla-bind`) binds it into a signed `hetu-receipt/1` envelope whose integer/string-only body pins the rollout receipt's canonical SHA-256 digest, ledger root, manifest hash, policy, execution mode, episode id, counts and timestamps; `verify_bound_receipt` (CLI `lokahi-vla-bind verify`, with `--max-age` as the optional freshness window) checks both layers together against a `hetu-key-trust/1` store. The `receipt` CI job runs `lokahi-vla-verify`, `lokahi-witness witness ledger receipts verify` and `lokahi-vla-bind verify` on the same artefacts in the same run, and expects exit 1 for a tampered rollout receipt or a tampered binding. The binding is a `hetu-receipt/1` receipt, not a `hetu-witness/1` refutation witness; the two wire formats stay separate.
 
 ## Limits of what this version knows
 
@@ -355,7 +355,9 @@ if result["verdict"] != "COMPLIANT":
   only; hand joints are checked by limits and the delta bound, not by geometry.
   Joint velocities default to zero when the caller does not pass
   `joint_velocities_deg_s`. `tests/test_vla_dex_arm_01.py` covers the boundary,
-  the Rule 14 refusals and the hold profile.
+  the Rule 14 refusals and the hold profile; `tests/test_vla_installed_27dof.py`
+  runs the 27-DoF boundary at the joint-limit, per-step-delta and 100-row
+  edges against the installed wheel in the `installed-vla` CI job.
 
 ## Fail-closed completeness
 
@@ -379,3 +381,13 @@ allow when it could not decide.
   unreadable or out-of-contract result buffers are `REFUSE` with a `vla:*`
   reason; a non-finite `max_gate_eval_us` is `REFUSE` (`vla:budget_invalid`).
   Pinned in `tests/test_vla_fail_closed_completeness.py`.
+- **Bounded inputs and structure checks (threat review, SANC-528).**
+  `LokahiVLAGate.evaluate_step` refuses an action chunk longer than 100 rows
+  (`structural:chunk_too_long:<n>>100`) before parsing it, so the gate's
+  budget cannot be turned into unbounded work; the 27-DoF boundary refuses
+  boolean and string joint values (`input:invalid_*`); `verify_receipt`
+  refuses an out-of-domain `execution_mode`, non-string `policy_id`/`episode_id`/
+  `node` or non-integer `created_ts_ns`. `lokahi-vla-bind verify --max-age`
+  (and `verify_bound_receipt(max_age_s=...)`) bounds how old a binding may be;
+  without it only the future-date skew and the trust store's key window are
+  enforced. Pinned in `tests/test_vla_threat_review_fixes.py`.

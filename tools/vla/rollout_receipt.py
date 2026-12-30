@@ -573,6 +573,18 @@ def _verify_receipt(
         return report
     report.add("structure", True, f"{len(required)} fields present")
 
+    if receipt.get("execution_mode") not in EXECUTION_MODES:
+        report.add("structure", False, f"execution_mode {receipt.get('execution_mode')!r} is not one of {EXECUTION_MODES}")
+    else:
+        report.add("structure", True, str(receipt["execution_mode"]))
+    for name in ("policy_id", "episode_id", "node"):
+        value = receipt.get(name)
+        if not isinstance(value, str) or not value:
+            report.add("structure", False, f"{name} is not a non-empty string")
+    created = receipt.get("created_ts_ns")
+    if isinstance(created, bool) or not isinstance(created, int) or created < 0:
+        report.add("structure", False, "created_ts_ns is not a non-negative integer")
+
     if not _is_hex_digest(receipt.get("manifest_hash")):
         report.add("manifest_hash", False, "manifest_hash is not a 64-character hex digest")
     else:

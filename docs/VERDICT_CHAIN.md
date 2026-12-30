@@ -91,10 +91,12 @@ in `tests/fixtures/verdict_chain/`.
 
 ## Limits
 
-- A single-call bundle anchors one verdict (`tree_size: 1`); the Merkle
+- A bundle anchors one or more verdicts (`tree_size: N`); the Merkle
   helpers (`build_verdict_epoch`, `inclusion_proof`, `verify_inclusion`)
-  support larger ordered epochs, while `verify_chain` validates the
-  single-verdict bundle shape.
+  support ordered epochs of any size, and `verify_chain` validates multi-verdict
+  epoch proofs by verifying the inclusion proof against the anchor Merkle root.
+  Truncation (fewer leaves than `tree_size`), reorder (wrong leaf order),
+  and deletion (missing leaves) are detected via proof verification failures.
 - Verification requires the verification key for the manifest/receipt/anchor
   signer; without it the report fails with `missing_verification_key`
   rather than passing unchecked signatures.

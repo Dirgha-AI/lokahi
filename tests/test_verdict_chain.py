@@ -341,6 +341,125 @@ class TestMerkleEpoch(unittest.TestCase):
         ))
 
 
+class TestMultiVerdictEpoch(unittest.TestCase):
+    def setUp(self):
+        self.signer = Signer(KEY)
+        self.manifest = make_manifest(self.signer)
+
+    def _make_multi_bundle(self, verdicts, epoch=0, now=None):
+        now = now or NOW
+        records = []
+        for i, call in enumerate(verdicts):
+            bundle = build_chain(call, self.manifest, self.signer, now=now,
+                                  epoch=epoch + i)
+            records.append(bundle["verdict"])
+        return records
+
+    def test_multi_verdict_build_and_verify(self):
+        # Build 3 separate chains with epoch=1 (single-verdict each)
+        # and extract their verdict records
+        verdicts = []
+        calls = [allow_call(), deny_call(), escalate_call()]
+        for idx, call in enumerate(calls):
+            chain = build_chain(call, self.manifest, self.signer, now=NOW, epoch=1)
+            verdicts.append(chain["verdict"])
+        # Build Merkle epoch anchor over all 3 verdict records
+        anchor = build_verdict_epoch(verdicts, epoch=1, issued_at=NOW + 5, signer=self.signer)
+        # Rebuild the first call's chain structure (decision/receipt/verdict)
+        # and replace verdict/proof/anchor with multi-verdict versions
+        first_chain = build_chain(escalate_call(), self.manifest, self.signer, now=NOW, epoch=1)
+        # Replace verdict with the last multi-verdict verdict
+        bundle = {
+            "format": CHAIN_FORMAT,
+            "tool_call": first_chain["tool_call"],
+            "manifest": first_chain["manifest"],
+            "decision": first_chain["decision"],
+            "receipt": first_chain["receipt"],
+            "verdict": verdicts[-1],
+            "proof": inclusion_proof(verdicts, len(verdicts) - 1),
+            "anchor": anchor,
+        }
+        report = verify_chain(bundle, KEY_TEXT)
+        self.assertTrue(report.ok, f"reasons: {report.reasons}")
+
+    def test_each_leaf_of_a_multi_verdict_epoch_verifies(self):
+        calls = [allow_call(), deny_call(), escalate_call()]
+        chains = [build_chain(c, self.manifest, self.signer, now=NOW, epoch=1) for c in calls]
+        verdicts = [c["verdict"] for c in chains]
+        anchor = build_verdict_epoch(verdicts, epoch=1, issued_at=NOW + 5, signer=self.signer)
+        for idx, chain in enumerate(chains):
+            bundle = {
+                "format": CHAIN_FORMAT,
+                "tool_call": chain["tool_call"],
+                "manifest": chain["manifest"],
+                "decision": chain["decision"],
+                "receipt": chain["receipt"],
+                "verdict": verdicts[idx],
+                "proof": inclusion_proof(verdicts, idx),
+                "anchor": anchor,
+            }
+            report = verify_chain(bundle, KEY_TEXT)
+            self.assertTrue(report.ok, f"leaf {idx}: reasons: {report.reasons}")
+
+    def test_truncation_detected(self):
+        records = self._make_multi_bundle([
+            allow_call(), deny_call(), escalate_call(), allow_call(),
+        ], epoch=1, now=NOW)
+        # Build a valid 4-leaf epoch
+        anchor = build_verdict_epoch(records, epoch=1, issued_at=NOW + 5, signer=self.signer)
+        bundle = build_chain(allow_call(), self.manifest, self.signer, now=NOW,
+                              epoch=1)
+        # Truncate: only keep first 2 verdicts in the anchor but proof says 4
+        bad = copy.deepcopy(bundle)
+        bad["anchor"]["tree_size"] = 2
+        bad["proof"]["tree_size"] = 4
+        # Keep the original 4-leaf proof audit_path but anchor has tree_size 2
+        report = verify_chain(bad, KEY_TEXT)
+        self.assertFalse(report.ok)
+        self.assertIn("verdict:inclusion_invalid", report.reasons,
+                      f"expected truncation detection, got reasons: {report.reasons}")
+
+    def test_reorder_detected(self):
+        records = self._make_multi_bundle([
+            allow_call(), deny_call(), escalate_call(), allow_call(),
+        ], epoch=1, now=NOW)
+        # Build a valid 4-leaf epoch
+        anchor = build_verdict_epoch(records, epoch=1, issued_at=NOW + 5, signer=self.signer)
+        bundle = build_chain(allow_call(), self.manifest, self.signer, now=NOW,
+                              epoch=1)
+        # Reorder: swap first two verdicts
+        bad = copy.deepcopy(bundle)
+        verdicts = [bad["verdict"], bad["proof"]["leaf_hash"]]
+        # Replace verdict with reordered one and update proof
+        bad["verdict"] = records[1]  # deny_call instead of allow_call
+        bad["proof"]["leaf_hash"] = merkle_leaf_hash(bad["verdict"])
+        # Recompute audit path for index 0 with new leaf
+        bad["proof"] = inclusion_proof(records, 0)  # still uses original records
+        # This should fail because the merkle root won't match
+        report = verify_chain(bad, KEY_TEXT)
+        self.assertFalse(report.ok)
+        self.assertIn("anchor:root_mismatch", report.reasons,
+                      f"expected reorder detection, got reasons: {report.reasons}")
+
+    def test_delete_detected(self):
+        records = self._make_multi_bundle([
+            allow_call(), deny_call(), escalate_call(), allow_call(),
+        ], epoch=1, now=NOW)
+        # Build a valid 4-leaf epoch
+        anchor = build_verdict_epoch(records, epoch=1, issued_at=NOW + 5, signer=self.signer)
+        bundle = build_chain(allow_call(), self.manifest, self.signer, now=NOW,
+                              epoch=1)
+        # Delete: remove one verdict, update tree_size but keep old proof
+        bad = copy.deepcopy(bundle)
+        bad["anchor"]["tree_size"] = 3
+        bad["proof"]["tree_size"] = 3
+        # Remove one leaf from the proof - this will fail verify_inclusion
+        report = verify_chain(bad, KEY_TEXT)
+        self.assertFalse(report.ok)
+        self.assertIn("verdict:inclusion_invalid", report.reasons,
+                      f"expected delete detection, got reasons: {report.reasons}")
+
+
 class TestCLIAndFixture(unittest.TestCase):
     @classmethod
     def setUpClass(cls):

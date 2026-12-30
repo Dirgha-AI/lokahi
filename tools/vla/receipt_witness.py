@@ -138,7 +138,13 @@ def bind_rollout_receipt(
         issuer = _public_key_hex(private_key_hex)
     except Exception as exc:  # noqa: BLE001 - bad key material is a refusal
         raise ReceiptBindingError("malformed", f"signing key is not 32-byte hex: {exc}") from exc
-    issued = int(time.time()) if issued_at is None else int(issued_at)
+    if issued_at is None:
+        issued = int(time.time())
+    else:
+        if (isinstance(issued_at, bool) or not isinstance(issued_at, int)
+                or not 0 <= issued_at <= 2**63 - 1):
+            raise ReceiptBindingError("malformed", "issued_at must be a non-negative 63-bit integer")
+        issued = issued_at
     unsigned = {
         "schema": WITNESS_RECEIPT_SCHEMA,
         "receipt_id": receipt_id or ("urn:uuid:" + str(uuid.uuid4())),
@@ -158,9 +164,15 @@ def verify_bound_receipt(
     trust: Mapping[str, Any] | str,
     *,
     now: int,
+    max_age_s: int | None = None,
     pubkey: str | None = None,
 ) -> dict[str, Any]:
-    """Verify the rollout receipt and its `hetu-receipt/1` binding together."""
+    """Verify the rollout receipt and its `hetu-receipt/1` binding together.
+
+    ``max_age_s`` bounds how old the binding may be at ``now``; without it the
+    witness verifier enforces only the future-date skew and the trust store's
+    key window, so a captured binding can be replayed while its key is valid.
+    """
     problems: list[str] = []
     rollout_info: dict[str, Any] = {"ok": False, "status": "UNVERIFIABLE", "reason": "verifier_error"}
     try:
@@ -175,7 +187,8 @@ def verify_bound_receipt(
     witness_ok = False
     try:
         witness_receipts = _witness_receipts()
-        witness_info = witness_receipts.verify_receipt_document(envelope, trust, now=int(now))
+        witness_info = witness_receipts.verify_receipt_document(
+            envelope, trust, now=int(now), max_age_s=max_age_s)
         witness_ok = True
     except Exception as exc:  # noqa: BLE001 - any witness rejection is a failed verification
         problems.append(f"witness_receipt:{exc}")
@@ -225,6 +238,7 @@ def main(argv: Sequence[str] | None = None) -> int:
     verify.add_argument("--bound", required=True, help="hetu-receipt/1 binding envelope JSON")
     verify.add_argument("--trust", required=True, help="hetu-key-trust/1 trust store JSON")
     verify.add_argument("--now", required=True, type=int, help="evaluation time (Unix seconds)")
+    verify.add_argument("--max-age", type=int, default=None, help="reject a binding older than this many seconds")
     verify.add_argument("--pubkey", help="pinned rollout receipt Ed25519 public key (64 hex)")
     verify.add_argument("--json", action="store_true", help="emit a machine-readable report")
     try:
@@ -240,7 +254,7 @@ def main(argv: Sequence[str] | None = None) -> int:
     except ReceiptBindingError as exc:
         print(f"RECEIPT UNVERIFIABLE: {exc}", file=sys.stderr)
         return 2
-    result = verify_bound_receipt(receipt, envelope, trust, now=args.now, pubkey=args.pubkey)
+    result = verify_bound_receipt(receipt, envelope, trust, now=args.now, max_age_s=args.max_age, pubkey=args.pubkey)
     if args.json:
         print(json.dumps(result, indent=2, sort_keys=True, default=str))
     elif result["ok"]:
