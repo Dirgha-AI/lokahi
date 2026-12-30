@@ -20,6 +20,14 @@ import time
 from typing import Any, Mapping, Sequence
 
 DEFAULT_MAX_GATE_EVAL_US = 2000.0
+WARMUP_CALLS = 2
+WARMUP_INPUT = {
+    "state": [0.0, 0.0],
+    "chunk": [[0.0, 0.0]],
+    "joint_limits": [[-1.0, 1.0], [-1.0, 1.0]],
+    "max_delta_rad": 0.5,
+}
+_WARMUP_BUDGET_US = 1e12
 WASM_ENV = "LOKAHI_WASM_PREFLIGHT_PATH"
 _GATES: dict[tuple[str, float], "VlaWasmGate"] = {}
 _LOCK = threading.RLock()
@@ -130,6 +138,53 @@ class VlaWasmGate:
         self._vla_check_len = exports["vla_check_len"]
         self._alloc = exports["lokahi_alloc"]
         self._free = exports["lokahi_free"]
+        self.warmup = self._warm_up()
+
+    def _warm_up(self) -> dict[str, Any]:
+        """Compile and run the module once before any measured check.
+
+        Wasmtime compiles a function lazily on its first call, so without a
+        warm-up the first boundary call after boot pays compilation inside the
+        per-call budget and is refused as ``vla:budget_exceeded``. The warm-up
+        runs here, outside the budget, and its cost is reported in the receipt.
+        """
+        payload = json.dumps(WARMUP_INPUT, separators=(",", ":")).encode("utf-8")
+        started = time.perf_counter_ns()
+        for _ in range(WARMUP_CALLS):
+            raw, elapsed_us, early = self._run(payload)
+            if early is not None:
+                raise VlaWasmUnavailable(f"WASM module failed warm-up: {early['reasons'][0]}")
+            result = parse_wasm_result(raw, elapsed_us, _WARMUP_BUDGET_US)
+            if result["verdict"] != "ALLOW":
+                raise VlaWasmUnavailable("WASM module failed warm-up: " + ", ".join(result["reasons"]))
+        elapsed = round((time.perf_counter_ns() - started) / 1000.0, 3)
+        return {"performed": True, "calls": WARMUP_CALLS, "elapsed_us": elapsed, "charged_to_budget": False}
+
+    def _run(self, payload: bytes) -> tuple[bytes | None, float, dict[str, Any] | None]:
+        """Run one check; return ``(raw_result, elapsed_us, early_refusal)``."""
+        with _LOCK:
+            started = time.perf_counter_ns()
+            try:
+                ptr = int(self._alloc(self._store, len(payload)))
+                if ptr == 0:
+                    return None, 0.0, _refusal("vla:alloc_failed", 0.0)
+                try:
+                    self._memory.write(self._store, payload, start=ptr)
+                    result_ptr = int(self._vla_check(self._store, ptr, len(payload)))
+                    result_len = int(self._vla_check_len(self._store))
+                    elapsed_us = round((time.perf_counter_ns() - started) / 1000.0, 3)
+                    if result_ptr == 0 or result_len <= 0:
+                        return None, elapsed_us, _refusal("vla:result_unavailable", elapsed_us)
+                    try:
+                        raw = bytes(self._memory.read(self._store, start=result_ptr, stop=result_ptr + result_len))
+                    finally:
+                        self._free(self._store, result_ptr, result_len)
+                finally:
+                    self._free(self._store, ptr, len(payload))
+            except Exception as exc:  # noqa: BLE001 - a Wasmtime fault is a refusal
+                elapsed_us = round((time.perf_counter_ns() - started) / 1000.0, 3)
+                return None, elapsed_us, _refusal(f"vla:wasm_error:{type(exc).__name__}:{str(exc)[:120]}", elapsed_us)
+        return raw, elapsed_us, None
 
     def check(self, state: Sequence[float], chunk: Sequence[Sequence[float]], joint_limits: Sequence[Sequence[float]], max_delta_rad: float | None) -> dict[str, Any]:
         try:
@@ -143,32 +198,16 @@ class VlaWasmGate:
                 separators=(",", ":"),
             ).encode("utf-8")
         except (TypeError, ValueError, OverflowError):
-            return {"available": True, "verdict": "REFUSE", "reasons": ["vla:malformed_input"], "gate_eval_us": 0.0, "layer": "layer1_wasm_vla"}
+            return {"available": True, "verdict": "REFUSE", "reasons": ["vla:malformed_input"], "gate_eval_us": 0.0, "layer": "layer1_wasm_vla", "warmup": dict(self.warmup)}
         if len(payload) > self.max_input_bytes:
-            return {"available": True, "verdict": "REFUSE", "reasons": ["vla:input_too_large"], "gate_eval_us": 0.0, "layer": "layer1_wasm_vla"}
-        with _LOCK:
-            started = time.perf_counter_ns()
-            try:
-                ptr = int(self._alloc(self._store, len(payload)))
-                if ptr == 0:
-                    return {"available": True, "verdict": "REFUSE", "reasons": ["vla:alloc_failed"], "gate_eval_us": 0.0, "layer": "layer1_wasm_vla"}
-                try:
-                    self._memory.write(self._store, payload, start=ptr)
-                    result_ptr = int(self._vla_check(self._store, ptr, len(payload)))
-                    result_len = int(self._vla_check_len(self._store))
-                    elapsed_us = round((time.perf_counter_ns() - started) / 1000.0, 3)
-                    if result_ptr == 0 or result_len <= 0:
-                        return {"available": True, "verdict": "REFUSE", "reasons": ["vla:result_unavailable"], "gate_eval_us": elapsed_us, "layer": "layer1_wasm_vla"}
-                    try:
-                        raw = bytes(self._memory.read(self._store, start=result_ptr, stop=result_ptr + result_len))
-                    finally:
-                        self._free(self._store, result_ptr, result_len)
-                finally:
-                    self._free(self._store, ptr, len(payload))
-            except Exception as exc:  # noqa: BLE001 - a Wasmtime fault is a refusal
-                elapsed_us = round((time.perf_counter_ns() - started) / 1000.0, 3)
-                return _refusal(f"vla:wasm_error:{type(exc).__name__}:{str(exc)[:120]}", elapsed_us)
-        return parse_wasm_result(raw, elapsed_us, self.max_gate_eval_us)
+            return {"available": True, "verdict": "REFUSE", "reasons": ["vla:input_too_large"], "gate_eval_us": 0.0, "layer": "layer1_wasm_vla", "warmup": dict(self.warmup)}
+        raw, elapsed_us, early = self._run(payload)
+        if early is not None:
+            early["warmup"] = dict(self.warmup)
+            return early
+        result = parse_wasm_result(raw, elapsed_us, self.max_gate_eval_us)
+        result["warmup"] = dict(self.warmup)
+        return result
 
 
 def default_vla_check(

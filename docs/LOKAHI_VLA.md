@@ -307,10 +307,16 @@ delta bound. It returns `ALLOW` or `REFUSE` with a `vla:*` reason, and the host
 measures its own wall time and enforces `max_gate_eval_us`: a check that
 cannot answer inside the budget is refused (`vla:budget_exceeded`), never
 reported allowed. When Wasmtime or the module is absent the result is
-`UNAVAILABLE` (`wasm_unavailable`); callers fail closed. On the 100-step
-27-DoF fixture warm calls take a few hundred microseconds (the test asserts the
-median is under 1 ms); the refusal paths are pinned in
-`tests/test_vla_wasm_gate.py`.
+`UNAVAILABLE` (`wasm_unavailable`); callers fail closed. Wasmtime compiles a
+function lazily on its first call, so the gate runs `WARMUP_CALLS` nominal
+checks when it is constructed (module load) and reports that step in every
+result under `warmup` (`performed`, `calls`, `elapsed_us`,
+`charged_to_budget: false`); instantiation and warm-up are never charged to
+the per-call budget, and the first boundary call after boot is measured on the
+same deadline as every later call. On the 100-step 27-DoF fixture warm calls
+take a few hundred microseconds (the test asserts the median is under 1 ms);
+the refusal paths and the fresh-process first-call test are pinned in
+`tests/test_vla_wasm_gate.py` and `tests/test_vla_dex_arm_01.py`.
 
 ## 27-DoF ACT boundary for DEX ARM 01
 

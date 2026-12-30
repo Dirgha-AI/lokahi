@@ -1,7 +1,9 @@
 """Tests for the DEX ARM 01 27-DoF ACT boundary, Rule 14 and the WASM fast path."""
+import json
 import math
 import os
 import statistics
+import subprocess
 import sys
 
 import pytest
@@ -181,6 +183,45 @@ def test_wasm_gate_is_sub_millisecond_and_refuses_bad_chunks():
     budget = default_vla_check(state(), good, JOINT_LIMITS_RAD, 0.21, max_gate_eval_us=0.001)
     assert budget["verdict"] == "REFUSE"
     assert any(reason.startswith("vla:budget_exceeded") for reason in budget["reasons"])
+
+
+COLD_START_SCRIPT = """
+import json
+from vla.adapters.dex_arm_01 import ACT_CHUNK_HORIZON, DOF, DexArmActBoundary, dex_arm_01_manifest
+
+boundary = DexArmActBoundary.from_manifest(dex_arm_01_manifest(), verifier=lambda _document: True)
+now = 1_000_000_000_000_000
+chunk = [[0.0] * DOF for _ in range(ACT_CHUNK_HORIZON)]
+result = boundary.evaluate(
+    chunk, [0.0] * DOF,
+    obs_ts_ns=now - 5_000_000, now_ts_ns=now,
+    wrench={"force_n": 0.0, "torque_nm": 0.0},
+)
+print(json.dumps({"verdict": result["verdict"], "reasons": result["reasons"], "wasm": result["wasm"]}))
+"""
+
+
+@pytest.mark.skipif(not _wasm_ready(), reason="wasmtime or the built wasm_preflight module is absent")
+def test_first_boundary_call_after_boot_fits_the_default_budget():
+    root = os.path.abspath(os.path.join(os.path.dirname(__file__), ".."))
+    completed = subprocess.run(
+        [sys.executable, "-c", COLD_START_SCRIPT],
+        cwd=root,
+        env={**os.environ, "PYTHONPATH": os.path.join(root, "tools")},
+        capture_output=True,
+        text=True,
+        timeout=120,
+    )
+    assert completed.returncode == 0, completed.stderr
+    result = json.loads(completed.stdout.strip().splitlines()[-1])
+    assert result["verdict"] == "COMPLIANT", result
+    assert result["wasm"]["verdict"] == "ALLOW"
+    assert result["wasm"]["gate_eval_us"] < 2000.0
+    assert not any("budget_exceeded" in reason for reason in result["reasons"])
+    warmup = result["wasm"]["warmup"]
+    assert warmup["performed"] is True
+    assert warmup["charged_to_budget"] is False
+    assert warmup["elapsed_us"] > 0.0
 
 
 @pytest.mark.skipif(not _wasm_ready(), reason="wasmtime or the built wasm_preflight module is absent")
