@@ -46,8 +46,6 @@ class TestGatewayLatencyBench(unittest.TestCase):
 
     def test_gateway_sets_tcp_nodelay(self):
         from lokahi_http import make_handler
-        from lokahi import Manifest, Signer
-        manifest = bench._manifest()
         handler = make_handler(bench._gateway())
         self.assertTrue(handler.disable_nagle_algorithm)
 

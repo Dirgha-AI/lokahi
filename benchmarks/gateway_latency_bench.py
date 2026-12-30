@@ -121,8 +121,13 @@ def measure_http_latency(iterations: int = 500, warmup: int = 25) -> dict:
             elapsed_ms = (time.perf_counter() - started) * 1000.0
             if response.status != 200:
                 errors += 1
-            elif b'"decision"' not in payload and b'"error"' in payload:
-                errors += 1
+            else:
+                try:
+                    body_obj = json.loads(payload.decode("utf-8"))
+                except Exception:  # noqa: BLE001 - unparseable 200 is an error
+                    body_obj = None
+                if not isinstance(body_obj, dict) or "decision" not in body_obj:
+                    errors += 1
             samples.append(elapsed_ms)
     finally:
         connection.close()
