@@ -164,6 +164,42 @@ class TestQuorumGraph(unittest.TestCase):
         self.assertFalse(result["sufficient"])
         self.assertIn("op-2", result["graph"]["refusals"])
 
+    def test_exact_search_finds_a_disjoint_quorum_greedy_would_miss(self):
+        # op-1 conflicts with both op-2 and op-3; op-2 and op-3 are disjoint
+        # from each other, so a quorum of 2 exists even though greedy would
+        # pick op-1 first and stop.
+        docs = self._docs([
+            ("acme-llc", "hsm-a", "cloud-a"),
+            ("acme-llc", "hsm-b", "cloud-b"),
+            ("gamma-gmbh", "hsm-a", "cloud-c"),
+        ])
+        result = dj.check_attested_quorum(docs, self.verifiers, 2, now=1500.0)
+        self.assertTrue(result["sufficient"])
+        self.assertEqual(set(result["operators"]), {"op-2", "op-3"})
+
+    def test_duplicate_id_with_divergent_key_fails_closed(self):
+        other = Ed25519Signer.generate()
+        other_verifier = Ed25519Verifier.from_public_bytes(other.public_bytes())
+        first = dj.sign_attestation(
+            "op-1", _claims("acme-llc", "hsm-a", "cloud-a"), self.signers[0],
+            issued_at=1000.0, expires_at=5000.0,
+        )
+        second = dj.sign_attestation(
+            "op-1", _claims("beta-inc", "hsm-b", "cloud-b"), other,
+            issued_at=1000.0, expires_at=5000.0,
+        )
+        result = dj.operator_graph(
+            [first, second],
+            {"op-1": self.verifiers["op-1"]},
+            now=1500.0,
+        )
+        self.assertIn("op-1", result["duplicates"])
+        self.assertEqual(result["operators"], {})
+        quorum = dj.check_attested_quorum(
+            [first, second], {"op-1": self.verifiers["op-1"]}, 1, now=1500.0,
+        )
+        self.assertFalse(quorum["sufficient"])
+
     def test_iterator_dimensions_and_callable_verifier_resolver(self):
         docs = self._docs([
             ("acme-llc", "hsm-a", "cloud-a"),

@@ -17,7 +17,6 @@ Standard library only; Ed25519 is the existing optional ``signatures`` extra.
 from __future__ import annotations
 
 import hashlib
-import json
 import time
 from typing import Any, Iterable, Mapping, Optional
 
@@ -225,13 +224,21 @@ def operator_graph(attestations: Iterable[Mapping[str, Any]],
     verified: dict[str, dict[str, Any]] = {}
     refusals: dict[str, str] = {}
     duplicates: set[str] = set()
+    seen: set[str] = set()
     for document in attestations:
         operator = document.get("operator") if isinstance(document, Mapping) else None
         lookup = operator if isinstance(operator, str) else None
+        if isinstance(lookup, str) and lookup in seen:
+            duplicates.add(lookup)
+            refusals[lookup] = "operator_duplicate"
+            verified.pop(lookup, None)
+            continue
         verifier = _resolve_verifier(verifiers, lookup)
         if verifier is None:
             refusals[str(lookup or "?")] = "verifier_missing"
             continue
+        if isinstance(lookup, str):
+            seen.add(lookup)
         try:
             record = verify_attestation(document, verifier, now=now)
         except DisjointnessError as exc:
@@ -240,11 +247,7 @@ def operator_graph(attestations: Iterable[Mapping[str, Any]],
         if record["operator"] in verified:
             duplicates.add(record["operator"])
             refusals[record["operator"]] = "operator_duplicate"
-            verifier_existing = verified.pop(record["operator"], None)
-            continue
-        if record["operator"] in duplicates:
-            duplicates.add(record["operator"])
-            refusals[record["operator"]] = "operator_duplicate"
+            verified.pop(record["operator"], None)
             continue
         verified[record["operator"]] = record
     shared: list[dict[str, str]] = []
@@ -282,22 +285,27 @@ def check_attested_quorum(
     graph = operator_graph(attestations, verifiers, now=now, dimensions=dims)
     if graph.get("duplicates"):
         return {"sufficient": False, "quorum": quorum, "operators": [], "graph": graph}
-    selected: list[str] = []
-    for name in sorted(graph["operators"]):
-        claims = graph["operators"][name]["claims"]
-        conflict = False
-        for other in selected:
-            other_claims = graph["operators"][other]["claims"]
-            for dim in dims:
-                if claims[dim]["value"] == other_claims[dim]["value"]:
-                    conflict = True
-                    break
-            if conflict:
-                break
-        if not conflict:
-            selected.append(name)
-        if len(selected) >= quorum:
-            break
+    names = sorted(graph["operators"])
+
+    def compatible(a: str, b: str) -> bool:
+        ca = graph["operators"][a]["claims"]
+        cb = graph["operators"][b]["claims"]
+        return all(ca[dim]["value"] != cb[dim]["value"] for dim in dims)
+
+    def search(start: int, chosen: list[str]) -> Optional[list[str]]:
+        if len(chosen) >= quorum:
+            return chosen
+        if len(chosen) + (len(names) - start) < quorum:
+            return None
+        for index in range(start, len(names)):
+            name = names[index]
+            if all(compatible(name, other) for other in chosen):
+                found = search(index + 1, chosen + [name])
+                if found is not None:
+                    return found
+        return None
+
+    selected = search(0, []) or []
     return {
         "sufficient": len(selected) >= quorum,
         "quorum": quorum,
