@@ -373,15 +373,32 @@ class ReceiptSummary:
         }
 
 
-def validate_dirgha_receipt(predicate: Any) -> ReceiptSummary:
+def validate_dirgha_receipt(
+    predicate: Any,
+    *,
+    trusted_issuers: Any = None,
+) -> ReceiptSummary:
     """Validate a Dirgha receipt predicate (a ``hetu-receipt/1`` envelope).
 
     Both the envelope structure and the receipt's own Ed25519 signature are
-    checked: a structurally valid receipt with a bad signature is refused.
+    checked: a structurally valid receipt with a bad signature is refused. When
+    ``trusted_issuers`` is provided (a policy verification), the receipt's
+    self-asserted issuer key must be one of those trusted keys and the
+    signature is verified against that pinned key.
     """
     try:
         validate_receipt(predicate)
-        if not verify_receipt(predicate):
+        issuer = predicate["issuer"]
+        if trusted_issuers is not None and issuer.lower() not in {
+            str(item).lower() for item in trusted_issuers
+        }:
+            raise AttestationError(
+                "invalid_predicate",
+                "predicate.issuer",
+                "receipt issuer is not a trusted policy key",
+            )
+        pinned = issuer if trusted_issuers is not None else None
+        if not verify_receipt(predicate, public_key_hex=pinned):
             raise AttestationError(
                 "invalid_predicate",
                 "predicate.signature",
@@ -952,6 +969,7 @@ def validate_predicate(
     predicate: Any,
     *,
     subjects: Sequence[Mapping[str, Any]] | None = None,
+    trusted_receipt_issuers: Any = None,
 ) -> PredicateSummary:
     """Validate a predicate body according to its predicateType.
 
@@ -984,7 +1002,7 @@ def validate_predicate(
     if predicate_type == PREDICATE_CYCLONEDX_V1:
         return validate_cyclonedx(predicate, subjects=subjects)
     if predicate_type == PREDICATE_DIRGHA_RECEIPT_V1:
-        return validate_dirgha_receipt(predicate)
+        return validate_dirgha_receipt(predicate, trusted_issuers=trusted_receipt_issuers)
     if predicate_type == PREDICATE_DIRGHA_VERDICT_V1:
         return validate_dirgha_verdict(predicate)
     if not isinstance(predicate, Mapping):
