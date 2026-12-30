@@ -40,6 +40,9 @@ import lokahi_dak as dak
 STATEMENT_TYPE = "https://in-toto.io/Statement/v1"
 PREDICATE_TYPE = "agent-decision/v1"
 ENVELOPE_FORMAT = "scitt-signed-statement/1"
+COSE_CBOR_FORMAT = "cose-sign1-cbor"
+COSE_CONTENT_TYPE = "application/agent-decision+json"
+COSE_ALG_IDS = {"EdDSA": -8, "HS256": -5}
 SUPPORTED_ALGS = ("EdDSA", "HS256")
 
 
@@ -314,6 +317,125 @@ def statement_payload(statement: Mapping[str, Any]) -> dict[str, Any]:
     if not isinstance(payload, dict):
         raise ScittError("payload must be a JSON object")
     return payload
+
+
+# ---------------------------------------------------------------------------
+# CBOR COSE_Sign1 wire envelope (RFC 9052 / RFC 9943 shape)
+# ---------------------------------------------------------------------------
+
+def encode_cose_cbor(statement: Any, *, signer: Any, key_id: str) -> bytes:
+    """Encode a statement as a CBOR COSE_Sign1 (RFC 9052) Signed Statement.
+
+    ``statement`` is either an in-toto Statement dict or the JSON envelope
+    returned by :func:`build_statement` (its payload bytes are reused
+    unchanged). The protected header is the CBOR map
+    ``{1: alg_id, 3: content_type, 4: kid}``; the signature covers the CBOR
+    Sig_structure ``["Signature1", protected, b"", payload]``. The result is
+    the CBOR array ``[protected, {}, payload, signature]``, verifiable with
+    ``lokahi_scitt_generic.verify_generic_scitt_statement`` or any RFC 9052
+    COSE implementation.
+    """
+    if not isinstance(key_id, str) or not key_id:
+        raise ScittError("key_id must be a non-empty string")
+    if isinstance(statement, Mapping) and "payload" in statement and "_type" not in statement:
+        payload_bytes = _b64url_decode(statement.get("payload"))
+    elif isinstance(statement, Mapping):
+        payload_bytes = canonical_jcs(dict(statement))
+    else:
+        raise ScittError("statement must be an in-toto Statement or Signed Statement envelope")
+    alg = _signer_alg(signer)
+    alg_id = COSE_ALG_IDS.get(alg)
+    if alg_id is None:
+        raise ScittError(f"COSE encoding does not support signer algorithm {alg!r}")
+    import lokahi_scitt_generic as generic
+
+    protected = generic._cbor_encode({1: alg_id, 3: COSE_CONTENT_TYPE, 4: key_id})  # noqa: SLF001
+    signing_input = generic._cbor_encode(["Signature1", protected, b"", payload_bytes])  # noqa: SLF001
+    signature = _signature_bytes(signer.sign(signing_input))
+    return generic._cbor_encode([protected, {}, payload_bytes, signature])  # noqa: SLF001
+
+
+def decode_cose_cbor(data: Any) -> dict[str, Any]:
+    """Decode a CBOR COSE_Sign1 envelope without verifying it.
+
+    Returns the decoded in-toto statement, protected/unprotected headers,
+    ``alg`` and ``kid``. Structural problems raise :class:`ScittError`.
+    """
+    if not isinstance(data, (bytes, bytearray)):
+        raise ScittError("COSE CBOR input must be bytes")
+    import lokahi_scitt_generic as generic
+
+    try:
+        decoded = generic._cbor_decode(bytes(data))  # noqa: SLF001
+    except Exception as exc:  # noqa: BLE001 - decoder errors are structural
+        raise ScittError(f"not a CBOR COSE_Sign1 envelope: {exc}") from exc
+    if not isinstance(decoded, list) or len(decoded) != 4:
+        raise ScittError("CBOR COSE_Sign1 must be an array of 4 elements")
+    protected_bstr, unprotected, payload_bytes, signature = decoded
+    if not isinstance(protected_bstr, (bytes, bytearray)):
+        raise ScittError("COSE_Sign1 protected header must be a byte string")
+    if not isinstance(payload_bytes, (bytes, bytearray)):
+        raise ScittError("COSE_Sign1 payload must be a byte string (detached payloads unsupported)")
+    if not isinstance(signature, (bytes, bytearray)):
+        raise ScittError("COSE_Sign1 signature must be a byte string")
+    protected: dict[str, Any] = {}
+    if bytes(protected_bstr):
+        try:
+            raw = generic._cbor_decode(bytes(protected_bstr))  # noqa: SLF001
+        except Exception as exc:  # noqa: BLE001
+            raise ScittError(f"protected header is not CBOR: {exc}") from exc
+        if not isinstance(raw, Mapping):
+            raise ScittError("protected header must decode to a CBOR map")
+        protected = dict(raw)
+    alg_value = protected.get(1, protected.get("alg"))
+    alg = generic._COSE_ALG_NAMES.get(alg_value) if isinstance(alg_value, int) else None  # noqa: SLF001
+    kid = protected.get(4, protected.get("kid"))
+    if isinstance(kid, (bytes, bytearray)):
+        kid = bytes(kid).decode("utf-8", errors="replace")
+    if not isinstance(unprotected, Mapping):
+        unprotected = {}
+    try:
+        statement = json.loads(bytes(payload_bytes).decode("utf-8"))
+    except (UnicodeDecodeError, ValueError) as exc:
+        raise ScittError(f"COSE payload is not JSON: {exc}") from exc
+    if not isinstance(statement, dict):
+        raise ScittError("COSE payload must be a JSON object")
+    return {
+        "format": COSE_CBOR_FORMAT,
+        "statement": statement,
+        "protected": protected,
+        "unprotected": dict(unprotected),
+        "alg": alg,
+        "kid": kid,
+        "payload": _b64url_encode(bytes(payload_bytes)),
+        "signature": _b64url_encode(bytes(signature)),
+    }
+
+
+def verify_cose_cbor(
+    data: Any,
+    *,
+    keys: Optional[Mapping[str, Any]] = None,
+    hmac_key: Any = None,
+    our_key_ids: Any = None,
+) -> Any:
+    """Verify a CBOR COSE_Sign1 statement via the generic verifier.
+
+    Checks the CBOR envelope, the Sig_structure signature under a caller
+    trusted key, and the in-toto statement shape. The DAK receipt-level
+    checks (receipt hash, policy digest, checkpoint anchor) stay in
+    :func:`verify_statement`; decode with :func:`decode_cose_cbor` and pass
+    the recovered statement through the JSON envelope checks when needed.
+    """
+    import lokahi_scitt_generic as generic
+
+    if not isinstance(data, (bytes, bytearray)):
+        return generic.verify_generic_scitt_statement(data, trusted_keys=keys,
+                                                      hmac_key=hmac_key,
+                                                      our_key_ids=our_key_ids)
+    return generic.verify_generic_scitt_statement(bytes(data), trusted_keys=keys,
+                                                  hmac_key=hmac_key,
+                                                  our_key_ids=our_key_ids)
 
 
 # ---------------------------------------------------------------------------
