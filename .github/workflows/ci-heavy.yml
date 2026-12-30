@@ -280,12 +280,13 @@ jobs:
         python -m pip install --upgrade pip
         python -m pip install ".[signatures]"
 
-    - name: Produce a signed receipt and a tampered copy
+    - name: Produce a signed receipt, its witness binding and tampered copies
       run: |
         set -euo pipefail
         mkdir -p receipt-out
-        python scripts/make_vla_receipt.py receipt-out | tee pubkey.txt
+        python scripts/make_vla_receipt.py receipt-out --witness-bind | tee pubkey.txt
         echo "PUBKEY=$(cat pubkey.txt)" >> "$GITHUB_ENV"
+        echo "NOW=$(date +%s)" >> "$GITHUB_ENV"
 
     - name: Intact receipt verifies (exit 0)
       run: |
@@ -306,6 +307,49 @@ jobs:
         status=0
         lokahi-vla-verify receipt-out/absent.json --pubkey "$PUBKEY" || status=$?
         test "$status" -eq 2 || { echo "expected exit 2 for a missing receipt, got $status"; exit 1; }
+
+    # Witness fold-in: the same run that verifies the rollout receipt verifies
+    # its hetu-receipt/1 binding against the witness trust store, and both
+    # tampered copies are refused by the layer that owns them.
+    - name: Witness verifier accepts the bound receipt (exit 0)
+      run: |
+        set -euo pipefail
+        lokahi-witness witness ledger receipts verify \
+          --receipt receipt-out/witness-receipt.json \
+          --trust receipt-out/witness-trust.json \
+          --now "$NOW" | tee witness-verify.txt
+        grep -q '"ok": true' witness-verify.txt
+
+    - name: Rollout receipt and its witness binding verify together (exit 0)
+      run: |
+        set -euo pipefail
+        lokahi-vla-bind verify \
+          --receipt receipt-out/receipt.json \
+          --bound receipt-out/witness-receipt.json \
+          --trust receipt-out/witness-trust.json \
+          --now "$NOW" --pubkey "$PUBKEY" | tee bind.txt
+        grep -q 'RECEIPT VERIFIED' bind.txt
+
+    - name: Tampered rollout receipt fails the witness binding (exit 1)
+      run: |
+        set -euo pipefail
+        status=0
+        lokahi-vla-bind verify \
+          --receipt receipt-out/tampered.json \
+          --bound receipt-out/witness-receipt.json \
+          --trust receipt-out/witness-trust.json \
+          --now "$NOW" --pubkey "$PUBKEY" || status=$?
+        test "$status" -eq 1 || { echo "expected exit 1 for a tampered rollout receipt, got $status"; exit 1; }
+
+    - name: Tampered witness binding is refused by the witness verifier (exit 1)
+      run: |
+        set -euo pipefail
+        status=0
+        lokahi-witness witness ledger receipts verify \
+          --receipt receipt-out/witness-tampered.json \
+          --trust receipt-out/witness-trust.json \
+          --now "$NOW" || status=$?
+        test "$status" -eq 1 || { echo "expected exit 1 for a tampered binding, got $status"; exit 1; }
 
   python:
     name: Python ${{ matrix.python-version }}

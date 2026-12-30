@@ -9,7 +9,14 @@ directory:
     receipt.json    the intact receipt, signed by a freshly generated key
     tampered.json   the same document with its ledger root mutated
 
-It prints the signing public key on stdout so the job can pin it.
+With ``--witness-bind`` it also writes the witness fold-in artefacts, signed by
+a separate freshly generated Ed25519 key:
+
+    witness-receipt.json    the receipt bound into a hetu-receipt/1 envelope
+    witness-trust.json      a hetu-key-trust/1 store pinning the binding signer
+    witness-tampered.json   the binding with its signed step_count mutated
+
+It prints the rollout signing public key on stdout so the job can pin it.
 
 Run it from the checkout with plain `python` — a source-tree import fallback
 makes it work before `pip install -e .` as well as against an installed wheel:
@@ -22,6 +29,7 @@ import argparse
 import importlib.util
 import json
 import sys
+import time
 from pathlib import Path
 
 
@@ -62,6 +70,7 @@ _ensure_source_checkout_imports()
 
 from lokahi import CANON_JCS, digest
 from lokahi.lokahi_consent import Ed25519Signer
+from lokahi.vla.receipt_witness import bind_rollout_receipt, trust_document
 from lokahi.vla.rollout_receipt import RolloutReceipt
 from lokahi.vla.vla_gate import LokahiVLAGate
 
@@ -118,9 +127,24 @@ def build(signer):
     return receipt.to_dict()
 
 
+def _fresh_signing_key() -> str:
+    from cryptography.hazmat.primitives import serialization
+    from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
+
+    private = Ed25519PrivateKey.generate()
+    return private.private_bytes(
+        serialization.Encoding.Raw, serialization.PrivateFormat.Raw, serialization.NoEncryption()
+    ).hex()
+
+
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("outdir", help="directory to write receipt.json and tampered.json into")
+    parser.add_argument(
+        "--witness-bind",
+        action="store_true",
+        help="also write witness-receipt.json, witness-trust.json and witness-tampered.json",
+    )
     args = parser.parse_args(argv)
 
     out = Path(args.outdir)
@@ -133,6 +157,15 @@ def main(argv=None):
     root = tampered["ledger_root"]
     tampered["ledger_root"] = ("1" if root[0] == "0" else "0") + root[1:]
     (out / "tampered.json").write_text(json.dumps(tampered, indent=2), encoding="utf-8")
+
+    if args.witness_bind:
+        envelope = bind_rollout_receipt(document, _fresh_signing_key(), issued_at=int(time.time()))
+        trust = trust_document(envelope["issuer"], not_before=0)
+        (out / "witness-receipt.json").write_text(json.dumps(envelope, indent=2), encoding="utf-8")
+        (out / "witness-trust.json").write_text(json.dumps(trust, indent=2), encoding="utf-8")
+        tampered_envelope = json.loads(json.dumps(envelope))
+        tampered_envelope["body"]["step_count"] = int(tampered_envelope["body"]["step_count"]) + 1
+        (out / "witness-tampered.json").write_text(json.dumps(tampered_envelope, indent=2), encoding="utf-8")
 
     print(document["signature"]["public_key"])
     return 0
