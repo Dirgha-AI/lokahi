@@ -77,7 +77,7 @@ def call(tool: str, arguments: dict | None = None) -> dict:
 
 
 def test_declared_tool_is_not_refused_for_identity():
-    verdict = bridge().check(call("read_meter"), manifest())
+    verdict = bridge().check(call("read_meter"), manifest(), manifest_verified=True)
     assert isinstance(verdict, PreflightVerdict)
     assert verdict.verdict in ("ALLOW", "ESCALATE"), verdict.reasons
     assert "unknown_tool" not in verdict.reasons

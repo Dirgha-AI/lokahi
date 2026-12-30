@@ -7,5 +7,5 @@ use serde_json::Value;
 
 fuzz_target!(|data: &[u8]| {
     let manifest: Value = serde_json::from_slice(data).unwrap_or(Value::Null);
-    let _ = manifest_check(&manifest);
+    let _ = manifest_check(&manifest, 0, false);
 });

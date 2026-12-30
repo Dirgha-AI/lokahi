@@ -316,7 +316,7 @@ def test_gateway_denies_carry_rule_id_inputs_and_valid_trace():
 
     # Layer 1 preflight.
     class RefusingPreflight:
-        def check(self, payload, manifest):
+        def check(self, payload, manifest, **_kwargs):
             class V:
                 refused = True
                 reasons = ["blocked"]

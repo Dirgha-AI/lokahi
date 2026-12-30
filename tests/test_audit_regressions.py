@@ -481,6 +481,7 @@ class TestH1H2WasmBridge(unittest.TestCase):
         verdict = self.pf.check(
             {"tool": "water_network_tool_0", "arguments": {"argument_0": "v"}, "agent": "a"},
             manifest,
+            manifest_verified=True,
         )
         self.assertEqual(verdict.verdict, "ALLOW", verdict)
 
@@ -504,6 +505,7 @@ class TestH1H2WasmBridge(unittest.TestCase):
                 {"tool": "water_network_tool_0", "arguments": {"argument_0": "v"},
                  "agent": f"agent:{i}"},
                 manifest,
+                manifest_verified=True,
             )
             self.assertEqual(v.verdict, "ALLOW", (i, v))
         first = memory.data_len(store)
@@ -512,6 +514,7 @@ class TestH1H2WasmBridge(unittest.TestCase):
                 {"tool": "water_network_tool_0", "arguments": {"argument_0": "v"},
                  "agent": f"agent:b{i}"},
                 manifest,
+                manifest_verified=True,
             )
         second = memory.data_len(store)
         self.assertEqual(first, second, "linear memory must plateau")

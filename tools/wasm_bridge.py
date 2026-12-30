@@ -160,7 +160,13 @@ class WasmtimePreflight:
     # Public API
     # ------------------------------------------------------------------
 
-    def check(self, input_dict: dict[str, Any], manifest: dict[str, Any]) -> PreflightVerdict:
+    def check(
+        self,
+        input_dict: dict[str, Any],
+        manifest: dict[str, Any],
+        *,
+        manifest_verified: bool | None = None,
+    ) -> PreflightVerdict:
         """Run all Layer 1 WASM checks against one tool call.
 
         Parameters
@@ -170,6 +176,11 @@ class WasmtimePreflight:
             "arniko_findings": dict|None}``.
         manifest:
             The signed Lokahi boundary manifest (dict).
+        manifest_verified:
+            Whether the caller cryptographically verified the manifest signature
+            against a trusted key. WASM holds no keys and performs only a
+            structural signature check, so an unverified manifest is refused
+            (fail closed) instead of allowed.
 
         Returns
         -------
@@ -177,7 +188,12 @@ class WasmtimePreflight:
         """
         start = time.perf_counter()
 
-        input_json = json.dumps(input_dict, separators=(",", ":")).encode("utf-8")
+        payload = dict(input_dict)
+        if manifest_verified is not None:
+            payload["manifest_verified"] = bool(manifest_verified)
+        elif "manifest_verified" not in payload:
+            payload["manifest_verified"] = False
+        input_json = json.dumps(payload, separators=(",", ":")).encode("utf-8")
         manifest_json = json.dumps(manifest, separators=(",", ":")).encode("utf-8")
 
         def _us() -> int:

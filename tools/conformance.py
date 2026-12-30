@@ -567,7 +567,7 @@ def run_fault_injection(suite: Suite, signer: Signer, manifest: Manifest) -> Non
 
     # 6. engine exception -> internal_error (never allow, never raise)
     class _RaisingPreflight:
-        def check(self, _input, _manifest):
+        def check(self, _input, _manifest, **_kwargs):
             raise RuntimeError("synthetic engine fault")
 
     fault_gw = gw()

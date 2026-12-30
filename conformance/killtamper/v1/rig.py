@@ -763,6 +763,7 @@ def run_parity(rig: Rig) -> list[dict[str, Any]]:
                     "arniko_findings": None,
                 },
                 manifest_doc,
+                manifest_verified=manifest.verify(signer),
             )
             wasm_result = {"verdict": verdict.verdict, "reasons": list(verdict.reasons)}
 

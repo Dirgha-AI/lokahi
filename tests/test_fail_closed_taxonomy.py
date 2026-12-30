@@ -223,7 +223,7 @@ def test_fault_unavailable_policy_and_invalid_manifest_deny_with_named_codes():
 
 def test_fault_engine_exception_denies_with_internal_error_with_and_without_failsecure():
     class RaisingPreflight:
-        def check(self, _input, _manifest):
+        def check(self, _input, _manifest, **_kwargs):
             raise RuntimeError("synthetic engine fault")
 
     gw = make_gateway()
