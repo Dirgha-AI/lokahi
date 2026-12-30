@@ -68,6 +68,30 @@ from .physical_manifest import (
 )
 
 
+def _read_replay_journal(path: str) -> set[str]:
+    try:
+        with open(path, "r", encoding="utf-8") as handle:
+            loaded = json.load(handle)
+    except FileNotFoundError:
+        return set()
+    except (OSError, ValueError) as exc:
+        raise ValueError(f"reset_replay_path unreadable: {exc}") from exc
+    if not isinstance(loaded, list):
+        raise ValueError("reset_replay_path must hold a JSON list of nonces")
+    return {str(item) for item in loaded if item}
+
+
+def _write_replay_journal(path: str, nonces: set[str]) -> None:
+    directory = os.path.dirname(os.path.abspath(path))
+    os.makedirs(directory, exist_ok=True)
+    tmp_path = f"{path}.tmp-{os.getpid()}-{threading.get_ident()}"
+    with open(tmp_path, "w", encoding="utf-8") as handle:
+        json.dump(sorted(nonces), handle)
+        handle.flush()
+        os.fsync(handle.fileno())
+    os.replace(tmp_path, path)
+
+
 RESET_AUTH_FORMAT = "lokahi-vla-reset-auth/1"
 
 
@@ -360,6 +384,12 @@ class LokahiVLAGate:
         self.latch_reason: str | None = None
         self.steps_evaluated = 0
         self.interventions = 0
+        if reset_verifier is not None and not gate_id:
+            raise ValueError(
+                "gate_id is required when reset_verifier is configured; use a "
+                "unique, persisted identity per gate so an authorization cannot "
+                "reset another gate with the same manifest"
+            )
         self.reset_verifier = reset_verifier
         self.reset_max_age_s = reset_max_age_s
         self.gate_id = gate_id or (
@@ -372,15 +402,7 @@ class LokahiVLAGate:
         self._reset_lock = threading.RLock()
         self._used_reset_nonces: set[str] = set()
         if reset_replay_path:
-            try:
-                with open(reset_replay_path, "r", encoding="utf-8") as handle:
-                    loaded = json.load(handle)
-                if isinstance(loaded, list):
-                    self._used_reset_nonces = {str(item) for item in loaded if item}
-            except FileNotFoundError:
-                pass
-            except (OSError, ValueError) as exc:
-                raise ValueError(f"reset_replay_path unreadable: {exc}") from exc
+            self._used_reset_nonces = _read_replay_journal(reset_replay_path)
 
     @classmethod
     def from_manifest(
@@ -449,6 +471,13 @@ class LokahiVLAGate:
                 if self.reset_max_age_s is not None:
                     if abs(time.time_ns() - ts_ns) > int(self.reset_max_age_s * 1e9):
                         raise VLAResetUnauthorized("reset_authorization_stale")
+                if self.reset_replay_path:
+                    # Re-read and merge the shared journal so two gate instances
+                    # do not overwrite each other's consumed nonces.
+                    try:
+                        self._used_reset_nonces |= _read_replay_journal(self.reset_replay_path)
+                    except ValueError as exc:
+                        raise VLAResetUnauthorized("reset_replay_persistence_failed") from exc
                 if nonce in self._used_reset_nonces:
                     raise VLAResetUnauthorized("reset_authorization_replayed")
                 payload = reset_auth_payload(operator, previous, ts_ns, self.gate_id, nonce)
@@ -462,15 +491,13 @@ class LokahiVLAGate:
                     ok = False
                 if not ok:
                     raise VLAResetUnauthorized("reset_authorization_invalid")
-                self._used_reset_nonces.add(nonce)
+                pending = set(self._used_reset_nonces) | {nonce}
                 if self.reset_replay_path:
                     try:
-                        directory = os.path.dirname(os.path.abspath(self.reset_replay_path))
-                        os.makedirs(directory, exist_ok=True)
-                        with open(self.reset_replay_path, "w", encoding="utf-8") as handle:
-                            json.dump(sorted(self._used_reset_nonces), handle)
-                    except OSError:
-                        pass
+                        _write_replay_journal(self.reset_replay_path, pending)
+                    except OSError as exc:
+                        raise VLAResetUnauthorized("reset_replay_persistence_failed") from exc
+                self._used_reset_nonces = pending
                 authorized = True
             else:
                 ts_ns = int(now_ts_ns if now_ts_ns is not None else time.time_ns())
@@ -491,8 +518,10 @@ class LokahiVLAGate:
         if not isinstance(reason, str) or not reason.strip():
             raise ValueError("trip_watchdog requires a named reason")
         with self._reset_lock:
+            was_e_stop = self.state == E_STOP
             self._latch(E_STOP, reason.strip())
-            self.interventions += 1
+            if not was_e_stop:
+                self.interventions += 1
             return {
                 "kind": "vla_watchdog_trip",
                 "reason": reason.strip(),

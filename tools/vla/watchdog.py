@@ -30,8 +30,9 @@ class ExternalWatchdog:
         poll_interval_s: Optional[float] = None,
         now_ns: Optional[Callable[[], int]] = None,
     ) -> None:
-        if not isinstance(timeout_ms, (int, float)) or isinstance(timeout_ms, bool) or timeout_ms <= 0:
-            raise ValueError("timeout_ms must be a positive number")
+        if (not isinstance(timeout_ms, (int, float)) or isinstance(timeout_ms, bool)
+                or not math.isfinite(float(timeout_ms)) or timeout_ms <= 0):
+            raise ValueError("timeout_ms must be a positive finite number")
         if not callable(getattr(gate, "trip_watchdog", None)):
             raise ValueError("gate must provide trip_watchdog(reason, now_ts_ns=None)")
         self.gate = gate
@@ -68,9 +69,13 @@ class ExternalWatchdog:
             return self._thread is not None and self._thread.is_alive()
 
     def check_once(self) -> bool:
-        """Trip the gate if silence exceeds ``timeout_ms``; return True on trip."""
-        now_clock = self._clock_ns()
+        """Trip the gate if silence exceeds ``timeout_ms``; return True on trip.
+
+        The timeout check and the trip happen under the lock so a concurrent
+        ``touch()`` cannot be overwritten by a stale trip decision.
+        """
         with self._lock:
+            now_clock = self._clock_ns()
             if self._tripped and getattr(self.gate, "state", None) != "E_STOP":
                 # The gate was re-armed (an authorised human reset); re-arm
                 # the watchdog too so a renewed silence can trip it again.
@@ -79,15 +84,14 @@ class ExternalWatchdog:
             if self._tripped or gap_ms <= self.timeout_ms:
                 return False
             reason = f"watchdog:external_silence:{gap_ms:.1f}ms"
-        try:
-            self.gate.trip_watchdog(reason, self._now_ns())
-        except Exception:  # noqa: BLE001 - a failed trip must be retried next poll
-            return False
-        with self._lock:
+            try:
+                self.gate.trip_watchdog(reason, self._now_ns())
+            except Exception:  # noqa: BLE001 - a failed trip must be retried next poll
+                return False
             self._tripped = True
             self._trips += 1
             self._last_trip_reason = reason
-        return True
+            return True
 
     def _run(self) -> None:
         while not self._stop.is_set():

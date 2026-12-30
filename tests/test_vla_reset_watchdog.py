@@ -59,7 +59,7 @@ class TestAuthenticatedReset(unittest.TestCase):
         self.tmp = self._tmp
         self.signer = Ed25519Signer.generate()
         self.verifier = Ed25519Verifier.from_public_bytes(self.signer.public_bytes())
-        self.gate = _gate(reset_verifier=self.verifier)
+        self.gate = _gate(reset_verifier=self.verifier, gate_id="test-gate")
         self.gate.trip_watchdog("test_latch")
         self.ts = time.time_ns()
 
