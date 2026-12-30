@@ -501,7 +501,7 @@ fn run_worker(worker: usize, cases: u64, seed: u64, max_findings: usize) -> Work
             }
             3 => {
                 let manifest = gen_json(&mut rng, &manifest_seed);
-                let _ = manifest_check(&manifest);
+                let _ = manifest_check(&manifest, 0, false);
                 Ok(())
             }
             4 => {
