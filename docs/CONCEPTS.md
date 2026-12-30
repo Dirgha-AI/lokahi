@@ -292,7 +292,7 @@ a core requirement:
 
 | Hard dependency | Kind | How Lokahi uses it |
 |---|---|---|
-| OpenTelemetry | format | OTLP/HTTP JSON log records (`tools/lokahi_telemetry.py`) and GenAI/OpenInference span conventions (`tools/lokahi_trace_ingest.py`), both emitted with the stdlib. No OpenTelemetry package is imported. |
+| OpenTelemetry | format | OTLP/HTTP JSON log records and decision trace spans (`tools/lokahi_telemetry.py`) and GenAI/OpenInference span conventions (`tools/lokahi_trace_ingest.py`), all emitted with the stdlib. No OpenTelemetry package is imported. |
 | SPIRE | external system | SPIFFE x509-SVID workload identity, issued by a SPIRE server beside the deployment (see the identity row in `docs/ARCHITECTURE.md`). No Python import. |
 | Wasmtime | extra `wasm` (alias `wasmtime`) | `wasmtime>=15.0` for the WASM pre-flight bridge and the WASI executor; guarded at import (`tools/wasm_bridge.py`) or lazily (`tools/lokahi_executor.py`). |
 | MuJoCo | extra `mujoco` | CPU physics rig for the VLA gate (`tools/vla/adapters/mujoco_rig.py`); imported lazily, and the pure-Python helpers work without it. |

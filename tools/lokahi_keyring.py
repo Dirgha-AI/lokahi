@@ -201,7 +201,11 @@ class KeyHistory:
     # -- mutation -------------------------------------------------------
     def add_key(self, signer, *, not_before: Optional[float] = None,
                 not_after: Optional[float] = None) -> KeyRecord:
-        """Add a new active key to the history; the previous signer's key is retired."""
+        """Add a new active key to the history and mark the previous one superseded.
+
+        The previous key stays in the history so payloads signed during its
+        window still verify; use ``revoke`` to stop accepting it from a time.
+        """
         public_key = signer.public_bytes().hex()
         kid = key_id(public_key)
         previous = self.active_keys()

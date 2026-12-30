@@ -5,7 +5,7 @@ the evidence a reviewer can check and the roadmap item for anything missing.
 
 **Legend:** Met · Partial · Not met · Planned (phase)
 
-Counts: **Met 40 · Partial 11 · Not met 17** (as of v1.3.4).
+Counts: **Met 41 · Partial 10 · Not met 17** (as of v1.3.4).
 
 ---
 
@@ -88,7 +88,7 @@ Counts: **Met 40 · Partial 11 · Not met 17** (as of v1.3.4).
 |---|---|---|---|
 | F1 | Health / readiness endpoints | Met | `/healthz`, `/readyz` |
 | F2 | Prometheus metrics | Met | `/metrics` |
-| F3 | OTLP traces | Partial | OTLP **logs** per decision; spans planned |
+| F3 | OTLP traces | Met | OTLP logs and server spans per decision (`lokahi_telemetry.py`, `LOKAHI_OTEL_TRACES_ENDPOINT`) |
 | F4 | Multi-tenancy | Not met | R2 |
 | F5 | High availability / horizontal scale | Not met | R2 (single writer today) |
 | F6 | Backup and restore | Partial | ledger is append-only JSONL; runbook pending |
