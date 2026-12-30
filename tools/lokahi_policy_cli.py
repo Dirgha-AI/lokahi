@@ -11,6 +11,8 @@ Commands (all offline, no gateway, no ledger, no sockets):
     coverage  per-rule coverage over a corpus of request documents
     bench     evaluate_ir latency percentiles over a corpus
     export    export IR to Rego, Cedar or an OPA bundle (tar.gz)
+    init      scaffold a starter policy and JSON case file
+    why       explain a request verdict rule by rule
 
 ``lokahi policy diff`` and ``lokahi policy simulate`` stay in
 ``lokahi_policy_dryrun`` (manifest diff/simulation); every other
@@ -45,6 +47,7 @@ from lokahi_policy_frontends import (
     parse_cedar_to_ir,
     parse_rego_to_ir,
 )
+import lokahi_policy_frontends as policy_frontends
 import lokahi_policy_lint as policy_lint
 import lokahi_schema as policy_schema
 
@@ -509,6 +512,392 @@ def cmd_export(args: argparse.Namespace) -> int:
     return 0
 
 
+_INIT_TEMPLATES = {
+    "rego": (
+        "policy.rego",
+        """package lokahi.policy
+
+default allow = false
+
+allow if {
+    input.action == "read"
+    context.role == "viewer"
+}
+""",
+        [
+            {"name": "allowed-read",
+             "input": {"action": "read", "context": {"role": "viewer"}},
+             "expect": "ALLOW"},
+            {"name": "default-refuse",
+             "input": {"action": "write", "context": {"role": "viewer"}},
+             "expect": "REFUSE"},
+        ],
+    ),
+    "cedar": (
+        "policy.cedar",
+        """permit(principal == User::"alice", action == Action::"read", resource)
+  when { context.role == "viewer" };
+forbid(principal, action == Action::"delete", resource);
+""",
+        [
+            {"name": "allowed-read",
+             "input": {"principal": "User::alice", "action": "Action::read",
+                       "resource": "Doc::demo", "context": {"role": "viewer"}},
+             "expect": "ALLOW"},
+            {"name": "forbidden-delete",
+             "input": {"principal": "User::alice", "action": "Action::delete",
+                       "resource": "Doc::demo"},
+             "expect": "REFUSE"},
+        ],
+    ),
+    "json": (
+        "policy.json",
+        {
+            "format": "lokahi-rule-ir/1",
+            "source_format": "json",
+            "profile": "agent",
+            "default": "REFUSE",
+            "fail_closed": False,
+            "rules": [
+                {"id": "allow-read", "kind": "allow", "effect": "ALLOW",
+                 "verdict": "ALLOW",
+                 "principal": {"operator": "any", "value": None},
+                 "action": {"operator": "==", "value": "read"},
+                 "resource": {"operator": "any", "value": None},
+                 "conditions": [
+                     {"operand": "context.role", "operator": "==",
+                      "value": "viewer", "negated": False}]},
+                {"id": "deny-delete", "kind": "deny", "effect": "REFUSE",
+                 "verdict": "REFUSE",
+                 "principal": {"operator": "any", "value": None},
+                 "action": {"operator": "==", "value": "delete"},
+                 "resource": {"operator": "any", "value": None},
+                 "conditions": []},
+            ],
+            "errors": [],
+            "summary": {"ALLOW": 1, "REFUSE": 1, "errors": 0},
+        },
+        [
+            {"name": "allowed-read",
+             "input": {"action": "read", "context": {"role": "viewer"}},
+             "expect": "ALLOW"},
+            {"name": "forbidden-delete",
+             "input": {"action": "delete"},
+             "expect": "REFUSE"},
+        ],
+    ),
+}
+
+
+def _init_target(args: argparse.Namespace) -> str:
+    positional = getattr(args, "path", None)
+    option = getattr(args, "dir_path", None)
+    if positional and option and os.path.abspath(positional) != os.path.abspath(option):
+        raise PolicyCliError("init: give the target directory once, not both PATH and --dir")
+    return option or positional or "."
+
+
+def cmd_init(args: argparse.Namespace) -> int:
+    target = _init_target(args)
+    lower = target.lower()
+    file_target = lower.endswith((".rego", ".cedar", ".json"))
+    policy_format = args.policy_format
+    if policy_format is None:
+        extension = os.path.splitext(lower)[1]
+        policy_format = {".rego": "rego", ".cedar": "cedar",
+                         ".json": "json"}.get(extension, "rego")
+    if policy_format == "ir":
+        policy_format = "json"
+    filename, content, cases = _INIT_TEMPLATES[policy_format]
+    if file_target:
+        parent = os.path.dirname(target) or "."
+        if os.path.exists(target) and not os.path.isfile(target):
+            raise PolicyCliError(f"init: {target}: exists and is not a file")
+        if os.path.exists(parent) and not os.path.isdir(parent):
+            raise PolicyCliError(f"init: {parent}: exists and is not a directory")
+        os.makedirs(parent, exist_ok=True)
+        policy_path = target
+        cases_path = os.path.join(parent, "cases.json")
+        filename = os.path.basename(target)
+    else:
+        if os.path.exists(target) and not os.path.isdir(target):
+            raise PolicyCliError(f"init: {target}: exists and is not a directory")
+        os.makedirs(target, exist_ok=True)
+        policy_path = os.path.join(target, filename)
+        cases_path = os.path.join(target, "cases.json")
+    existing = [path for path in (policy_path, cases_path) if os.path.exists(path)]
+    if existing and not args.force:
+        raise PolicyCliError(
+            f"init: refusing to overwrite existing file(s): "
+            f"{', '.join(existing)} (use --force to replace)")
+    for path, body in ((policy_path, content), (cases_path, {"cases": cases})):
+        if isinstance(body, str):
+            with open(path, "w", encoding="utf-8", newline="\n") as handle:
+                handle.write(body)
+        else:
+            with open(path, "w", encoding="utf-8", newline="\n") as handle:
+                handle.write(json.dumps(body, indent=2, sort_keys=True, ensure_ascii=False) + "\n")
+    created = [os.path.basename(policy_path), os.path.basename(cases_path)]
+    payload = {
+        "format": "lokahi-policy-init/1",
+        "path": target,
+        "policy": policy_path,
+        "policy_format": policy_format,
+        "profile": args.profile,
+        "files": created,
+    }
+    if args.json:
+        print(json.dumps(payload, indent=2, sort_keys=True, ensure_ascii=False))
+    else:
+        print(f"policy init: wrote {', '.join(created)} in {os.path.dirname(policy_path) or '.'}")
+    return 0
+
+
+def _why_values(request: Mapping[str, Any]) -> tuple[dict[str, Any], dict[str, Any]]:
+    """Mirror ``evaluate_request`` / ``evaluate_ir_explain`` value resolution."""
+    if "input" in request and isinstance(request.get("input"), Mapping):
+        doc = dict(request["input"])
+        ctx = request.get("context")
+        if not isinstance(ctx, Mapping):
+            ctx = doc.get("context") if isinstance(doc.get("context"), Mapping) else None
+    else:
+        doc = dict(request)
+        ctx = doc.get("context") if isinstance(doc.get("context"), Mapping) else None
+    context: dict[str, Any] = {"input": doc}
+    if isinstance(ctx, Mapping):
+        context["context"] = dict(ctx)
+    input_ctx = dict(context.get("input") or {})
+    nested_context = context.get("context")
+    context_values: dict[str, Any] = (
+        dict(nested_context) if isinstance(nested_context, Mapping) else {
+            key: value for key, value in context.items()
+            if key not in ("input", "context")})
+    supplied_principal = input_ctx.get(
+        "principal", context_values.get("principal"))
+    supplied_action = input_ctx.get("action", context_values.get("action"))
+    supplied_resource = input_ctx.get("resource", context_values.get("resource"))
+    supplied = {
+        "principal": supplied_principal,
+        "action": supplied_action,
+        "resource": supplied_resource,
+    }
+    for name, value in supplied.items():
+        if value is not None:
+            input_ctx.setdefault(name, value)
+            context_values.setdefault(name, value)
+    values = {
+        "principal": supplied_principal,
+        "action": supplied_action,
+        "resource": supplied_resource,
+        "input": input_ctx,
+        "context": context_values,
+    }
+    return supplied, values
+
+
+def _why_rule_trace(rule: Mapping[str, Any], index: int, supplied: Mapping[str, Any],
+                    values: Mapping[str, Any]) -> dict[str, Any]:
+    raw_id = rule.get("id")
+    label = raw_id if isinstance(raw_id, str) and raw_id else f"rule:{index}"
+    verdict = rule.get("verdict", rule.get("effect"))
+    entry: dict[str, Any] = {
+        "id": label,
+        "verdict": verdict,
+        "kind": rule.get("kind"),
+        "scope": {},
+        "conditions": [],
+    }
+    conditions = rule.get("conditions")
+    if conditions is None:
+        conditions = []
+    malformed: Optional[str] = None
+    if verdict not in ("ALLOW", "REFUSE"):
+        malformed = f"unknown verdict {verdict!r}"
+    elif not isinstance(conditions, Sequence) or isinstance(conditions, (str, bytes)):
+        malformed = "conditions must be a list"
+    else:
+        for condition in conditions:
+            if not isinstance(condition, Mapping):
+                malformed = "condition must be an object"
+                break
+            operand = condition.get("operand")
+            operator = condition.get("operator")
+            if not isinstance(operand, str) or not operand:
+                malformed = "condition operand must be a non-empty string"
+                break
+            if not isinstance(operator, str) or operator not in policy_frontends._CONDITION_OPS:
+                malformed = f"unsupported condition operator {operator!r}"
+                break
+    if malformed is not None:
+        entry["status"] = "malformed"
+        entry["reason"] = malformed
+        return entry
+    scope_ok = True
+    mismatched: list[str] = []
+    for name in ("principal", "action", "resource"):
+        scope = rule.get(name)
+        matched = policy_frontends._scope_matches(scope, supplied.get(name))
+        entry["scope"][name] = {"scope": scope, "match": matched}
+        if not matched:
+            scope_ok = False
+            mismatched.append(name)
+    if not scope_ok:
+        entry["status"] = "skipped"
+        entry["reason"] = "scope mismatch: " + ", ".join(mismatched)
+        for condition in conditions:
+            entry["conditions"].append({
+                "operand": condition.get("operand"),
+                "operator": condition.get("operator"),
+                "value": condition.get("value"),
+                "negated": bool(condition.get("negated")),
+                "result": "skipped",
+            })
+        return entry
+    indeterminate = False
+    failed = False
+    for condition in conditions:
+        matched = policy_frontends._condition_matches(condition, values)
+        actual = policy_frontends._resolve_operand(condition.get("operand"), values)
+        if matched is None:
+            result = "indeterminate"
+            indeterminate = True
+        elif matched:
+            result = "pass"
+        else:
+            result = "fail"
+            failed = True
+        item: dict[str, Any] = {
+            "operand": condition.get("operand"),
+            "operator": condition.get("operator"),
+            "value": condition.get("value"),
+            "negated": bool(condition.get("negated")),
+            "result": result,
+        }
+        if actual is policy_frontends._MISSING:
+            item["actual"] = None
+            item["missing"] = True
+        else:
+            item["actual"] = actual
+        entry["conditions"].append(item)
+    if indeterminate:
+        entry["status"] = "indeterminate"
+    elif failed:
+        entry["status"] = "not_matched"
+    else:
+        entry["status"] = "matched"
+    return entry
+
+
+def _why_request(args: argparse.Namespace) -> dict:
+    positional = getattr(args, "request", None)
+    if positional and not getattr(args, "input", None):
+        stripped = positional.lstrip()
+        if stripped.startswith("{"):
+            try:
+                document = json.loads(positional)
+            except ValueError as exc:
+                raise PolicyCliError(f"request is not valid JSON: {exc}") from None
+            if not isinstance(document, dict):
+                raise PolicyCliError("request must be a JSON object")
+            return document
+        args.input = positional
+    return _request_from_args(args)
+
+
+def _why_explanation(verdict: str, result: Mapping[str, Any],
+                     malformed: bool) -> list[str]:
+    if malformed:
+        return ["malformed policy IR; verdict is INDETERMINATE (fail-closed)"]
+    if verdict == "ALLOW":
+        matched = ", ".join(result.get("matched_allow") or []) or "none"
+        return [f"allowed by rule {matched}"]
+    if verdict == "INDETERMINATE":
+        labels = ", ".join(result.get("indeterminate") or []) or "unknown"
+        return [f"indeterminate rule(s): {labels}; missing or malformed condition (fail-closed)"]
+    if result.get("matched_refuse"):
+        return [f"refused by rule {label}" for label in result["matched_refuse"]]
+    return ["no allow rule matched; default is REFUSE"]
+
+
+def cmd_why(args: argparse.Namespace) -> int:
+    ir = load_policy_ir(args.policy, profile=args.profile)
+    _require_clean(ir, args.policy)
+    request = _why_request(args)
+    try:
+        result = evaluate_request(ir, request)
+    except ValueError as exc:
+        raise PolicyCliError(str(exc)) from None
+    supplied, values = _why_values(request)
+    trace: list[dict[str, Any]] = []
+    rules = ir.get("rules")
+    if not isinstance(rules, Sequence) or isinstance(rules, (str, bytes)):
+        rules = []
+    for index, rule in enumerate(rules):
+        if not isinstance(rule, Mapping):
+            trace.append({
+                "id": f"rule:{index}", "verdict": None, "kind": None,
+                "scope": {}, "conditions": [], "status": "malformed",
+                "reason": "rule must be an object",
+            })
+            continue
+        trace.append(_why_rule_trace(rule, index, supplied, values))
+    decisive_labels = {
+        label for key in ("matched_refuse", "matched_allow", "indeterminate")
+        for label in (result.get(key) or [])
+    }
+    for entry in trace:
+        entry["decisive"] = entry.get("id") in decisive_labels
+    explanations = _why_explanation(
+        result["verdict"], result, bool(result.get("malformed")))
+    payload = {
+        "format": "lokahi-policy-why/1",
+        "policy": args.policy,
+        "profile": args.profile,
+        "verdict": result["verdict"],
+        "allowed": result["verdict"] == "ALLOW",
+        "matched_allow": result["matched_allow"],
+        "matched_refuse": result["matched_refuse"],
+        "indeterminate": result["indeterminate"],
+        "malformed": result["malformed"],
+        "default": ir.get("default", "REFUSE"),
+        "explanation": explanations[0],
+        "reasons": explanations,
+        "decisive_rule": next(
+            (entry["id"] for entry in trace if entry.get("decisive")), None),
+        "rules": trace,
+        "steps": trace,
+    }
+    if args.json:
+        print(json.dumps(payload, indent=2, sort_keys=True, ensure_ascii=False))
+    else:
+        lines = [result["verdict"]]
+        for explanation in explanations:
+            lines.append(f"  reason: {explanation}")
+        lines.append(f"  default: {payload['default']}")
+        for entry in trace:
+            marker = " (decisive)" if entry.get("decisive") else ""
+            line = f"  rule {entry['id']} [{entry['verdict']}]: {entry['status']}{marker}"
+            if entry.get("reason") and entry["status"] in ("skipped", "malformed"):
+                line += f" ({entry['reason']})"
+            lines.append(line)
+            for condition in entry.get("conditions") or []:
+                negated = "not " if condition.get("negated") else ""
+                prefix = (
+                    f"      {negated}{condition.get('operand')} "
+                    f"{condition.get('operator')} {condition.get('value')!r}: "
+                    f"{condition.get('result')}")
+                if condition.get("result") == "skipped":
+                    lines.append(prefix)
+                else:
+                    actual = condition.get("actual")
+                    detail = "missing" if condition.get("missing") else repr(actual)
+                    lines.append(f"{prefix} (actual: {detail})")
+        print("\n".join(lines))
+    if args.fail and result["verdict"] != "ALLOW":
+        return 1
+    return 0
+
+
 # ----------------------------------------------------------------------
 # Argument parser
 # ----------------------------------------------------------------------
@@ -517,7 +906,8 @@ def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         prog="lokahi policy",
         description="Offline policy tooling: eval, test, check, inspect, fmt, "
-                    "coverage, bench, export (diff/simulate live in lokahi policy diff|simulate).")
+                    "coverage, bench, export, init, why "
+                    "(diff/simulate live in lokahi policy diff|simulate).")
     sub = parser.add_subparsers(dest="command", required=True)
 
     def add_policy_arg(p: argparse.ArgumentParser) -> None:
@@ -593,6 +983,34 @@ def build_parser() -> argparse.ArgumentParser:
     export_p.add_argument("--data", help="JSON object for bundle data.json")
     export_p.add_argument("--output", "-o", help="Output file (default: stdout)")
     export_p.set_defaults(func=cmd_export)
+
+    init_p = sub.add_parser("init", help="Scaffold a starter policy and case file")
+    init_p.add_argument("path", nargs="?", default=None,
+                        help="Target directory (default: current directory)")
+    init_p.add_argument("--dir", dest="dir_path", help="Target directory (alias for PATH)")
+    init_p.add_argument("--format", dest="policy_format",
+                        choices=("rego", "cedar", "json", "ir"), default=None,
+                        help="Starter policy format (default: inferred from extension, else rego)")
+    init_p.add_argument("--profile", choices=("robot", "agent"), default="agent",
+                        help="Profile recorded in the starter (default: agent)")
+    init_p.add_argument("--force", "--overwrite", dest="force", action="store_true",
+                        help="Replace existing starter files instead of refusing")
+    init_p.add_argument("--json", action="store_true")
+    init_p.set_defaults(func=cmd_init)
+
+    why_p = sub.add_parser("why", help="Explain a request verdict rule by rule")
+    add_policy_arg(why_p)
+    why_p.add_argument("request", nargs="?", default=None,
+                       help="Request JSON file (or inline JSON object)")
+    why_p.add_argument("--input", help="Request JSON file (or - for stdin)")
+    why_p.add_argument("--principal")
+    why_p.add_argument("--action")
+    why_p.add_argument("--resource")
+    why_p.add_argument("--context", help="Context JSON object")
+    why_p.add_argument("--fail", action="store_true",
+                       help="Exit 1 unless the verdict is ALLOW")
+    why_p.add_argument("--json", action="store_true")
+    why_p.set_defaults(func=cmd_why)
 
     return parser
 
