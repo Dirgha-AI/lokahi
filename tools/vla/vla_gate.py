@@ -81,6 +81,46 @@ def _read_replay_journal(path: str) -> set[str]:
     return {str(item) for item in loaded if item}
 
 
+def _claim_replay_nonce(path: str, nonce: str) -> set[str]:
+    """Atomically check-and-consume a nonce in the shared replay journal.
+
+    Serialized with an advisory file lock so concurrent gates/processes cannot
+    lose each other's consumed nonce; raises ``VLAResetUnauthorized`` on a
+    replay or an unreadable/unwritable journal.
+    """
+    lock_path = f"{path}.lock"
+    try:
+        os.makedirs(os.path.dirname(os.path.abspath(path)), exist_ok=True)
+        lock_handle = open(lock_path, "a+", encoding="utf-8")
+    except OSError as exc:
+        raise VLAResetUnauthorized("reset_replay_persistence_failed") from exc
+    try:
+        try:
+            import fcntl
+            fcntl.flock(lock_handle.fileno(), fcntl.LOCK_EX)
+        except ImportError:  # pragma: no cover - non-POSIX
+            pass
+        try:
+            used = _read_replay_journal(path)
+        except ValueError as exc:
+            raise VLAResetUnauthorized("reset_replay_persistence_failed") from exc
+        if nonce in used:
+            raise VLAResetUnauthorized("reset_authorization_replayed")
+        used.add(nonce)
+        try:
+            _write_replay_journal(path, used)
+        except OSError as exc:
+            raise VLAResetUnauthorized("reset_replay_persistence_failed") from exc
+        return used
+    finally:
+        try:
+            import fcntl
+            fcntl.flock(lock_handle.fileno(), fcntl.LOCK_UN)
+        except ImportError:  # pragma: no cover
+            pass
+        lock_handle.close()
+
+
 def _write_replay_journal(path: str, nonces: set[str]) -> None:
     directory = os.path.dirname(os.path.abspath(path))
     os.makedirs(directory, exist_ok=True)
@@ -471,15 +511,9 @@ class LokahiVLAGate:
                 if self.reset_max_age_s is not None:
                     if abs(time.time_ns() - ts_ns) > int(self.reset_max_age_s * 1e9):
                         raise VLAResetUnauthorized("reset_authorization_stale")
-                if self.reset_replay_path:
-                    # Re-read and merge the shared journal so two gate instances
-                    # do not overwrite each other's consumed nonces.
-                    try:
-                        self._used_reset_nonces |= _read_replay_journal(self.reset_replay_path)
-                    except ValueError as exc:
-                        raise VLAResetUnauthorized("reset_replay_persistence_failed") from exc
-                if nonce in self._used_reset_nonces:
-                    raise VLAResetUnauthorized("reset_authorization_replayed")
+                if self.reset_replay_path is None:
+                    if nonce in self._used_reset_nonces:
+                        raise VLAResetUnauthorized("reset_authorization_replayed")
                 payload = reset_auth_payload(operator, previous, ts_ns, self.gate_id, nonce)
                 verifier = self.reset_verifier
                 try:
@@ -491,13 +525,10 @@ class LokahiVLAGate:
                     ok = False
                 if not ok:
                     raise VLAResetUnauthorized("reset_authorization_invalid")
-                pending = set(self._used_reset_nonces) | {nonce}
                 if self.reset_replay_path:
-                    try:
-                        _write_replay_journal(self.reset_replay_path, pending)
-                    except OSError as exc:
-                        raise VLAResetUnauthorized("reset_replay_persistence_failed") from exc
-                self._used_reset_nonces = pending
+                    self._used_reset_nonces = _claim_replay_nonce(self.reset_replay_path, nonce)
+                else:
+                    self._used_reset_nonces = set(self._used_reset_nonces) | {nonce}
                 authorized = True
             else:
                 ts_ns = int(now_ts_ns if now_ts_ns is not None else time.time_ns())

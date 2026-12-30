@@ -78,8 +78,10 @@ class ExternalWatchdog:
             now_clock = self._clock_ns()
             if self._tripped and getattr(self.gate, "state", None) != "E_STOP":
                 # The gate was re-armed (an authorised human reset); re-arm
-                # the watchdog too so a renewed silence can trip it again.
+                # the watchdog too with a fresh baseline so the pre-reset gap
+                # cannot immediately re-trip a live pipeline.
                 self._tripped = False
+                self._last_touch_ns = now_clock
             gap_ms = (now_clock - self._last_touch_ns) / 1e6
             if self._tripped or gap_ms <= self.timeout_ms:
                 return False
