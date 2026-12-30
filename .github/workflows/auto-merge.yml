@@ -49,36 +49,3 @@ jobs:
             exit 0
           fi
           node scripts/auto-merge-guard.mjs --mode merge --pr "$PR_NUMBER" --repo "$REPO"
-
-      - name: Dispatch ci-heavy after the auto-merge lands
-        if: always()
-        env:
-          GH_TOKEN: ${{ github.token }}
-          REPO: ${{ github.repository }}
-          PR_NUMBER: ${{ github.event.pull_request.number || github.event.workflow_run.pull_requests[0].number }}
-        run: |
-          set -euo pipefail
-          state=$(gh pr view "$PR_NUMBER" --repo "$REPO" --json state,autoMergeRequest --jq '.state + " " + (if .autoMergeRequest then "auto" else "noauto" end)')
-          case "$state" in
-            "OPEN noauto") echo "auto-merge is not enabled for #$PR_NUMBER; nothing to dispatch"; exit 0 ;;
-            "CLOSED "*) echo "#$PR_NUMBER closed without merge; nothing to dispatch"; exit 0 ;;
-          esac
-          cur=$(gh pr view "$PR_NUMBER" --repo "$REPO" --json state --jq .state)
-          for _ in $(seq 1 18); do
-            if [ "$cur" = "MERGED" ]; then break; fi
-            if [ "$cur" = "CLOSED" ]; then echo "#$PR_NUMBER closed without merge; nothing to dispatch"; exit 0; fi
-            sleep 10
-            cur=$(gh pr view "$PR_NUMBER" --repo "$REPO" --json state --jq .state)
-          done
-          if [ "$cur" != "MERGED" ]; then
-            echo "#$PR_NUMBER did not merge within 3 minutes; ci-heavy not dispatched"
-            exit 0
-          fi
-          sha=$(gh pr view "$PR_NUMBER" --repo "$REPO" --json mergeCommit --jq .mergeCommit.oid)
-          existing=$(gh run list --repo "$REPO" --workflow ci-heavy.yml --commit "$sha" --limit 1 --json databaseId --jq 'length')
-          if [ "$existing" != "0" ]; then
-            echo "ci-heavy already has a run for $sha"
-            exit 0
-          fi
-          gh workflow run ci-heavy.yml --repo "$REPO" --ref main
-          echo "dispatched ci-heavy.yml on main for $sha"

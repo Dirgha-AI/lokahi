@@ -1,0 +1,70 @@
+name: Merge train
+
+# Exact-head train/batch-N merge rail (dirgha#607 P1-08 semantics).
+# Builds one linear train commit on an unchanged base snapshot from approved
+# reviewed heads, gates the combined tree under CI fast at that exact SHA, and
+# fast-forwards main only when main has not moved. A stale base refuses and the
+# batch is rebuilt on the new base. No pull request is merged directly.
+
+on:
+  workflow_dispatch:
+    inputs:
+      prs:
+        description: "Comma-separated PR numbers for this batch (empty = eligible auto-merge PRs)"
+        required: false
+        default: ""
+      base:
+        description: "Base branch"
+        required: false
+        default: "main"
+  workflow_run:
+    workflows: ["CI fast"]
+    types: [completed]
+  schedule:
+    - cron: "*/30 * * * *"
+
+permissions:
+  actions: read
+  checks: read
+  contents: write
+  issues: write
+  pull-requests: write
+
+concurrency:
+  group: merge-train-${{ github.event.inputs.base || 'main' }}
+  cancel-in-progress: false
+
+jobs:
+  train:
+    name: merge-train
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    if: >-
+      github.event_name != 'workflow_run' ||
+      (github.event.workflow_run.conclusion == 'success' &&
+       !startsWith(github.event.workflow_run.head_branch, 'train/batch-'))
+    steps:
+      - name: Check out the base branch (never a pull request or train head)
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          ref: ${{ github.event.repository.default_branch }}
+          sparse-checkout: scripts
+
+      - name: Run the exact-head merge train
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          BASE: ${{ github.event.inputs.base || 'main' }}
+          PRS: ${{ github.event.inputs.prs }}
+          BATCH: ${{ github.run_number }}
+        run: |
+          set -euo pipefail
+          if [ ! -f scripts/merge-train.mjs ]; then
+            echo "merge-train: scripts/merge-train.mjs is not on the base branch yet; nothing to do"
+            exit 0
+          fi
+          if [ -n "$PRS" ]; then
+            node scripts/merge-train.mjs run --repo "$REPO" --base "$BASE" --prs "$PRS" --batch "$BATCH"
+          else
+            node scripts/merge-train.mjs run --repo "$REPO" --base "$BASE" --eligible --batch "$BATCH"
+          fi

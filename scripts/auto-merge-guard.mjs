@@ -44,6 +44,10 @@ const REPO_CONFIG = {
       ".github/workflows/ci-fast.yml",
       ".github/workflows/ci-heavy.yml",
       ".github/workflows/auto-merge.yml",
+      ".github/workflows/merge-train.yml",
+      "scripts/merge-train.mjs",
+      "scripts/merge-rail.config.json",
+      "scripts/setup-merge-rail.sh",
       ".github/workflows/drift-gate.yml",
       ".github/workflows/sign-release*",
       ".github/CODEOWNERS",
@@ -116,6 +120,10 @@ const REPO_CONFIG = {
       ".github/workflows/ci-fast.yml",
       ".github/workflows/ci-heavy.yml",
       ".github/workflows/auto-merge.yml",
+      ".github/workflows/merge-train.yml",
+      "scripts/merge-train.mjs",
+      "scripts/merge-rail.config.json",
+      "scripts/setup-merge-rail.sh",
       ".github/workflows/drift-gate.yml",
       ".github/CODEOWNERS",
       "CODEOWNERS",
@@ -197,6 +205,10 @@ const REPO_CONFIG = {
       ".github/workflows/ci-fast.yml",
       ".github/workflows/ci-heavy.yml",
       ".github/workflows/auto-merge.yml",
+      ".github/workflows/merge-train.yml",
+      "scripts/merge-train.mjs",
+      "scripts/merge-rail.config.json",
+      "scripts/setup-merge-rail.sh",
       ".github/workflows/drift-gate.yml",
       ".github/CODEOWNERS",
       "CODEOWNERS",
@@ -738,36 +750,14 @@ function modeMerge(args) {
     return;
   }
   if (pr.mergeStateStatus === "BEHIND") {
-    if (args.dryRun) {
-      log("would run gh pr update-branch");
-      return;
-    }
-    try {
-      gh(["pr", "update-branch", String(prNumber), "--repo", args.repo]);
-      log("updated the branch from the base; waiting for the next run");
-    } catch (error) {
-      needsHuman(args, sha, `could not update the branch: ${error.message}`, comments);
-    }
-    return;
-  }
-  if (pr.autoMergeRequest) {
-    log("auto-merge is already enabled");
+    log("PR is behind the base; the exact-head merge train rebuilds the batch on the current base without touching the reviewed head");
     return;
   }
   if (args.dryRun) {
-    log("would run gh pr merge --auto --squash --delete-branch");
+    log(`would hand #${prNumber} at reviewed head ${sha} to the exact-head merge train (merge-train.yml)`);
     return;
   }
-  try {
-    gh(["pr", "merge", String(prNumber), "--repo", args.repo, "--auto", "--squash", "--delete-branch"]);
-    log(`enabled auto-merge (--auto --squash --delete-branch) on ${sha}`);
-  } catch (error) {
-    if (/already|clean status/i.test(error.message)) {
-      log("auto-merge already enabled or merged");
-      return;
-    }
-    throw error;
-  }
+  log(`eligible at reviewed head ${sha}; the exact-head merge train (merge-train.yml) builds train/batch-N on the unchanged base and gates the combined tree before a fast-forward publish`);
 }
 
 function modeClassify(args) {

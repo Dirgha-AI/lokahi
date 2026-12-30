@@ -1,0 +1,37 @@
+{
+  "schema": "dirgha.merge-rail-config/v1",
+  "base": "main",
+  "train_prefix": "train/batch-",
+  "gate_workflow": "CI fast",
+  "review_contexts": ["river-review"],
+  "review_labels": ["review:approved"],
+  "review_label_fallback": true,
+  "eligible_batch_size": 1,
+  "max_members": 6,
+  "gate_timeout_seconds": 1800,
+  "poll_seconds": 15,
+  "repos": {
+    "arniko": {
+      "required_checks": [
+        "lint",
+        "typecheck",
+        "unit",
+        "drift",
+        "secret-scan",
+        "review-guard",
+        "drift-gate / Drift gate (arniko)"
+      ]
+    },
+    "lokahi": {
+      "required_checks": [
+        "lint",
+        "unit",
+        "dak-rust",
+        "drift",
+        "secret-scan",
+        "review-guard",
+        "drift-gate / Drift gate (lokahi)"
+      ]
+    }
+  }
+}

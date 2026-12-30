@@ -8,6 +8,9 @@ name: CI fast
 on:
   pull_request:
     types: [opened, synchronize, reopened, ready_for_review]
+  push:
+    branches:
+      - "train/batch-*"
   merge_group:
   workflow_dispatch:
 
