@@ -477,12 +477,25 @@ def _entry_vocabulary(entries: Sequence[Mapping[str, Any]]) -> tuple[bool, str]:
     return True, f"{len(entries)} entries: verdicts known, allowed agrees, latency measured"
 
 
+def _latency_series(entries: Sequence[Mapping[str, Any]], field: str) -> list[float]:
+    values: list[float] = []
+    for index, entry in enumerate(entries):
+        extra = entry.get("extra")
+        value = extra.get(field) if isinstance(extra, Mapping) else None
+        if isinstance(value, bool) or not isinstance(value, (int, float)) or not math.isfinite(float(value)):
+            raise ReceiptError(f"entry {index} {field} is not a finite number: {value!r}")
+        values.append(float(value))
+    return values
+
+
 def _expected_summary(entries: Sequence[Mapping[str, Any]]) -> dict[str, Any]:
-    obs_to_action = [entry.get("extra", {}).get("obs_to_action_ms", 0.0) for entry in entries]
-    gate_eval = [entry.get("extra", {}).get("gate_eval_us", 0.0) for entry in entries]
+    obs_to_action = _latency_series(entries, "obs_to_action_ms")
+    gate_eval = _latency_series(entries, "gate_eval_us")
     counts = {verdict: 0 for verdict in VERDICTS}
-    for entry in entries:
+    for index, entry in enumerate(entries):
         verdict = entry.get("verdict")
+        if not isinstance(verdict, str):
+            raise ReceiptError(f"entry {index} verdict is not a string: {verdict!r}")
         counts[verdict] = counts.get(verdict, 0) + 1
     return {
         "step_count": len(entries),
@@ -502,7 +515,7 @@ def verify_receipt(
     key: str | bytes | None = None,
     pubkey: str | None = None,
 ) -> ReceiptVerification:
-    """Verify a receipt offline, recomputing everything derived from the chain.
+    """Verify a receipt offline; a malformed document is a failed report, never a crash.
 
     `pubkey` pins the Ed25519 key that must have signed this receipt; `key` is
     the HMAC-SHA256 secret for a receipt signed with `lokahi.Signer`. With no
@@ -510,6 +523,20 @@ def verify_receipt(
     carries — that proves integrity, not identity, and says so in the checks.
     An HMAC receipt with no key is unverifiable, never "probably fine".
     """
+    try:
+        return _verify_receipt(receipt, key=key, pubkey=pubkey)
+    except Exception as exc:  # noqa: BLE001 - the verifier must answer, never raise
+        report = ReceiptVerification()
+        report.add("verifier", False, f"receipt could not be evaluated: {type(exc).__name__}: {exc}", fatal=True)
+        return report
+
+
+def _verify_receipt(
+    receipt: Mapping[str, Any],
+    *,
+    key: str | bytes | None = None,
+    pubkey: str | None = None,
+) -> ReceiptVerification:
     report = ReceiptVerification()
 
     if not isinstance(receipt, Mapping):
@@ -586,8 +613,8 @@ def verify_receipt(
                 chain_detail = f"entry {index} hash does not recompute"
                 break
             previous = entry["hash"]
-        except (TypeError, ValueError) as exc:
-            chain_ok, chain_detail = False, f"entry {index} is not verifiable: {exc}"
+        except Exception as exc:  # noqa: BLE001 - a malformed entry is a failed chain check
+            chain_ok, chain_detail = False, f"entry {index} is not verifiable: {type(exc).__name__}: {exc}"
             break
     report.add("ledger_chain", chain_ok, chain_detail)
 
@@ -597,7 +624,11 @@ def verify_receipt(
     provenance_ok, provenance_detail = _keep_out_provenance(entries)
     report.add("keep_out_provenance", provenance_ok, provenance_detail)
 
-    expected = _expected_summary(entries)
+    try:
+        expected = _expected_summary(entries)
+    except Exception as exc:  # noqa: BLE001 - a malformed entry is a failed summary check
+        report.add("entry_summary", False, f"cannot recompute the summary from entries: {exc}")
+        return report
     report.add(
         "ledger_root",
         receipt.get("ledger_root") == expected["ledger_root"],
@@ -675,7 +706,10 @@ def verify_receipt(
         except Exception as exc:  # noqa: BLE001 - cryptography missing or bad key bytes
             report.add("signature", False, f"cannot load ed25519 key: {exc}", fatal=True)
             return report
-        signature_ok = bool(verifier.verify(payload, value))
+        try:
+            signature_ok = bool(verifier.verify(payload, value))
+        except Exception:  # noqa: BLE001 - a malformed signature value is a failed signature
+            signature_ok = False
         # The detail describes the outcome it belongs to. A hard-coded success
         # string on a FAIL line reads as "the signature matched" to anyone
         # scanning the output, which is exactly backwards on a tampered receipt.
@@ -703,7 +737,10 @@ def verify_receipt(
         except ValueError as exc:
             report.add("signature", False, f"unusable hmac key: {exc}", fatal=True)
             return report
-        signature_ok = bool(verifier.verify(payload, value))
+        try:
+            signature_ok = bool(verifier.verify(payload, value))
+        except Exception:  # noqa: BLE001 - a non-string signature is a failed signature, not a crash
+            signature_ok = False
         detail = (
             "hmac-sha256 signature matches the body"
             if signature_ok
@@ -721,7 +758,7 @@ def load_receipt(path: str) -> dict:
     with open(path, "r", encoding="utf-8") as handle:
         try:
             document = json.load(handle)
-        except json.JSONDecodeError as exc:
+        except (json.JSONDecodeError, RecursionError) as exc:
             raise ReceiptError(f"receipt is not valid JSON: {exc}") from exc
     if not isinstance(document, dict):
         raise ReceiptError("receipt must be a JSON object")
