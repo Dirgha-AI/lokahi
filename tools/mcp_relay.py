@@ -94,6 +94,17 @@ id, with an unserialisable id, or whose id was never forwarded pass
 through unscanned and unlogged, as do host error responses for a
 correlated id (there is no ``result`` subtree to scan).
 
+Method allowlist and strict response contract (G-33):
+
+* ``allowed_methods`` (CLI ``--allowed-method``, repeatable) restricts the
+  non-``tools/call`` MCP methods the relay forwards: an unknown method gets a
+  JSON-RPC ``-32601`` error (notifications are dropped), never the host.
+* ``response_contract="strict"`` (CLI ``--response-contract strict``) refuses
+  anything the relay cannot scan or correlate: host error responses (no
+  ``result``), uncorrelated ids, id-less notifications, unparseable lines and
+  a classifier config that fails to resolve all return a ``-32001`` refusal
+  instead of passing through. ``compat`` keeps the legacy pass-through.
+
 Concurrency: two daemon threads (agent->host, host->agent) plus the main
 thread supervising lifecycle. One relay lock serialises ledger appends
 between the threads (the gateway appends inside ``decide``; the relay
@@ -214,6 +225,10 @@ def _scalar_request_id(value: Any) -> Any:
     return None
 
 
+class RelayClassifierConfigError(ValueError):
+    """Raised when an invalid classifier env value meets the strict contract."""
+
+
 class McpRelay:
     """Supervise one host tool server between an agent and its results.
 
@@ -236,6 +251,8 @@ class McpRelay:
         terminate_grace_seconds: float = 2.0,
         drain_timeout_seconds: float = 5.0,
         terminate_process_on_exit: bool = False,
+        allowed_methods: Any = None,
+        response_contract: str = "compat",
     ) -> None:
         if not isinstance(host_argv, (list, tuple)) or not host_argv \
                 or not all(isinstance(a, str) and a for a in host_argv):
@@ -248,6 +265,19 @@ class McpRelay:
         self.terminate_grace_seconds = terminate_grace_seconds
         self.drain_timeout_seconds = drain_timeout_seconds
         self._terminate_process_on_exit = terminate_process_on_exit
+        if allowed_methods is not None:
+            if isinstance(allowed_methods, str):
+                raise ValueError("allowed_methods must be an iterable of method names")
+            methods = list(allowed_methods)
+            if any(not isinstance(m, str) or not m for m in methods):
+                raise ValueError("allowed_methods entries must be non-empty strings")
+            self.allowed_methods: Optional[frozenset[str]] = frozenset(methods)
+        else:
+            self.allowed_methods = None
+        if response_contract not in ("compat", "strict"):
+            raise ValueError("response_contract must be 'compat' or 'strict'")
+        self.response_contract = response_contract
+        self.strict_responses = response_contract == "strict"
 
         self.host_process: Optional[subprocess.Popen] = None
         self._pending: dict[str, dict[str, Any]] = {}
@@ -275,6 +305,14 @@ class McpRelay:
         with self._out_lock:
             self.agent_out.write(chunk)
             self.agent_out.flush()
+
+    def _write_error(self, request_id: Any, code: int, message: str) -> None:
+        out = {
+            "jsonrpc": "2.0",
+            "id": request_id,
+            "error": {"code": code, "message": message, "data": {"lokahi_relay": True}},
+        }
+        self._write_agent((json.dumps(out) + "\n").encode("utf-8"))
 
     def _close_host_stdin(self) -> None:
         host = self.host_process
@@ -333,6 +371,10 @@ class McpRelay:
             try:
                 mode = content_classifier.mode_from_env()
             except ValueError as exc:
+                if self.strict_responses:
+                    self._log(f"content classifier mode invalid ({exc}); "
+                              "strict response contract refuses the response")
+                    raise RelayClassifierConfigError(str(exc)) from exc
                 self._log(f"content classifier mode unavailable ({exc}); "
                           "forwarding response unscanned")
                 return content_classifier.MODE_OFF, False
@@ -343,6 +385,10 @@ class McpRelay:
             try:
                 mask_on = content_classifier.mask_from_env()
             except ValueError as exc:
+                if self.strict_responses:
+                    self._log(f"content masking toggle invalid ({exc}); "
+                              "strict response contract refuses the response")
+                    raise RelayClassifierConfigError(str(exc)) from exc
                 self._log(f"content masking toggle unavailable ({exc}); "
                           "masking off for this response")
                 mask_on = False
@@ -421,6 +467,16 @@ class McpRelay:
             if self.gateway.ledger_path:
                 mcp_stdio_proxy.append_ledger_line(self.gateway.ledger_path, entry)
 
+    def _strict_refusal_bytes(self, msg: Any, reason: str) -> bytes:
+        request_id = msg.get("id") if isinstance(msg, dict) else None
+        out = {
+            "jsonrpc": "2.0",
+            "id": request_id,
+            "error": {"code": -32001, "message": f"lokahi: {reason}",
+                      "data": {"lokahi_relay": True, "contract": "strict"}},
+        }
+        return (json.dumps(out) + "\n").encode("utf-8")
+
     def _scan_host_result(self, raw: bytes, msg: dict[str, Any], info: dict[str, Any]) -> bytes:
         """Scan one correlated host result; return bytes to forward.
 
@@ -435,6 +491,8 @@ class McpRelay:
             findings = content_classifier.scan_response_text(msg["result"])
         except Exception as exc:  # noqa: BLE001 - an unscanable result forwards untouched
             self._log(f"response scan failed ({exc}); forwarding untouched")
+            if self.strict_responses:
+                return self._strict_refusal_bytes(msg, "response scan failed")
             return raw
         if not findings:
             return raw
@@ -483,6 +541,19 @@ class McpRelay:
                     # Cannot be gated: never forwarded. Synthetic parse
                     # error to the agent, exactly as the proxy loop does.
                     self._write_agent((json.dumps(_PARSE_ERROR_ENVELOPE) + "\n").encode("utf-8"))
+                    continue
+
+                if (self.allowed_methods is not None and isinstance(msg, dict)
+                        and isinstance(msg.get("method"), str)
+                        and msg.get("method") != "tools/call"
+                        and msg.get("method") not in self.allowed_methods):
+                    request_id = msg.get("id")
+                    if request_id is not None:
+                        self._write_error(request_id, -32601,
+                                          "lokahi: method not allowed by relay policy")
+                    else:
+                        self._log("dropped notification for a disallowed method "
+                                  f"({msg.get('method')!r})")
                     continue
 
                 with self._ledger_lock:
@@ -574,16 +645,33 @@ class McpRelay:
                 try:
                     msg = json.loads(raw)
                 except ValueError:
-                    chunk = raw  # cannot scan what we cannot parse: forward untouched
+                    if self.strict_responses:
+                        chunk = self._strict_refusal_bytes(None, "unparseable host response")
+                    else:
+                        chunk = raw  # cannot scan what we cannot parse: forward untouched
                 else:
-                    if isinstance(msg, dict) and "id" in msg and msg.get("id") is not None:
+                    if self.strict_responses and not isinstance(msg, dict):
+                        chunk = self._strict_refusal_bytes(None, "host message is not an object")
+                    elif self.strict_responses and (
+                            "id" not in msg or msg.get("id") is None):
+                        self._log("strict contract dropped an id-less host message")
+                        continue
+                    elif isinstance(msg, dict) and "id" in msg and msg.get("id") is not None:
                         key = _id_key(msg.get("id"))
                         info: Optional[dict[str, Any]] = None
                         if key is not None:
                             with self._pending_lock:
                                 info = self._pending.pop(key, None)
                         if info is not None and "result" in msg:
-                            chunk = self._scan_host_result(raw, msg, info)
+                            try:
+                                chunk = self._scan_host_result(raw, msg, info)
+                            except RelayClassifierConfigError as exc:
+                                self._log(f"classifier configuration refused: {exc}")
+                                chunk = self._strict_refusal_bytes(msg, "classifier configuration invalid")
+                        elif self.strict_responses and info is None:
+                            chunk = self._strict_refusal_bytes(msg, "uncorrelated host response")
+                        elif self.strict_responses and "result" not in msg:
+                            chunk = self._strict_refusal_bytes(msg, "host error response refused")
                 self._write_agent(chunk)
         except (BrokenPipeError, OSError) as exc:
             self._log(f"agent channel failed ({exc}); stopping relay")
@@ -742,6 +830,16 @@ def main(argv: Any = None) -> int:
         "--decision-log-mask-keys", action="append", default=None,
         help="Extra key-name substring patterns to mask in decision-log details (repeatable).",
     )
+    parser.add_argument(
+        "--allowed-method", action="append", default=None, dest="allowed_methods",
+        help="Allow a non-tools/call MCP method through the relay (repeatable); any other "
+        "non-tools/call method is refused (G-33).",
+    )
+    parser.add_argument(
+        "--response-contract", choices=("compat", "strict"), default="compat",
+        help="Host response contract: compat (default) forwards unscannable/uncorrelated "
+        "responses; strict refuses them and invalid classifier configuration fails closed.",
+    )
     parsed = parser.parse_args(relay_args)
 
     def refuse(reason: str, code: str | None = None) -> int:
@@ -811,7 +909,13 @@ def main(argv: Any = None) -> int:
     # Operator-visible ledger choice: stdout is the protocol channel, so
     # this (and every diagnostic) goes to stderr.
     print(f"lokahi relay: ledger_path={parsed.ledger_path}", file=sys.stderr)
-    relay = McpRelay(gateway, host_argv, terminate_process_on_exit=True)
+    relay = McpRelay(
+        gateway,
+        host_argv,
+        terminate_process_on_exit=True,
+        allowed_methods=parsed.allowed_methods,
+        response_contract=parsed.response_contract,
+    )
     return relay.run()
 
 
