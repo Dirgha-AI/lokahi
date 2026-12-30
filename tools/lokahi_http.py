@@ -26,10 +26,12 @@ item; this server is for a single node.
 from __future__ import annotations
 
 import copy
+import base64
 import hashlib
 import hmac
 import json
 import os
+import ssl
 import threading
 import time
 from collections.abc import Mapping
@@ -89,6 +91,8 @@ def make_handler(
     bearer_tokens: Optional[list[str]] = None,
     oauth_verifier=None,
     principal_binding: str = "auto",
+    basic_auth_users=None,
+    client_cert_principals=None,
     trusted_pep_clients=None,
     trusted_pep_tokens=None,
     bearer_principals=None,
@@ -350,8 +354,44 @@ def make_handler(
         raise HttpTransportError(
             "principal_binding must be one of 'auto', 'bound' or 'pep'"
         )
+    if basic_auth_users is None:
+        basic_users: dict[str, str] = {}
+    elif isinstance(basic_auth_users, Mapping):
+        basic_users = {}
+        for username, password in basic_auth_users.items():
+            if (not isinstance(username, str) or not username
+                    or ":" in username or any(ch.isspace() for ch in username)):
+                raise HttpTransportError(
+                    "basic_auth_users keys must be non-empty usernames without ':' or whitespace"
+                )
+            if not isinstance(password, str) or not password:
+                raise HttpTransportError(
+                    "basic_auth_users values must be non-empty password strings"
+                )
+            basic_users[username] = password
+    else:
+        raise HttpTransportError("basic_auth_users must be a mapping of username to password")
+    if client_cert_principals is None:
+        cert_principals: dict[str, str] = {}
+    elif isinstance(client_cert_principals, Mapping):
+        cert_principals = {}
+        for fingerprint, principal in client_cert_principals.items():
+            if not isinstance(fingerprint, str) or not fingerprint:
+                raise HttpTransportError(
+                    "client_cert_principals keys must be non-empty certificate fingerprints"
+                )
+            if not isinstance(principal, str) or not principal:
+                raise HttpTransportError(
+                    "client_cert_principals values must be non-empty principal strings"
+                )
+            cert_principals[fingerprint.lower().replace(":", "")] = principal
+    else:
+        raise HttpTransportError("client_cert_principals must be a mapping of fingerprint to principal")
+    transport_configured = (
+        oauth_verifier is not None or bool(tokens) or bool(basic_users) or bool(cert_principals)
+    )
     effective_binding = (
-        ("bound" if (oauth_verifier is not None or tokens) else "pep")
+        ("bound" if transport_configured else "pep")
         if principal_binding == "auto"
         else principal_binding
     )
@@ -1382,17 +1422,50 @@ def make_handler(
                 super().log_message(fmt, *args)
 
         def _authorized(self) -> bool:
-            if not tokens:
+            if not tokens and not basic_users and not cert_principals:
                 return True
             header = self.headers.get("Authorization", "")
-            if not header.startswith("Bearer "):
-                return False
-            token = header[len("Bearer "):].strip()
-            matched = False
-            for known in tokens:
-                if hmac.compare_digest(token.encode("utf-8"), known.encode("utf-8")):
-                    matched = True
-            return matched
+            if header.startswith("Bearer "):
+                token = header[len("Bearer "):].strip()
+                matched = False
+                for known in tokens:
+                    if hmac.compare_digest(token.encode("utf-8"), known.encode("utf-8")):
+                        matched = True
+                return matched
+            if basic_users and header.startswith("Basic "):
+                return self._basic_auth_identity() is not None
+            if cert_principals:
+                return self._client_cert_fingerprint() is not None
+            return False
+
+        def _basic_auth_identity(self):
+            """Return the username for valid Basic credentials, else None."""
+            header = self.headers.get("Authorization", "")
+            if not header.startswith("Basic "):
+                return None
+            try:
+                decoded = base64.b64decode(header[len("Basic "):].strip(), validate=True).decode("utf-8")
+            except Exception:  # noqa: BLE001 - malformed Basic header is a 401
+                return None
+            if ":" not in decoded:
+                return None
+            username, password = decoded.split(":", 1)
+            expected = basic_users.get(username)
+            if expected is None:
+                return None
+            if not hmac.compare_digest(password.encode("utf-8"), expected.encode("utf-8")):
+                return None
+            return username
+
+        def _client_cert_fingerprint(self) -> Optional[str]:
+            """Return the lower-case SHA-256 hex fingerprint of the peer cert."""
+            try:
+                der = self.connection.getpeercert(binary_form=True)
+            except Exception:  # noqa: BLE001 - non-TLS connection has no peer cert
+                der = None
+            if not der:
+                return None
+            return hashlib.sha256(der).hexdigest()
 
         def _auth_identity(self):
             """Return (identity, extra_headers, error_body, error_status).
@@ -1435,8 +1508,8 @@ def make_handler(
                     "trusted": pep in trusted_pep_client_set,
                 }
                 return identity, None, None, None
-            if tokens:
-                header = self.headers.get("Authorization", "")
+            header = self.headers.get("Authorization", "")
+            if tokens and (header.startswith("Bearer ") or not (basic_users or cert_principals)):
                 token = header[len("Bearer "):].strip() if header.startswith("Bearer ") else ""
                 matched = False
                 for known in tokens:
@@ -1452,6 +1525,36 @@ def make_handler(
                     "pep": fingerprint,
                     "consumer": None,
                     "trusted": token in trusted_pep_token_set,
+                }
+                return identity, None, None, None
+            if basic_users:
+                username = self._basic_auth_identity()
+                if username is None:
+                    bump("auth_failures")
+                    return None, {"WWW-Authenticate": 'Basic realm="lokahi"'}, {"error": "unauthorized"}, 401
+                identity = {
+                    "kind": "basic",
+                    "principal": "basic:" + username,
+                    "pep": "basic:" + username,
+                    "consumer": None,
+                    "trusted": False,
+                }
+                return identity, None, None, None
+            if cert_principals:
+                fingerprint = self._client_cert_fingerprint()
+                if fingerprint is None:
+                    bump("auth_failures")
+                    return None, None, {"error": "unauthorized", "reason": "client_cert_required"}, 401
+                principal = cert_principals.get(fingerprint)
+                if principal is None:
+                    bump("auth_failures")
+                    return None, None, {"error": "unauthorized", "reason": "client_cert_untrusted"}, 401
+                identity = {
+                    "kind": "client_cert",
+                    "principal": principal,
+                    "pep": "cert:" + fingerprint[:16],
+                    "consumer": None,
+                    "trusted": False,
                 }
                 return identity, None, None, None
             identity = {
@@ -2712,6 +2815,12 @@ def build_server(
     bearer_tokens: Optional[list[str]] = None,
     oauth_verifier=None,
     principal_binding: str = "auto",
+    basic_auth_users=None,
+    client_cert_principals=None,
+    tls_certfile: Optional[str] = None,
+    tls_keyfile: Optional[str] = None,
+    tls_client_ca: Optional[str] = None,
+    tls_require_client_cert: bool = False,
     trusted_pep_clients=None,
     trusted_pep_tokens=None,
     bearer_principals=None,
@@ -2779,6 +2888,8 @@ def build_server(
         bearer_tokens=bearer_tokens,
         oauth_verifier=oauth_verifier,
         principal_binding=principal_binding,
+        basic_auth_users=basic_auth_users,
+        client_cert_principals=client_cert_principals,
         trusted_pep_clients=trusted_pep_clients,
         trusted_pep_tokens=trusted_pep_tokens,
         bearer_principals=bearer_principals,
@@ -2824,8 +2935,35 @@ def build_server(
         authzen_base_url=authzen_base_url,
         authzen_relations=authzen_relations,
     )
+    tls_configured = bool(tls_certfile or tls_keyfile)
+    if bool(tls_certfile) != bool(tls_keyfile):
+        raise HttpTransportError("tls_certfile and tls_keyfile must be configured together")
+    if (tls_client_ca or tls_require_client_cert) and not tls_configured:
+        raise HttpTransportError("tls_client_ca requires tls_certfile and tls_keyfile")
+    if tls_require_client_cert and not tls_client_ca:
+        raise HttpTransportError("tls_require_client_cert requires tls_client_ca")
+    ssl_context = None
+    if tls_configured:
+        try:
+            ssl_context = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+            ssl_context.minimum_version = ssl.TLSVersion.TLSv1_2
+            ssl_context.load_cert_chain(certfile=tls_certfile, keyfile=tls_keyfile)
+            if tls_client_ca:
+                ssl_context.load_verify_locations(cafile=tls_client_ca)
+                ssl_context.verify_mode = (
+                    ssl.CERT_REQUIRED if tls_require_client_cert else ssl.CERT_OPTIONAL
+                )
+        except (OSError, ssl.SSLError) as exc:
+            raise HttpTransportError(f"TLS configuration refused: {exc}") from exc
     server = ThreadingHTTPServer((host, port), handler)
     server.daemon_threads = True
+    if ssl_context is not None:
+        try:
+            server.socket = ssl_context.wrap_socket(server.socket, server_side=True)
+        except (OSError, ssl.SSLError) as exc:
+            server.server_close()
+            raise HttpTransportError(f"TLS socket wrap refused: {exc}") from exc
+    server.tls_enabled = ssl_context is not None  # type: ignore[attr-defined]
     client = getattr(handler, "discovery_client", None)
     server.discovery_client = client  # type: ignore[attr-defined]
     server.decision_logger = getattr(handler, "decision_logger", None)  # type: ignore[attr-defined]
@@ -2867,6 +3005,12 @@ def serve(
     bearer_tokens: Optional[list[str]] = None,
     oauth_verifier=None,
     principal_binding: str = "auto",
+    basic_auth_users=None,
+    client_cert_principals=None,
+    tls_certfile: Optional[str] = None,
+    tls_keyfile: Optional[str] = None,
+    tls_client_ca: Optional[str] = None,
+    tls_require_client_cert: bool = False,
     trusted_pep_clients=None,
     trusted_pep_tokens=None,
     bearer_principals=None,
@@ -2923,6 +3067,8 @@ def serve(
         bearer_tokens=bearer_tokens,
         oauth_verifier=oauth_verifier,
         principal_binding=principal_binding,
+        basic_auth_users=basic_auth_users,
+        client_cert_principals=client_cert_principals,
         trusted_pep_clients=trusted_pep_clients,
         trusted_pep_tokens=trusted_pep_tokens,
         bearer_principals=bearer_principals,
