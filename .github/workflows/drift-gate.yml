@@ -3,7 +3,7 @@ name: Drift gate
 on:
   pull_request:
   push:
-    branches: [main]
+    branches: [main, "train/batch-*"]
   workflow_dispatch:
 
 permissions:
