@@ -567,14 +567,27 @@ def make_handler(
         return _dak_pack_from_policies(loaded.policies, source_label="bundle")
 
     def _stored_bundle_view(verified):
-        """Expose a verified store bundle with the ``load_bundle`` attributes."""
+        """Expose a verified store bundle with the ``load_bundle`` attributes.
+
+        A payload that carries a ``policies`` mapping uses it directly; any
+        other object payload is treated as one policy document named
+        ``bundle.json`` so a bundle carrying a DAK policy pack (or a rule set)
+        is still parsed by ``_bundle_dak_pack`` exactly like a file bundle.
+        """
         payload = verified.get("payload") if isinstance(verified, Mapping) else None
-        policies = payload.get("policies") if isinstance(payload, Mapping) else None
+        policies = {}
+        if isinstance(payload, Mapping):
+            if isinstance(payload.get("policies"), Mapping):
+                policies = dict(payload["policies"])
+            elif isinstance(payload.get("rules"), list):
+                policies = {"bundle.json": {"rules": list(payload["rules"])}}
+            elif isinstance(payload.get("manifest"), Mapping):
+                policies = {"bundle.json": {"manifest": dict(payload["manifest"])}}
         data = payload.get("data") if isinstance(payload, Mapping) else None
         return types.SimpleNamespace(
             document=verified,
             payload=payload,
-            policies=dict(policies) if isinstance(policies, Mapping) else {},
+            policies=policies,
             data=dict(data) if isinstance(data, Mapping) else {},
             files={},
         )
@@ -602,6 +615,11 @@ def make_handler(
     policy_live_reload_watcher = None
 
     # -- signed policy bundle wiring (inactive unless configured) -------
+    if bundle_path is not None and bundle_store_path is not None:
+        raise HttpTransportError(
+            "bundle_path and bundle_store_path are alternative policy bundle "
+            "sources; configure exactly one"
+        )
     bundle_obj = None
     if bundle_path is not None:
         if not bundle_trusted_keys:
@@ -646,13 +664,19 @@ def make_handler(
         view = _stored_bundle_view(loaded)
         new_pack = None
         built_evaluator = None
-        if not dak_externally_configured and not dak_repository_managed:
+        manage_dak = not dak_externally_configured and not dak_repository_managed
+        if manage_dak:
             new_pack = _bundle_dak_pack(view)
             if new_pack is not None:
                 built_evaluator = _evaluator_for_pack(new_pack)
+            elif dak_mode == "enforce" and dak_pack_obj is not None:
+                raise HttpTransportError(
+                    "bundle store hot-swap refused: bundle yielded no DAK pack "
+                    "while dak_mode='enforce'"
+                )
         with decision_lock:
             gateway.bundle = view  # type: ignore[attr-defined]
-            if not dak_externally_configured and not dak_repository_managed:
+            if manage_dak and new_pack is not None:
                 dak_active = built_evaluator
                 dak_pack_obj = new_pack
                 dak_enforce = dak_mode == "enforce" and built_evaluator is not None
@@ -682,7 +706,7 @@ def make_handler(
             bundle_store_id = bundle_store_bundle_id
         try:
             bundle_obj = bundle_store.active(bundle_store_id, trusted_keys=bundle_trusted_keys)
-        except lokahi_policy_bundles.BundleError as exc:
+        except lokahi_policy_bundles.PolicyBundleError as exc:
             raise HttpTransportError(
                 f"policy bundle store has no loadable active bundle: {exc}"
             ) from exc

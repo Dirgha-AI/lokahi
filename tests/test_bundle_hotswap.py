@@ -89,6 +89,29 @@ class TestBundleStoreGateway(unittest.TestCase):
         )
         self.assertEqual(gateway.bundle.payload, _payload(1))
 
+    def test_unknown_bundle_store_bundle_id_is_refused(self):
+        with self.assertRaises(HttpTransportError):
+            make_handler(
+                self._gateway(),
+                bundle_store_path=str(self.root / "store"),
+                bundle_store_bundle_id="does-not-exist",
+                bundle_trusted_keys=[self.verifier],
+            )
+
+    def test_store_loads_the_rules_payload_and_hot_swaps(self):
+        gateway = self._gateway()
+        handler = make_handler(
+            gateway,
+            bundle_store_path=str(self.root / "store"),
+            bundle_trusted_keys=[self.verifier],
+            dak_mode="enforce",
+        )
+        self.assertEqual(gateway.bundle.policies["bundle.json"]["rules"], _payload(1)["rules"])
+        watcher = handler.bundle_store_watcher
+        self.store.activate(self.v2, self.verifier)
+        self.assertTrue(watcher.check_once())
+        self.assertEqual(gateway.bundle.payload, _payload(2))
+
     def test_missing_trusted_keys_is_refused(self):
         with self.assertRaises(HttpTransportError):
             make_handler(self._gateway(), bundle_store_path=str(self.root / "store"))
