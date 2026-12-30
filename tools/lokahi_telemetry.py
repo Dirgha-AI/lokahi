@@ -4,7 +4,8 @@
 Every decision can be emitted to one or more sinks:
 
 * **OTLP/HTTP** (JSON) — ``/v1/logs`` log records carrying the decision as
-  attributes, so it lands in any OpenTelemetry collector.
+  attributes, and (optional) ``/v1/traces`` server spans, so it lands in any
+  OpenTelemetry collector.
 * **Webhook** — a plain JSON POST, for a SIEM, SOAR playbook or an internal bus.
 * **Splunk HEC** — ``/services/collector/event`` with ``Authorization: Splunk``.
 * **Elastic** — ``_bulk`` NDJSON with an API key.
@@ -23,6 +24,7 @@ Standard library only.
 """
 from __future__ import annotations
 
+import hashlib
 import json
 import os
 import queue
@@ -211,6 +213,89 @@ class OTLPSink(Sink):
         _http_post(self.endpoint, body, {"Content-Type": "application/json"}, self.timeout)
 
 
+def _decision_attributes(event: DecisionEvent) -> list[dict[str, Any]]:
+    attributes = [
+        {"key": "lokahi.tool", "value": {"stringValue": event.tool}},
+        {"key": "lokahi.verdict", "value": {"stringValue": event.verdict}},
+        {"key": "lokahi.reasons", "value": {"stringValue": ",".join(event.reasons)}},
+        {"key": "lokahi.requester", "value": {"stringValue": event.requester}},
+        {"key": "lokahi.consumer", "value": {"stringValue": event.consumer}},
+        {"key": "lokahi.quorum_required", "value": {"intValue": int(event.quorum_required)}},
+        {"key": "lokahi.quorum_met", "value": {"intValue": int(event.quorum_met)}},
+        {"key": "lokahi.ledger_seq", "value": {"intValue": int(event.ledger_seq)}},
+        {"key": "lokahi.ledger_hash", "value": {"stringValue": event.ledger_hash}},
+        {"key": "lokahi.action_digest", "value": {"stringValue": event.action_digest}},
+    ]
+    if event.actuator_interlock:
+        attributes.append(
+            {"key": "lokahi.actuator_interlock",
+             "value": {"stringValue": event.actuator_interlock}}
+        )
+    return attributes
+
+
+class OTLPTraceSink(Sink):
+    """OTLP/HTTP JSON trace exporter.
+
+    Emits one server span per decision under a ``lokahi.decision`` scope to
+    ``/v1/traces``. The trace id is derived deterministically from the decision
+    identity (node, tool, requester, action digest, ledger hash/sequence, time)
+    so the same decision exported twice carries the same trace, and the span id
+    is derived from the trace id and verdict. Attribute values are strings and
+    ints only; argument values are never included.
+    """
+
+    name = "otlp_traces"
+
+    def __init__(self, endpoint: str, service_name: str = "lokahi",
+                 timeout: float = DEFAULT_TIMEOUT) -> None:
+        self.endpoint = endpoint.rstrip("/")
+        if not self.endpoint.endswith("/v1/traces"):
+            self.endpoint += "/v1/traces"
+        self.service_name = service_name
+        self.timeout = timeout
+
+    @staticmethod
+    def _ids(event: DecisionEvent) -> tuple[str, str]:
+        seed = "|".join([
+            event.node, event.tool, event.requester, event.action_digest,
+            event.ledger_hash, str(event.ledger_seq), f"{event.ts:.6f}",
+        ])
+        digest = hashlib.sha256(seed.encode("utf-8")).hexdigest()
+        return digest[:32], digest[32:48]
+
+    def _payload(self, event: DecisionEvent) -> dict[str, Any]:
+        trace_id, span_id = self._ids(event)
+        start_ns = str(int(event.ts * 1_000_000_000))
+        allowed = event.verdict in ("compliant", "not_applicable")
+        return {
+            "resourceSpans": [{
+                "resource": {"attributes": [
+                    {"key": "service.name", "value": {"stringValue": self.service_name}},
+                    {"key": "lokahi.node", "value": {"stringValue": event.node}},
+                ]},
+                "scopeSpans": [{
+                    "scope": {"name": "lokahi.decision", "version": "1"},
+                    "spans": [{
+                        "traceId": trace_id,
+                        "spanId": span_id,
+                        "name": f"lokahi.decision {event.tool}",
+                        "kind": 2,
+                        "startTimeUnixNano": start_ns,
+                        "endTimeUnixNano": start_ns,
+                        "attributes": _decision_attributes(event),
+                        "status": {"code": 1 if allowed else 2,
+                                   "message": event.verdict},
+                    }],
+                }],
+            }]
+        }
+
+    def send(self, event: DecisionEvent) -> None:
+        body = json.dumps(self._payload(event)).encode("utf-8")
+        _http_post(self.endpoint, body, {"Content-Type": "application/json"}, self.timeout)
+
+
 # ---------------------------------------------------------------------------
 # Fan-out
 # ---------------------------------------------------------------------------
@@ -288,6 +373,8 @@ class Telemetry:
         sinks: list[Sink] = []
         if url := os.environ.get("LOKAHI_OTEL_ENDPOINT"):
             sinks.append(OTLPSink(url, service_name=os.environ.get("LOKAHI_SERVICE_NAME", "lokahi")))
+        if url := os.environ.get("LOKAHI_OTEL_TRACES_ENDPOINT"):
+            sinks.append(OTLPTraceSink(url, service_name=os.environ.get("LOKAHI_SERVICE_NAME", "lokahi")))
         if url := os.environ.get("LOKAHI_SIEM_WEBHOOK"):
             sinks.append(WebhookSink(url))
         splunk_url = os.environ.get("LOKAHI_SPLUNK_HEC_URL")
