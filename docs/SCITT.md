@@ -9,10 +9,9 @@ unprotected header with `kid`, payload, signature).
 
 Honest scope, stated plainly:
 
-- This is a **JSON envelope mirroring the COSE_Sign1 structure**, not a
-  wire-compatible CBOR COSE envelope. The signing input and payload are
-  RFC 8785 canonical JSON (JCS) so any party can reproduce them; a CBOR
-  migration can carry the same payload and predicate unchanged.
+- The default envelope is a **JSON envelope mirroring the COSE_Sign1
+  structure**; `encode_cose_cbor` (below) emits a wire-compatible **CBOR
+  COSE_Sign1** statement carrying the same payload and predicate.
 - Verification is **offline**. No transparency service is contacted, no
   inclusion promise is issued, and no statement is submitted anywhere. A
   checkpoint anchor inside the predicate (below) is the v0.1 substitute for
@@ -65,6 +64,23 @@ body excluding `sig`/`hash`), binding the statement to the exact receipt.
   as `lokahi_sign.py`). An HMAC signer is labelled **`HS256`** — never
   dressed up as EdDSA.
 - `unprotected.kid` and `signer_key_id` must agree when both are present.
+
+## CBOR COSE_Sign1 wire envelope (G-25)
+
+`encode_cose_cbor(statement, signer=..., key_id=...)` emits the same in-toto
+statement as an RFC 9052 / RFC 9943 CBOR COSE_Sign1 Signed Statement:
+protected header CBOR map `{1: alg_id, 3: "application/agent-decision+json",
+4: kid}` (`EdDSA` = -8, `HS256` = -5), payload bytes equal to the JSON
+envelope payload, signature over the CBOR Sig_structure
+`["Signature1", protected, b"", payload]`, serialised as the CBOR array
+`[protected, {}, payload, signature]`. It accepts a JSON envelope from
+`build_statement` or a raw in-toto Statement dict. `decode_cose_cbor` returns
+the decoded statement, headers, alg and kid without verifying;
+`verify_cose_cbor` runs the generic verifier on the CBOR bytes. The
+receipt-level checks (subject binding, checkpoint anchor, policy digest,
+expiry) still run by decoding the statement and passing it through the JSON
+envelope checks, or by verifying the recovered receipt through
+`lokahi_dak.verify_receipt_chain`. Pinned in `tests/test_scitt_cose_cbor.py`.
 
 ## Checkpoint anchors
 
@@ -151,5 +167,5 @@ assert report.ok
 ## Verification
 
 ```text
-python -m pytest tests/test_dak_kernel.py tests/test_scitt_statements.py tests/test_authzen.py -q
+python -m pytest tests/test_dak_kernel.py tests/test_scitt_statements.py tests/test_scitt_cose_cbor.py tests/test_authzen.py -q
 ```

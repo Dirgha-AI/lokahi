@@ -50,7 +50,12 @@ def _ensure_source_checkout_imports() -> None:
         if exc.name != "lokahi":
             raise
     else:
-        return
+        if hasattr(lokahi, "__path__"):
+            return
+        # A plain module named `lokahi` (tools/lokahi.py on PYTHONPATH) is not
+        # the package the script imports from: replace it with the package.
+        for name in [key for key in sys.modules if key == "lokahi" or key.startswith("lokahi.")]:
+            del sys.modules[name]
 
     tools = Path(__file__).resolve().parents[1] / "tools"
     init = tools / "__init__.py"
