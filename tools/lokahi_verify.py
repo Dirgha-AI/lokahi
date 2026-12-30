@@ -1111,6 +1111,30 @@ def _normalize_supplied(value: Any) -> Any:
     return re.sub(r'::"([^"]*)"', r"::\1", value.strip())
 
 
+_SCOPE_OPERATORS = ("any", "==", "in")
+
+
+def _scope_problem(scope: Any) -> Optional[str]:
+    """Return why ``scope`` is malformed, or None when it is a valid scope.
+
+    Mirrors the frontends' fail-closed validation: a malformed scope is not a
+    non-match, so a malformed deny/refuse scope must poison the evaluation
+    instead of silently making the rule inapplicable.
+    """
+    if scope is None or isinstance(scope, str):
+        return None
+    if not isinstance(scope, Mapping):
+        return "scope is not an object"
+    operator = scope.get("operator", "any")
+    if operator is None:
+        return None
+    if not isinstance(operator, str) or operator not in _SCOPE_OPERATORS:
+        return f"unknown scope operator {operator!r}"
+    if operator == "in" and not isinstance(scope.get("value"), (list, tuple)):
+        return "scope 'in' value is not a list"
+    return None
+
+
 def _scope_matches(scope: Any, supplied: Any) -> bool:
     if scope is None:
         return True
@@ -1255,12 +1279,17 @@ def _classify_rules(rules: Sequence):
         is_forbid = verdict == REFUSE or kind_word in _FORBID_KINDS
         is_permit = verdict == ALLOW or kind_word in _PERMIT_KINDS
         poisoned = verdict not in (ALLOW, REFUSE)
-        raw_conditions = rule.get("conditions") or []
-        if isinstance(raw_conditions, (str, bytes)) or not isinstance(
+        if any(_scope_problem(rule.get(name)) for name in ("principal", "action", "resource")):
+            poisoned = True
+        raw_conditions = rule.get("conditions")
+        if raw_conditions is None:
+            conditions: list = []
+        elif isinstance(raw_conditions, (str, bytes)) or not isinstance(
                 raw_conditions, Sequence):
             classified.append((index, is_permit, is_forbid, True, []))
             continue
-        conditions = list(raw_conditions)
+        else:
+            conditions = list(raw_conditions)
         for condition in conditions:
             if not isinstance(condition, Mapping):
                 poisoned = True
@@ -1268,7 +1297,10 @@ def _classify_rules(rules: Sequence):
             operand = condition.get("operand")
             if not isinstance(operand, str) or not operand:
                 poisoned = True
-            if condition.get("operator") not in _CONDITION_OPS:
+            operator = condition.get("operator")
+            if not isinstance(operator, str) or operator not in _CONDITION_OPS:
+                poisoned = True
+            if "negated" in condition and not isinstance(condition["negated"], bool):
                 poisoned = True
         classified.append((index, is_permit, is_forbid, poisoned, conditions))
     return classified
