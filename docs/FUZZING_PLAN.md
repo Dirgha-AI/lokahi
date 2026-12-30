@@ -11,15 +11,17 @@ Fuzzing strategy for the Layer 1 WebAssembly deterministic pre-flight checks (`t
 | `schema_check` | Rust function (tool, arguments, manifest → CheckResult) | Rust | cargo-fuzz |
 | `manifest_check` | Rust function (manifest → CheckResult) | Rust | cargo-fuzz |
 | `arniko_check` | Rust function (findings → Option<String>) | Rust | cargo-fuzz |
+| `vla_check` | Rust function (state, chunk, joint_limits, max_delta_rad → CheckResult) | Rust | cargo-fuzz + wasm-fuzzer |
 | Python bridge | `WasmtimePreflight.check(input_dict, manifest_dict)` | Python | Hypothesis (pytest) |
 | Policy frontends (`policy_cedar`, `policy_rego`, `policy_eval`) | `parse_cedar_to_ir`, `parse_rego_to_ir`, `lint_rego`, `evaluate_ir_explain` | Python | conformance fuzzer + Hypothesis (pytest) |
 | VLA WASM fast path (`vla_wasm`) | `default_vla_check(state, chunk, joint_limits, max_delta_rad)` | Python | conformance fuzzer + Hypothesis (pytest) |
 
-**Status of these targets, 2026-12-02.** All six are implemented and tracked in this tree. Five are
-Rust `cargo-fuzz` targets:
-`tools/wasm_preflight/fuzz/fuzz_targets/{preflight_abi,regex_check,schema_check,manifest_check,arniko_check}.rs`,
-with a `Cargo.toml`. The sixth — the Python bridge target over
-`WasmtimePreflight.check(input_dict, manifest)` — is `tests/test_wasm_bridge_fuzz.py`, a
+**Status of these targets, 2026-12-02 (updated for the SANC-528 targets).** Every target in the
+table is implemented and tracked in this tree. Six are Rust `cargo-fuzz` targets:
+`tools/wasm_preflight/fuzz/fuzz_targets/{preflight_abi,regex_check,schema_check,manifest_check,arniko_check,vla_check}.rs`,
+with a `Cargo.toml`, and the `conformance/fuzz/v1/wasm_fuzzer` campaign drives the same six entry
+points. The Python bridge target over
+`WasmtimePreflight.check(input_dict, manifest)` is `tests/test_wasm_bridge_fuzz.py`, a
 Hypothesis-driven target run by the normal pytest suite. `atheris` is deliberately **not** a
 dependency: it is a libFuzzer binding that needs a native toolchain in the test job, while the
 repository's runner is pytest, and Hypothesis gives the same property — no generated input crashes
@@ -164,6 +166,27 @@ fuzz_target!(|data: &[u8]| {
     match result {
         None | Some(_) => {}
     }
+});
+```
+
+### Fuzz Target 6: `vla_check`
+
+Fuzzes the Layer 1 action-chunk check (`vla_chunk_check`, exported as `vla_check` from the WASM
+module) with arbitrary chunk documents. The check never panics, never escalates, and never allows an
+input outside the documented contract — shape, finite values, joint limits, per-step delta bound and
+at most 100 rows — which the `wasm_fuzzer` `vla_check` target re-checks with an independent reference
+predicate on every ALLOW.
+
+```rust
+// fuzz/fuzz_targets/vla_check.rs
+#![no_main]
+use libfuzzer_sys::fuzz_target;
+use lokahi_wasm_preflight::checks::vla_check::vla_chunk_check;
+use serde_json::Value;
+
+fuzz_target!(|data: &[u8]| {
+    let input: Value = serde_json::from_slice(data).unwrap_or(Value::Null);
+    let _ = vla_chunk_check(&input);
 });
 ```
 
