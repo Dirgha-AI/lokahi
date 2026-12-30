@@ -13,7 +13,8 @@
 //!   intentionally stateful per instance, so repeated calls may differ);
 //! * `vla_chunk_check` never escalates and never allows an input outside the
 //!   action-chunk contract (shape, finite values, joint limits, delta bound,
-//!   at most 100 rows), checked against an independent reference predicate.
+//!   at most 100 rows), checked against a separate reference oracle derived
+//!   from the contract by serde deserialization, not by copying the check.
 //!
 //! Usage:
 //!   cargo run --release -- --cases 5000000 --threads 4 --seed 306 --json-out out.json
@@ -324,102 +325,67 @@ fn seeds() -> (Value, Value, Value, Value, Value, Value) {
     (input, manifest, schema, findings, json!({"value": "hello"}), vla)
 }
 
-fn vla_vector(value: Option<&Value>) -> Option<Vec<f64>> {
-    let items = value?.as_array()?;
-    if items.is_empty() {
-        return None;
-    }
-    let mut out = Vec::with_capacity(items.len());
-    for item in items {
-        let number = item.as_f64()?;
-        if !number.is_finite() {
-            return None;
-        }
-        out.push(number);
-    }
-    Some(out)
+#[derive(serde::Deserialize)]
+struct ReferenceChunk {
+    state: Vec<f64>,
+    chunk: Vec<Vec<f64>>,
+    joint_limits: Vec<[f64; 2]>,
+    #[serde(default)]
+    max_delta_rad: Option<f64>,
 }
 
-/// Independent reference for the documented action-chunk contract: an ALLOW
-/// from `vla_chunk_check` is only valid when this returns true.
+/// Reference oracle for the documented action-chunk contract. It is derived
+/// from the specification through typed deserialization (so booleans, strings,
+/// nulls, wrong shapes and non-finite numbers fail the parse) rather than by
+/// mirroring `vla_chunk_check`'s branches: an ALLOW from the check is only
+/// valid when this accepts the document.
 fn vla_reference_allows(value: &Value) -> bool {
-    let Some(object) = value.as_object() else {
+    let Ok(doc) = serde_json::from_value::<ReferenceChunk>(value.clone()) else {
         return false;
     };
-    let Some(state) = vla_vector(object.get("state")) else {
-        return false;
-    };
-    let Some(limit_items) = object.get("joint_limits").and_then(|v| v.as_array()) else {
-        return false;
-    };
-    if limit_items.is_empty() {
+    if doc.state.is_empty() || doc.state.len() != doc.joint_limits.len() {
         return false;
     }
-    let mut bounds = Vec::with_capacity(limit_items.len());
-    for pair in limit_items {
-        let Some(pair) = pair.as_array() else {
-            return false;
-        };
-        if pair.len() != 2 {
+    if doc
+        .joint_limits
+        .iter()
+        .any(|[low, high]| !low.is_finite() || !high.is_finite() || !(low < high))
+    {
+        return false;
+    }
+    if doc
+        .state
+        .iter()
+        .zip(&doc.joint_limits)
+        .any(|(value, [low, high])| !value.is_finite() || value < low || value > high)
+    {
+        return false;
+    }
+    if doc.chunk.is_empty() || doc.chunk.len() > 100 {
+        return false;
+    }
+    let delta = match doc.max_delta_rad {
+        None => None,
+        Some(delta) if delta.is_finite() && delta > 0.0 => Some(delta),
+        _ => return false,
+    };
+    let mut previous = doc.state;
+    for row in &doc.chunk {
+        if row.len() != doc.joint_limits.len() {
             return false;
         }
-        let (Some(low), Some(high)) = (pair[0].as_f64(), pair[1].as_f64()) else {
-            return false;
-        };
-        if !low.is_finite() || !high.is_finite() || !(low < high) {
-            return false;
-        }
-        bounds.push((low, high));
-    }
-    if state.len() != bounds.len() {
-        return false;
-    }
-    for (index, number) in state.iter().enumerate() {
-        if *number < bounds[index].0 || *number > bounds[index].1 {
-            return false;
-        }
-    }
-    let Some(rows) = object.get("chunk").and_then(|v| v.as_array()) else {
-        return false;
-    };
-    if rows.is_empty() || rows.len() > 100 {
-        return false;
-    }
-    let max_delta = match object.get("max_delta_rad") {
-        None | Some(Value::Null) => None,
-        Some(value) => match value.as_f64() {
-            Some(delta) if delta.is_finite() && delta > 0.0 => Some(delta),
-            _ => return false,
-        },
-    };
-    let mut previous = state;
-    for row in rows {
-        let Some(values) = row.as_array() else {
-            return false;
-        };
-        if values.len() != bounds.len() {
-            return false;
-        }
-        for (joint, item) in values.iter().enumerate() {
-            let Some(number) = item.as_f64() else {
-                return false;
-            };
-            if !number.is_finite() {
+        for (joint, value) in row.iter().enumerate() {
+            let [low, high] = doc.joint_limits[joint];
+            if !value.is_finite() || *value < low || *value > high {
                 return false;
             }
-            if number < bounds[joint].0 || number > bounds[joint].1 {
-                return false;
-            }
-            if let Some(delta) = max_delta {
-                if (number - previous[joint]).abs() > delta {
+            if let Some(delta) = delta {
+                if (*value - previous[joint]).abs() > delta {
                     return false;
                 }
             }
         }
-        previous = values
-            .iter()
-            .map(|item| item.as_f64().unwrap_or(f64::NAN))
-            .collect();
+        previous = row.clone();
     }
     true
 }
@@ -454,13 +420,6 @@ fn run_worker(worker: usize, cases: u64, seed: u64, max_findings: usize) -> Work
     }
     let mut counts = [0u64; 6];
     let mut findings: Vec<Finding> = Vec::new();
-    if !vla_reference_allows(&vla_seed) {
-        findings.push(Finding {
-            target: "vla_check",
-            case: 0,
-            detail: "reference predicate rejects the valid vla seed".to_string(),
-        });
-    }
     let started = Instant::now();
     for case in 0..cases {
         let target = schedule[(case as usize) % schedule.len()];
@@ -626,6 +585,14 @@ fn main() {
     let mut counts = [0u64; 6];
     let mut total_cases = 0u64;
     let mut findings: Vec<(String, u64, String)> = Vec::new();
+    let (_input_seed, _manifest_seed, _schema_seed, _findings_seed, _regex_seed, vla_seed) = seeds();
+    if !vla_reference_allows(&vla_seed) {
+        findings.push((
+            "vla_check".to_string(),
+            0,
+            "reference oracle rejects the valid vla seed".to_string(),
+        ));
+    }
     for result in results.iter() {
         total_cases += result.cases;
         for (index, count) in result.counts.iter().enumerate() {

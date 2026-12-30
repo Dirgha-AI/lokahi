@@ -6,6 +6,7 @@ publish = false
 description = "Deterministic mutation fuzz campaign for the Lokahi WASM pre-flight crate (SANC-306 / SW02)."
 
 [dependencies]
+serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 lokahi-wasm-preflight = { path = "../../../../tools/wasm_preflight" }
 

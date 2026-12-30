@@ -67,8 +67,8 @@ byte index); the fix and its Rust regression test are in
 `tools/wasm_preflight/src/checks/manifest_check.rs`.
 
 The `vla_check` target added for SANC-528 drives `vla_chunk_check` on mutated
-action chunks and holds every ALLOW to an independent reference predicate
-(shape, finite values, joint limits, delta bound, at most 100 rows); an
-escalation, an ALLOW outside the contract, or a reference that rejects the
-valid seed is a finding. The matching cargo-fuzz bin is
-`tools/wasm_preflight/fuzz/fuzz_targets/vla_check.rs`.
+action chunks and holds every ALLOW to a separate reference oracle derived from
+the contract through typed deserialization (shape, finite values, joint limits,
+delta bound, at most 100 rows); an escalation, an ALLOW outside the contract,
+or an oracle that rejects the valid seed is a finding. The matching cargo-fuzz
+bin is `tools/wasm_preflight/fuzz/fuzz_targets/vla_check.rs`.

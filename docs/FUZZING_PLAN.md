@@ -19,8 +19,8 @@ Fuzzing strategy for the Layer 1 WebAssembly deterministic pre-flight checks (`t
 **Status of these targets, 2026-12-02 (updated for the SANC-528 targets).** Every target in the
 table is implemented and tracked in this tree. Six are Rust `cargo-fuzz` targets:
 `tools/wasm_preflight/fuzz/fuzz_targets/{preflight_abi,regex_check,schema_check,manifest_check,arniko_check,vla_check}.rs`,
-with a `Cargo.toml`, and the `conformance/fuzz/v1/wasm_fuzzer` campaign drives the same six entry
-points. The Python bridge target over
+with a `Cargo.toml`, and the `conformance/fuzz/v1/wasm_fuzzer` campaign exercises the same six
+check surfaces in-process. The Python bridge target over
 `WasmtimePreflight.check(input_dict, manifest)` is `tests/test_wasm_bridge_fuzz.py`, a
 Hypothesis-driven target run by the normal pytest suite. `atheris` is deliberately **not** a
 dependency: it is a libFuzzer binding that needs a native toolchain in the test job, while the
@@ -174,8 +174,8 @@ fuzz_target!(|data: &[u8]| {
 Fuzzes the Layer 1 action-chunk check (`vla_chunk_check`, exported as `vla_check` from the WASM
 module) with arbitrary chunk documents. The check never panics, never escalates, and never allows an
 input outside the documented contract — shape, finite values, joint limits, per-step delta bound and
-at most 100 rows — which the `wasm_fuzzer` `vla_check` target re-checks with an independent reference
-predicate on every ALLOW.
+at most 100 rows — which the `wasm_fuzzer` `vla_check` target re-checks with a separate reference
+oracle derived from the contract on every ALLOW.
 
 ```rust
 // fuzz/fuzz_targets/vla_check.rs
