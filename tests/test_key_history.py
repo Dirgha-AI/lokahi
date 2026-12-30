@@ -110,6 +110,30 @@ class TestKeyHistory(unittest.TestCase):
         with self.assertRaises(KeyHistoryError):
             KeyHistory.from_dict({"format": "other", "issuer": "x", "issued_at": 1, "keys": [], "signatures": []})
 
+    def test_re_adding_a_revoked_key_is_refused_and_rotation_links_supersession(self):
+        history = _history_with(self.key_a)
+        kid_a = key_id(self.key_a.public_bytes().hex())
+        history.revoke(kid_a, 1200.0, "compromised")
+        with self.assertRaises(KeyHistoryError):
+            history.add_key(self.key_a, not_before=1300.0)
+        self.assertEqual(history.keys[kid_a].revoked_at, 1200.0)
+
+        rotated = KeyHistory.create("steward", 1000.0)
+        rotated.add_key(self.key_a, not_before=0.0)
+        rotated.add_key(self.key_b, not_before=2000.0)
+        key_c = Ed25519Signer.generate()
+        record_c = rotated.add_key(key_c, not_before=3000.0)
+        kid_b = key_id(self.key_b.public_bytes().hex())
+        self.assertEqual(record_c.supersedes, kid_b)
+
+    def test_non_finite_verification_time_fails_closed(self):
+        history = _history_with(self.key_a)
+        kid = key_id(self.key_a.public_bytes().hex())
+        for at in (float("nan"), float("inf")):
+            with self.subTest(at=at):
+                with self.assertRaises(KeyNotValidError):
+                    history.resolve(kid, at)
+
     def test_expiry_is_enforced(self):
         record = KeyRecord.from_public_key(
             self.key_a.public_bytes().hex(), not_before=100.0, not_after=200.0)

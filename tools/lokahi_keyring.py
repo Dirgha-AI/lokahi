@@ -40,6 +40,7 @@ Standard library only; Ed25519 is the optional ``signatures`` extra
 from __future__ import annotations
 
 import hashlib
+import math
 from dataclasses import dataclass, field
 from typing import Any, Iterable, Mapping, Optional
 
@@ -208,10 +209,10 @@ class KeyHistory:
         """
         public_key = signer.public_bytes().hex()
         kid = key_id(public_key)
-        previous = self.active_keys()
-        supersedes = None
-        if previous:
-            supersedes = previous[-1].kid
+        if kid in self.keys:
+            raise KeyHistoryError(f"key {kid} is already in the history; revoke or rotate instead")
+        added = list(self.keys)
+        supersedes = added[-1] if added else None
         record = KeyRecord.from_public_key(
             public_key,
             not_before=self.issued_at if not_before is None else not_before,
@@ -244,6 +245,8 @@ class KeyHistory:
         return [self.keys[kid] for kid in sorted(self.keys) if self.keys[kid].active_at(when)]
 
     def resolve(self, kid: str, at: float) -> KeyRecord:
+        if not _is_number(at) or not math.isfinite(at):
+            raise KeyNotValidError("verification time must be a finite number")
         record = self.keys.get(kid)
         if record is None:
             raise KeyNotValidError(f"unknown kid: {kid}")
