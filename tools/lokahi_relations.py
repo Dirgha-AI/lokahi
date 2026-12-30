@@ -66,6 +66,7 @@ Standard library only.
 from __future__ import annotations
 
 import hashlib
+import os
 import json
 import sqlite3
 import threading
