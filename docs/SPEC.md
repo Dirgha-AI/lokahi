@@ -176,7 +176,7 @@ original canonical bytes and still verify.
 
 ## 5. Open Questions
 
-1. **Key rotation and revocation:** Recording key fingerprints inside the hash chain so steward key rotation remains verifiable across historic ledger entries.
+1. **Key rotation and revocation:** Recording key fingerprints inside the hash chain so steward key rotation remains verifiable across historic ledger entries. `tools/lokahi_keyring.py` now implements signed key history (`lokahi-key-history/1`), derived `kid`, rotation with supersession, and revocation windows (`resolve`/`verify_signature`, fail-closed on unknown, expired or revoked keys); anchoring the resolved `kid` per ledger entry remains open.
 2. **Revocation propagation:** Short manifest TTLs paired with an append-only transparency log and witness cosigning so stale caches fail closed within a bounded window.
 3. **Liveness and quorum substitution:** Specifying an auditable quorum-substitution path for safety-critical hospital or utility nodes when a steward is unreachable, without allowing silence to become implicit consent.
 4. **Disjointness attestation graph:** Moving `"disjoint control"` from a caller-supplied assertion to an attested graph over legal registration, key custody, and infrastructure ownership.
