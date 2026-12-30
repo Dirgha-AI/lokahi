@@ -319,6 +319,108 @@ def test_export_unrepresentable_cedar_is_exit_2(tmp_path, capsys):
 
 
 # ----------------------------------------------------------------------
+# init / why
+# ----------------------------------------------------------------------
+
+def test_policy_init_scaffolds_runnable_policy_and_refuses_overwrite(tmp_path, capsys):
+    target = tmp_path / "starter"
+    assert cli.main(["policy", "init", str(target)]) == 0
+    out = capsys.readouterr().out
+    assert "policy.rego" in out and "cases.json" in out
+    policy_path = target / "policy.rego"
+    cases_path = target / "cases.json"
+    assert policy_path.exists() and cases_path.exists()
+    assert cli.main(["policy", "test", str(policy_path),
+                     "--cases", str(cases_path)]) == 0
+    assert "2/2 passed" in capsys.readouterr().out
+    policy_path.write_text("package custom\n", encoding="utf-8")
+    assert cli.main(["policy", "init", str(target)]) == 2
+    assert "refusing to overwrite" in capsys.readouterr().err
+    assert policy_path.read_text(encoding="utf-8") == "package custom\n"
+    assert cli.main(["policy", "init", "--dir", str(target), "--force", "--json"]) == 0
+    payload = json.loads(capsys.readouterr().out)
+    assert payload["format"] == "lokahi-policy-init/1"
+    assert payload["files"] == ["policy.rego", "cases.json"]
+    assert "package lokahi.policy" in policy_path.read_text(encoding="utf-8")
+
+
+def test_policy_init_other_formats_are_runnable(tmp_path, capsys):
+    cedar_dir = tmp_path / "cedar"
+    assert cli.main(["policy", "init", str(cedar_dir), "--format", "cedar"]) == 0
+    capsys.readouterr()
+    assert cli.main(["policy", "test", str(cedar_dir / "policy.cedar"),
+                     "--cases", str(cedar_dir / "cases.json")]) == 0
+    assert "2/2 passed" in capsys.readouterr().out
+    ir_dir = tmp_path / "ir"
+    assert cli.main(["policy", "init", str(ir_dir), "--format", "ir"]) == 0
+    capsys.readouterr()
+    assert cli.main(["policy", "test", str(ir_dir / "policy.json"),
+                     "--cases", str(ir_dir / "cases.json")]) == 0
+    assert "2/2 passed" in capsys.readouterr().out
+    bad_file = write(tmp_path, "not-a-dir", "x")
+    assert cli.main(["policy", "init", bad_file]) == 2
+    assert "not a directory" in capsys.readouterr().err
+
+
+def test_policy_why_explains_allow_refuse_default_and_indeterminate(tmp_path, capsys):
+    policy = write(tmp_path, "p.rego", REGO)
+    assert cli.main(["policy", "why", policy, "--action", "read",
+                     "--context", '{"role": "crew"}', "--json"]) == 0
+    allowed = json.loads(capsys.readouterr().out)
+    assert allowed["format"] == "lokahi-policy-why/1"
+    assert allowed["verdict"] == "ALLOW"
+    assert allowed["matched_allow"] == ["rego:0"]
+    assert allowed["decisive_rule"] == "rego:0"
+    allow_step = next(step for step in allowed["rules"] if step["id"] == "rego:0")
+    assert allow_step["status"] == "matched"
+    assert allow_step["decisive"] is True
+    assert [c["result"] for c in allow_step["conditions"]] == ["pass", "pass"]
+
+    assert cli.main(["policy", "why", policy, "--action", "cutoff"]) == 0
+    refused_text = capsys.readouterr().out
+    assert refused_text.splitlines()[0] == "REFUSE"
+    assert "refused by rule rego:1" in refused_text
+    assert "rule rego:1 [REFUSE]: matched (decisive)" in refused_text
+
+    assert cli.main(["policy", "why", policy, "--action", "read",
+                     "--context", '{"role": "guest"}', "--json"]) == 0
+    default_refuse = json.loads(capsys.readouterr().out)
+    assert default_refuse["verdict"] == "REFUSE"
+    assert default_refuse["matched_refuse"] == []
+    assert "default is REFUSE" in default_refuse["explanation"]
+    allow_step = next(step for step in default_refuse["rules"]
+                      if step["id"] == "rego:0")
+    assert allow_step["status"] == "not_matched"
+    assert [c["result"] for c in allow_step["conditions"]] == ["pass", "fail"]
+
+    request = write(tmp_path, "req.json", {"action": "read"})
+    assert cli.main(["policy", "why", policy, request, "--json"]) == 0
+    indeterminate = json.loads(capsys.readouterr().out)
+    assert indeterminate["verdict"] == "INDETERMINATE"
+    assert indeterminate["matched_allow"] == []
+    assert indeterminate["indeterminate"] == ["rego:0"]
+    allow_step = next(step for step in indeterminate["rules"]
+                      if step["id"] == "rego:0")
+    assert allow_step["status"] == "indeterminate"
+    assert allow_step["conditions"][1]["result"] == "indeterminate"
+    assert allow_step["conditions"][1]["missing"] is True
+
+    assert cli.main(["policy", "why", policy, "--action", "read",
+                     "--context", '{"role": "guest"}', "--fail"]) == 1
+    capsys.readouterr()
+
+
+def test_policy_why_rejects_bad_policy_and_request(tmp_path, capsys):
+    policy = write(tmp_path, "p.rego", REGO)
+    bad = write(tmp_path, "bad.json", [1, 2, 3])
+    assert cli.main(["policy", "why", policy, "--input", bad]) == 2
+    assert "request" in capsys.readouterr().err
+    parse_bad = write(tmp_path, "bad.rego", "package lokahi\nallow if { every x in xs { x } }\n")
+    assert cli.main(["policy", "why", parse_bad]) == 2
+    assert "parse error" in capsys.readouterr().err
+
+
+# ----------------------------------------------------------------------
 # Dispatch through the `lokahi` entry point
 # ----------------------------------------------------------------------
 
