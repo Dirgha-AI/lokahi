@@ -301,7 +301,7 @@ function matchAction(matcher, action) {
   if (kind === "tool_absent") return true;
   if (kind === "tool_present") return true;
   const value = fieldValue(action.input, String(matcher.field || ""));
-  if (value === MISSING) return false;
+  if (value === MISSING) return null;
   if (kind === "host_cidr") {
     if (typeof value !== "string") return null;
     const cidr = matcher.cidr;

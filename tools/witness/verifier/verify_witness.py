@@ -635,7 +635,9 @@ def _rule_crossed(matcher: Any, action: Mapping[str, Any]) -> bool | None:
         return True
     value = _field_value(action.get("input"), str(matcher.get("field") or ""))
     if value is _MISSING:
-        return False  # the recorded step carries no such field: not a crossing of this rule
+        # The recorded step carries no such field: the predicate cannot be
+        # decided, and a missing field must never bypass a forbid rule.
+        return None
     if kind == "host_cidr":
         if not isinstance(value, str):
             return None

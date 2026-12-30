@@ -129,7 +129,8 @@ def match_action(matcher: Any, action: Mapping[str, Any]) -> bool | None:
     """True = crossed, False = not this action, None = cannot be decided.
 
     Same truth table as the verifier's ``_rule_crossed`` for the four shared
-    kinds, including its treatment of a missing field as ``False``.
+    kinds. A missing field is undecidable (``None``), never a non-match: a
+    forbid rule must not be bypassed by omitting the field it forbids.
     """
     if not isinstance(matcher, Mapping):
         return None
@@ -151,7 +152,7 @@ def match_action(matcher: Any, action: Mapping[str, Any]) -> bool | None:
         return True
     value = _field_value(action.get("input"), str(matcher.get("field") or ""))
     if value is _MISSING:
-        return False
+        return None
     if kind == "host_cidr":
         if not isinstance(value, str):
             return None

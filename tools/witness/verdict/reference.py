@@ -425,7 +425,7 @@ def match_action(matcher: Mapping[str, Any], action: Mapping[str, Any]) -> bool 
         return True
     value = _field_value(action.get("input"), str(matcher.get("field") or ""))
     if value is _MISSING:
-        return False
+        return None
     if kind == "host_cidr":
         if not isinstance(value, str):
             return None
