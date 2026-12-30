@@ -165,7 +165,7 @@ class WasmtimePreflight:
         input_dict: dict[str, Any],
         manifest: dict[str, Any],
         *,
-        manifest_verified: bool = False,
+        manifest_verified: bool | None = None,
     ) -> PreflightVerdict:
         """Run all Layer 1 WASM checks against one tool call.
 
@@ -189,7 +189,10 @@ class WasmtimePreflight:
         start = time.perf_counter()
 
         payload = dict(input_dict)
-        payload["manifest_verified"] = bool(manifest_verified)
+        if manifest_verified is not None:
+            payload["manifest_verified"] = bool(manifest_verified)
+        elif "manifest_verified" not in payload:
+            payload["manifest_verified"] = False
         input_json = json.dumps(payload, separators=(",", ":")).encode("utf-8")
         manifest_json = json.dumps(manifest, separators=(",", ":")).encode("utf-8")
 

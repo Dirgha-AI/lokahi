@@ -148,7 +148,7 @@ def test_gateway_refuses_any_non_allow_preflight_verdict(bad_verdict):
     m.sign(Signer(key))
 
     class FakePreflight:
-        def check(self, payload, manifest_dict):
+        def check(self, payload, manifest_dict, **_kwargs):
             return PreflightVerdict(bad_verdict, ["synthetic"], "layer1_wasm", 1)
 
     gw = LokahiMCPGateway(m, Signer(key), approvers={}, approval_store=ApprovalStore(), preflight=FakePreflight())
@@ -160,3 +160,38 @@ def test_gateway_refuses_any_non_allow_preflight_verdict(bad_verdict):
     assert response["allowed"] is False, response
     assert response["error"]["data"]["rule_id"] == "G.layer1_preflight"
     assert any("layer1_preflight:synthetic" in r for r in response["error"]["data"]["reasons"])
+
+
+def test_gateway_passes_manifest_verified_through_to_the_bridge():
+    from lokahi import Manifest, Signer
+    from mcp_stdio_proxy import ApprovalStore, LokahiMCPGateway
+
+    key = b"preflight-hardening-key-00000000"
+    m = Manifest(
+        node="node", informational=["meter_id"], forbidden_targets=[],
+        jurisdiction="IN-DL", residency=["IN-DL"],
+        exceptions={"safety_critical": 10, "window_hours": 24},
+        expires="2030-01-01T00:00:00Z", steward="steward-1",
+        tools={"read_meter": {"class": "read", "args": {"meter_id": "meter_id"}}},
+    )
+    m.sign(Signer(key))
+    seen = {}
+
+    class CheckingPreflight:
+        def check(self, payload, manifest_dict, *, manifest_verified=False):
+            seen["payload"] = dict(payload)
+            seen["manifest_verified"] = manifest_verified
+            if manifest_verified:
+                return PreflightVerdict("ALLOW", [], "layer1_wasm", 1)
+            return PreflightVerdict("REFUSE", ["manifest_signature_unverified"], "layer1_wasm", 1)
+
+    gw = LokahiMCPGateway(m, Signer(key), approvers={}, approval_store=ApprovalStore(),
+                          preflight=CheckingPreflight())
+    response = gw.intercept(
+        {"jsonrpc": "2.0", "id": 1, "method": "tools/call",
+         "params": {"name": "read_meter", "arguments": {"meter_id": "M-1"}}},
+        now=1_800_000_000.0,
+    )
+    assert seen["manifest_verified"] is True
+    assert seen["payload"]["manifest_verified"] is True
+    assert response["allowed"] is True, response

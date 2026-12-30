@@ -86,7 +86,7 @@ def main() -> int:
     for i in range(args.iterations):
         inp = inputs[i % len(inputs)]
         start = time.perf_counter()
-        verdict = bridge.check(inp, manifest)
+        verdict = bridge.check(inp, manifest, manifest_verified=True)
         elapsed_us = int((time.perf_counter() - start) * 1_000_000)
         latencies_us.append(elapsed_us)
         verdicts[verdict.verdict] = verdicts.get(verdict.verdict, 0) + 1

@@ -481,6 +481,7 @@ class TestH1H2WasmBridge(unittest.TestCase):
         verdict = self.pf.check(
             {"tool": "water_network_tool_0", "arguments": {"argument_0": "v"}, "agent": "a"},
             manifest,
+            manifest_verified=True,
         )
         self.assertEqual(verdict.verdict, "ALLOW", verdict)
 
