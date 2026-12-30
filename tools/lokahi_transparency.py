@@ -6,8 +6,8 @@ canonical decision records, signed tree heads (checkpoints) and witness
 cosignatures, with no network dependency and no external service:
 
 * **Leaves and nodes** — RFC 6962 domain separation (``sha256(0x00 || leaf)``
-  and ``sha256(0x01 || left || right)``), reusing the verdict-chain Merkle
-  helpers so the two proofs agree.
+  and ``sha256(0x01 || left || right)``); the hashes are byte-identical to the
+  verdict-chain Merkle helpers so the two proofs agree.
 * **Inclusion proof** — recompute the root from one leaf and its audit path.
 * **Consistency proof** — prove an append-only transition from the old tree
   size/root to the new one, so a split view is detected (RFC 6962 §2.1.2).
@@ -167,8 +167,18 @@ def verify_consistency(old_size: int, old_root: str, new_size: int,
         return False
     if old_size > new_size or old_size < 0:
         return False
+    if not isinstance(proof, (list, tuple)):
+        return False
     if old_size == 0:
-        return len(proof) == 0
+        if list(proof):
+            return False
+        if old_root != EMPTY_ROOT:
+            return False
+        if new_size == 0:
+            return new_root == EMPTY_ROOT
+        return (
+            isinstance(new_root, str) and len(new_root) == 64 and new_root != EMPTY_ROOT
+        )
     if old_size == new_size:
         return len(proof) == 0 and old_root == new_root
     nodes = list(proof)
@@ -247,7 +257,15 @@ def verify_cosignature(body: Mapping[str, Any], cosignature: Mapping[str, Any],
     """True iff ``cosignature`` is a valid Ed25519 signature by a trusted key."""
     from lokahi_consent import Ed25519Verifier
 
-    if not isinstance(cosignature, Mapping):
+    if not isinstance(cosignature, Mapping) or not isinstance(body, Mapping):
+        return False
+    if body.get("format") != CHECKPOINT_FORMAT:
+        return False
+    if not isinstance(body.get("origin"), str) or not body.get("origin"):
+        return False
+    if isinstance(body.get("tree_size"), bool) or not isinstance(body.get("tree_size"), int):
+        return False
+    if not isinstance(body.get("root_hash"), str) or not isinstance(body.get("timestamp"), (int, float)):
         return False
     if cosignature.get("alg") != "ed25519":
         return False

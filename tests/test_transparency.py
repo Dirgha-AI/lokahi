@@ -80,6 +80,25 @@ class TestMerkleProofs(unittest.TestCase):
     def test_empty_tree_root_is_the_empty_hash(self):
         self.assertEqual(merkle_root([]), EMPTY_ROOT)
 
+    def test_size_zero_consistency_pins_the_empty_root(self):
+        hashes = [leaf_hash({"seq": i}) for i in range(3)]
+        root = merkle_root(hashes)
+        self.assertTrue(verify_consistency(0, EMPTY_ROOT, 3, root, []))
+        self.assertTrue(verify_consistency(0, EMPTY_ROOT, 0, EMPTY_ROOT, []))
+        self.assertFalse(verify_consistency(0, "a" * 64, 3, root, []))
+        self.assertFalse(verify_consistency(0, EMPTY_ROOT, 0, "b" * 64, []))
+        self.assertFalse(verify_consistency(0, EMPTY_ROOT, 3, EMPTY_ROOT, []))
+        self.assertFalse(verify_consistency(0, EMPTY_ROOT, 3, root, ["00" * 32]))
+
+    def test_cosignature_requires_a_valid_checkpoint_shape(self):
+        body = checkpoint_body("log", 1, merkle_root([leaf_hash({"a": 1})]), 1.0)
+        signer = Ed25519Signer.generate()
+        sig = cosign_checkpoint(body, signer, name="log")
+        self.assertFalse(verify_cosignature(dict(body, format="other"), sig,
+                                            [signer.public_bytes().hex()]))
+        self.assertFalse(verify_cosignature({"root_hash": "x"}, sig,
+                                            [signer.public_bytes().hex()]))
+
 
 class TestTransparencyLog(unittest.TestCase):
     def setUp(self):
