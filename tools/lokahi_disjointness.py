@@ -1,0 +1,274 @@
+# -*- coding: utf-8 -*-
+"""Disjointness attestation graph for threshold consent (G-28).
+
+The consent engine takes ``distinct_operators`` from the caller. This module
+turns that assertion into a signed, verifiable graph: each operator signs an
+attestation naming its legal entity, key-custody holder and infrastructure
+owner (plus optional evidence references), and a quorum check accepts only
+operators whose attested dimensions are pairwise disjoint.
+
+An attestation is detached-Ed25519 signed over the RFC 8785 canonical bytes of
+``{format, operator, claims, issued_at, expires_at}`` (no signature field).
+Missing dimensions, expired attestations, duplicated operator ids, or any
+shared value in a required dimension make the quorum fail closed.
+
+Standard library only; Ed25519 is the existing optional ``signatures`` extra.
+"""
+from __future__ import annotations
+
+import hashlib
+import json
+import time
+from typing import Any, Iterable, Mapping, Optional
+
+from lokahi import canonical_jcs
+
+__all__ = [
+    "DisjointnessError",
+    "ATTESTATION_FORMAT",
+    "REQUIRED_DIMENSIONS",
+    "sign_attestation",
+    "verify_attestation",
+    "operator_graph",
+    "check_attested_quorum",
+]
+
+ATTESTATION_FORMAT = "lokahi-disjointness-attestation/1"
+REQUIRED_DIMENSIONS = ("legal_entity", "key_custody", "infrastructure")
+_MAX_FUTURE_SKEW_S = 300.0
+
+
+class DisjointnessError(ValueError):
+    """An attestation or quorum failed; ``code`` names the reason."""
+
+    def __init__(self, message: str, code: str = "disjointness_error") -> None:
+        super().__init__(message)
+        self.code = code
+
+
+try:  # Ed25519 is the existing optional extra
+    from lokahi_consent import Ed25519Signer, Ed25519Verifier
+
+    _ED25519_AVAILABLE = True
+except ImportError:  # pragma: no cover
+    Ed25519Signer = None  # type: ignore
+    Ed25519Verifier = None  # type: ignore
+    _ED25519_AVAILABLE = False
+
+
+def _validate_operator(operator: Any) -> str:
+    if not isinstance(operator, str) or not operator.strip() or len(operator) > 200:
+        raise DisjointnessError("operator id must be a non-empty string", "operator_invalid")
+    return operator.strip()
+
+
+def _validate_claims(claims: Any) -> dict[str, dict[str, str]]:
+    if not isinstance(claims, Mapping):
+        raise DisjointnessError("claims must be a mapping", "claims_invalid")
+    out: dict[str, dict[str, str]] = {}
+    for dimension in REQUIRED_DIMENSIONS:
+        entry = claims.get(dimension)
+        if not isinstance(entry, Mapping):
+            raise DisjointnessError(
+                f"claim dimension {dimension!r} is missing", "claims_incomplete",
+            )
+        value = entry.get("value")
+        if not isinstance(value, str) or not value.strip():
+            raise DisjointnessError(
+                f"claim dimension {dimension!r} has no value", "claims_incomplete",
+            )
+        evidence = entry.get("evidence")
+        if evidence is not None and not isinstance(evidence, str):
+            raise DisjointnessError(
+                f"claim dimension {dimension!r} evidence must be a string",
+                "claims_invalid",
+            )
+        out[dimension] = {"value": value.strip()}
+        if evidence:
+            out[dimension]["evidence"] = evidence.strip()
+    return out
+
+
+def _unsigned_body(operator: str, claims: Mapping[str, Any], issued_at: float,
+                   expires_at: Optional[float]) -> dict:
+    return {
+        "format": ATTESTATION_FORMAT,
+        "operator": operator,
+        "claims": {dim: dict(claims[dim]) for dim in REQUIRED_DIMENSIONS},
+        "issued_at": float(issued_at),
+        "expires_at": None if expires_at is None else float(expires_at),
+    }
+
+
+def _signing_bytes(body: Mapping[str, Any]) -> bytes:
+    return canonical_jcs(dict(body))
+
+
+def sign_attestation(
+    operator: str,
+    claims: Mapping[str, Any],
+    signer: Any,
+    *,
+    issued_at: Optional[float] = None,
+    expires_at: Optional[float] = None,
+) -> dict[str, Any]:
+    """Create a signed disjointness attestation document."""
+    if not _ED25519_AVAILABLE:
+        raise DisjointnessError(
+            "Ed25519 signing needs the signatures extra (cryptography)",
+            "signatures_extra_missing",
+        )
+    operator = _validate_operator(operator)
+    clean_claims = _validate_claims(claims)
+    issued = time.time() if issued_at is None else float(issued_at)
+    if expires_at is not None:
+        expires = float(expires_at)
+        if expires <= issued:
+            raise DisjointnessError("expires_at must be after issued_at", "validity_invalid")
+    else:
+        expires = None
+    body = _unsigned_body(operator, clean_claims, issued, expires)
+    signature = signer.sign(_signing_bytes(body))
+    document = dict(body)
+    document["signature"] = signature
+    return document
+
+
+def verify_attestation(document: Mapping[str, Any], verifier: Any, *,
+                       now: Optional[float] = None) -> dict[str, Any]:
+    """Verify one attestation; raises :class:`DisjointnessError` when refused."""
+    if not _ED25519_AVAILABLE:
+        raise DisjointnessError(
+            "Ed25519 verification needs the signatures extra (cryptography)",
+            "signatures_extra_missing",
+        )
+    if not isinstance(document, Mapping):
+        raise DisjointnessError("attestation must be an object", "attestation_invalid")
+    if document.get("format") != ATTESTATION_FORMAT:
+        raise DisjointnessError("unknown attestation format", "attestation_invalid")
+    operator = _validate_operator(document.get("operator"))
+    claims = _validate_claims(document.get("claims"))
+    issued_raw = document.get("issued_at")
+    expires_raw = document.get("expires_at")
+    if not isinstance(issued_raw, (int, float)) or isinstance(issued_raw, bool):
+        raise DisjointnessError("issued_at must be a number", "attestation_invalid")
+    if expires_raw is not None and (
+        not isinstance(expires_raw, (int, float)) or isinstance(expires_raw, bool)
+    ):
+        raise DisjointnessError("expires_at must be a number or null", "attestation_invalid")
+    issued = float(issued_raw)
+    expires = None if expires_raw is None else float(expires_raw)
+    if expires is not None and expires <= issued:
+        raise DisjointnessError("expires_at must be after issued_at", "validity_invalid")
+    signature = document.get("signature")
+    if not isinstance(signature, str) or not signature:
+        raise DisjointnessError("attestation is unsigned", "signature_missing")
+    body = _unsigned_body(operator, claims, issued, expires)
+    try:
+        ok = bool(verifier.verify(_signing_bytes(body), signature))
+    except Exception:  # noqa: BLE001 - any verifier error is a refusal
+        ok = False
+    if not ok:
+        raise DisjointnessError("attestation signature is invalid", "signature_invalid")
+    check_now = time.time() if now is None else float(now)
+    if issued > check_now + _MAX_FUTURE_SKEW_S:
+        raise DisjointnessError("attestation is not yet valid", "attestation_not_yet_valid")
+    if expires is not None and check_now >= expires:
+        raise DisjointnessError("attestation has expired", "attestation_expired")
+    return {
+        "operator": operator,
+        "claims": claims,
+        "issued_at": issued,
+        "expires_at": expires,
+        "sha256": "sha256:" + hashlib.sha256(_signing_bytes(document)).hexdigest()[:16],
+    }
+
+
+def operator_graph(attestations: Iterable[Mapping[str, Any]],
+                   verifiers: Mapping[str, Any],
+                   *,
+                   now: Optional[float] = None,
+                   dimensions: Iterable[str] = REQUIRED_DIMENSIONS) -> dict[str, Any]:
+    """Verify attestations and report shared control across operators.
+
+    ``verifiers`` maps operator id to an Ed25519Verifier (or a callable that
+    returns one for that operator id). Returns ``operators`` (verified
+    records), ``refusals`` (operator -> code) and ``shared`` edges:
+    ``[{"a", "b", "dimension", "value"}]`` for every shared dimension value.
+    """
+    dims = tuple(dimensions)
+    for dim in dims:
+        if dim not in REQUIRED_DIMENSIONS:
+            raise DisjointnessError(f"unknown dimension {dim!r}", "dimension_invalid")
+    verified: dict[str, dict[str, Any]] = {}
+    refusals: dict[str, str] = {}
+    for document in attestations:
+        operator = document.get("operator") if isinstance(document, Mapping) else None
+        lookup = operator if isinstance(operator, str) else None
+        verifier = verifiers.get(lookup) if isinstance(verifiers, Mapping) and lookup else None
+        if verifier is None:
+            refusals[str(lookup or "?")] = "verifier_missing"
+            continue
+        try:
+            record = verify_attestation(document, verifier, now=now)
+        except DisjointnessError as exc:
+            refusals[str(lookup or "?")] = exc.code
+            continue
+        if record["operator"] in verified:
+            refusals[record["operator"]] = "operator_duplicate"
+            continue
+        verified[record["operator"]] = record
+    shared: list[dict[str, str]] = []
+    names = sorted(verified)
+    for i, a in enumerate(names):
+        for b in names[i + 1:]:
+            for dim in dims:
+                va = verified[a]["claims"][dim].get("value")
+                vb = verified[b]["claims"][dim].get("value")
+                if va is not None and va == vb:
+                    shared.append({"a": a, "b": b, "dimension": dim, "value": va})
+    return {"operators": verified, "refusals": refusals, "shared": shared}
+
+
+def check_attested_quorum(
+    attestations: Iterable[Mapping[str, Any]],
+    verifiers: Mapping[str, Any],
+    quorum: int,
+    *,
+    now: Optional[float] = None,
+    dimensions: Iterable[str] = REQUIRED_DIMENSIONS,
+) -> dict[str, Any]:
+    """Return whether at least ``quorum`` pairwise-disjoint attested operators exist.
+
+    Greedy selection over verified operators in sorted id order; an operator
+    is added only when it shares no value with already-selected operators in
+    any required dimension. The result is ``{"sufficient": bool, "quorum":
+    quorum, "operators": [...], "graph": {...}}``; callers refuse consent
+    with ``insufficient_attested_disjointness`` when ``sufficient`` is false.
+    """
+    if not isinstance(quorum, int) or isinstance(quorum, bool) or quorum < 1:
+        raise DisjointnessError("quorum must be a positive integer", "quorum_invalid")
+    graph = operator_graph(attestations, verifiers, now=now, dimensions=dimensions)
+    dims = tuple(dimensions)
+    selected: list[str] = []
+    for name in sorted(graph["operators"]):
+        claims = graph["operators"][name]["claims"]
+        conflict = False
+        for other in selected:
+            other_claims = graph["operators"][other]["claims"]
+            for dim in dims:
+                if claims[dim]["value"] == other_claims[dim]["value"]:
+                    conflict = True
+                    break
+            if conflict:
+                break
+        if not conflict:
+            selected.append(name)
+        if len(selected) >= quorum:
+            break
+    return {
+        "sufficient": len(selected) >= quorum,
+        "quorum": quorum,
+        "operators": selected,
+        "graph": graph,
+    }
