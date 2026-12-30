@@ -1354,6 +1354,7 @@ def make_handler(
     class Handler(BaseHTTPRequestHandler):
         server_version = "Lokahi/1.1"
         protocol_version = "HTTP/1.1"
+        disable_nagle_algorithm = True
 
         # -- helpers ---------------------------------------------------
         def _send(
