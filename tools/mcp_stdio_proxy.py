@@ -845,6 +845,7 @@ class LokahiMCPGateway:
                 ) from exc
         self.manifest = manifest
         self.signer = signer
+        self._manifest_signature_verified = bool(manifest.verify(signer))
         self.approvers = dict(approvers or {})
         self.approval_store = approval_store if approval_store is not None else ApprovalStore()
         self.default_requester = default_requester
@@ -1430,9 +1431,10 @@ class LokahiMCPGateway:
                 "arguments": arguments,
                 "agent": self.default_requester,
                 "arniko_findings": None,
+                "manifest_verified": self._manifest_signature_verified,
             }
             layer1_verdict = self.preflight.check(layer1_input, manifest_dict)
-            if layer1_verdict.refused:
+            if getattr(layer1_verdict, "verdict", "REFUSE") != "ALLOW":
                 return self._record(
                     rpc_msg,
                     Decision(

@@ -92,7 +92,7 @@ fn checks_never_panic_on_random_input() {
         let manifest = random_value(&mut rng, 0);
         let _ = regex_check(&tool, &arguments, &manifest);
         let _ = schema_check(&tool, &arguments, &manifest);
-        let _ = manifest_check(&manifest);
+        let _ = manifest_check(&manifest, 0, false);
         let _ = arniko_check(&manifest);
     }
 }
