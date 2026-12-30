@@ -71,6 +71,16 @@ def test_malformed_scope_fails_closed_instead_of_skipping_the_deny_rule(scope):
         assert pf.evaluate_ir(document, context={}) == "INDETERMINATE"
 
 
+def test_malformed_scope_fails_closed_even_when_an_allow_rule_comes_first():
+    malformed = {"operator": "in", "value": "notalist"}
+    document = ir(allow_rule(), refuse_rule(resource=malformed))
+    explain = pf.evaluate_ir_explain(document, context={})
+    assert explain["verdict"] == "INDETERMINATE"
+    assert explain["malformed"] is True
+    ordered = ir(allow_rule(), refuse_rule(resource={"operator": "in", "value": ["Meter::M-1"]}))
+    assert pf.evaluate_ir(ordered, resource="Meter::M-1", context={}) == "REFUSE"
+
+
 def test_valid_scopes_still_evaluate():
     document = ir(
         refuse_rule(principal={"operator": "==", "value": "User::mallory"}),
