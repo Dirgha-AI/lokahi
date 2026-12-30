@@ -1170,8 +1170,11 @@ class BundleStoreWatcher:
                     loaded = store.active(self.bundle_id, trusted_keys=self.trusted_keys)
                     if self._on_change is not None:
                         self._on_change(loaded)
+                    loaded_version = loaded.get("version") if isinstance(loaded, dict) else None
+                    if not isinstance(loaded_version, int):
+                        loaded_version = active
                     with self._lock:
-                        self._applied_version = active
+                        self._applied_version = loaded_version
                         self._swaps += 1
                 with self._lock:
                     self._last_error = None
@@ -1202,12 +1205,14 @@ class BundleStoreWatcher:
         self._stop.set()
         with self._lock:
             thread = self._thread
+        stopped = True
         if thread is not None:
             thread.join(timeout=timeout if timeout is not None else max(2.0, self.poll_interval * 2))
+            stopped = not thread.is_alive()
         with self._lock:
-            if self._thread is thread:
+            if stopped and self._thread is thread:
                 self._thread = None
-        return True
+        return stopped
 
     def status(self) -> dict:
         with self._lock:
