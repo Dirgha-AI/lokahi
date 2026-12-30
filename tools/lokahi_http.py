@@ -130,6 +130,7 @@ def make_handler(
     policy_live_reload_clock=None,
     admin_enabled: bool = False,
     admin_bearer_tokens=None,
+    admin_role_tokens=None,
     policy_schema=None,
     authzen_base_url: Optional[str] = None,
     authzen_relations=None,
@@ -318,6 +319,8 @@ def make_handler(
 
     Admin API (optional, off by default): `admin_enabled=True` requires a
     `policy_repository` and a non-empty `admin_bearer_tokens` allowlist
+    (full admin) or `admin_role_tokens` mapping token to `viewer` (read),
+    `operator` (read + PUT/reload) or `admin` (also DELETE)
     (a separate Bearer allowlist, pattern-matched to `bearer_tokens` but
     never satisfied by a consumer token or an OAuth consumer), or
     construction refuses. While enabled it serves `GET /admin/policies`,
@@ -441,12 +444,30 @@ def make_handler(
     if any(not isinstance(tok, str) or not tok for tok in admin_token_list):
         raise HttpTransportError("admin_bearer_tokens entries must be non-empty strings")
     admin_tokens = set(admin_token_list)
+    if admin_role_tokens is None:
+        admin_role_token_map: dict[str, str] = {}
+    elif isinstance(admin_role_tokens, Mapping):
+        admin_role_token_map = {}
+        for role_token, role in admin_role_tokens.items():
+            if not isinstance(role_token, str) or not role_token:
+                raise HttpTransportError("admin_role_tokens keys must be non-empty token strings")
+            if role not in ("viewer", "operator", "admin"):
+                raise HttpTransportError(
+                    "admin_role_tokens roles must be one of 'viewer', 'operator' or 'admin'"
+                )
+            admin_role_token_map[role_token] = role
+    else:
+        raise HttpTransportError(
+            "admin_role_tokens must be a mapping of token to role"
+        )
+    admin_token_roles: dict[str, str] = {tok: "admin" for tok in admin_tokens}
+    admin_token_roles.update(admin_role_token_map)
     if admin_enabled and policy_repository is None:
         raise HttpTransportError(
             "admin_enabled requires policy_repository; the admin API has no "
             "policy source to manage without one"
         )
-    if admin_enabled and not admin_tokens:
+    if admin_enabled and not admin_token_roles:
         raise HttpTransportError(
             "admin_bearer_tokens is required when admin_enabled is set; "
             "refusing to serve an unauthenticated admin API"
@@ -647,7 +668,7 @@ def make_handler(
     # swap happens under decision_lock alongside the mutation, so PDP
     # decisions never observe a half-swapped revision.
     admin_active = bool(
-        admin_enabled and policy_repository is not None and admin_tokens
+        admin_enabled and policy_repository is not None and admin_token_roles
     )
     admin_audit: list[dict] = []
     admin_audit_lock = threading.Lock()
@@ -777,13 +798,15 @@ def make_handler(
         dak_pack_obj = pack
         dak_enforce = dak_mode == "enforce" and evaluator is not None
 
-    def _record_admin_audit(who: str, action: str, policy_id, revision: int, changed: bool = True) -> None:
+    def _record_admin_audit(who: str, action: str, policy_id, revision: int, changed: bool = True,
+                            role=None) -> None:
         """Append one applied-mutation record. Caller holds decision_lock."""
         now = time.time()
         with admin_audit_lock:
             admin_audit.append({
                 "seq": len(admin_audit) + 1,
                 "who": who,
+                "role": role,
                 "action": action,
                 "policy_id": policy_id,
                 "revision": revision,
@@ -1497,22 +1520,29 @@ def make_handler(
 
             Separate admin bearer allowlist only: a consumer bearer token
             (or an OAuth consumer identity) never satisfies this check.
-            `who` is a token fingerprint, never the token itself.
+            `who` is a token fingerprint, never the token itself. The matched
+            token's role (viewer/operator/admin) is stored on
+            ``self._admin_role`` for the route-level permission check.
             """
             header = self.headers.get("Authorization", "")
             token = header[len("Bearer "):].strip() if header.startswith("Bearer ") else ""
-            matched = False
-            for known in admin_tokens:
+            matched_role = None
+            for known, role in admin_token_roles.items():
                 if hmac.compare_digest(token.encode("utf-8"), known.encode("utf-8")):
-                    matched = True
-            if not matched:
+                    matched_role = role
+            if matched_role is None:
                 bump("auth_failures")
                 return None, {"WWW-Authenticate": "Bearer"}, {"error": "unauthorized"}, 401
+            self._admin_role = matched_role
             who = "admin:" + hashlib.sha256(token.encode("utf-8")).hexdigest()[:12]
             return who, None, None, None
 
-        def _admin_gate(self) -> Optional[str]:
-            """Send the disabled/auth response when gated off; else the who."""
+        def _admin_gate(self, required: str = "read") -> Optional[str]:
+            """Send the disabled/auth/forbidden response when gated off; else the who.
+
+            Roles are cumulative: viewer may read, operator may read and write
+            (PUT + reload), admin may also delete.
+            """
             if not admin_active:
                 self._json(404, {"error": "admin_not_configured"})
                 return None
@@ -1521,6 +1551,21 @@ def make_handler(
                 self._json(auth_status, auth_error or {"error": "unauthorized"},
                            extra_headers=auth_headers)
                 return None
+            role = getattr(self, "_admin_role", "viewer")
+            allowed = {
+                "viewer": ("read",),
+                "operator": ("read", "write"),
+                "admin": ("read", "write", "delete"),
+            }.get(role, ())
+            if required not in allowed:
+                bump("errors")
+                self._json(403, {
+                    "error": "forbidden",
+                    "detail": f"admin role {role!r} cannot perform a {required!r} action",
+                    "role": role,
+                })
+                return None
+            self._admin_role_used = role
             return who
 
         def _admin_path(self) -> str:
@@ -1631,7 +1676,7 @@ def make_handler(
 
         def _handle_admin_put(self, policy_id: str) -> None:
             bump("requests")
-            who = self._admin_gate()
+            who = self._admin_gate("write")
             if who is None:
                 return
             repo = policy_repository
@@ -1718,7 +1763,7 @@ def make_handler(
                             status, body = self._admin_repository_error(exc)
                         else:
                             _admin_swap_evaluator(pack, evaluator)
-                            _record_admin_audit(who, "put", policy_id, revision, True)
+                            _record_admin_audit(who, "put", policy_id, revision, True, role=self._admin_role_used)
                             status = 200 if existed else 201
                             body = {"id": policy_id, "revision": revision,
                                     "created": not existed, "policy": payload}
@@ -1730,7 +1775,7 @@ def make_handler(
 
         def _handle_admin_delete(self, policy_id: str) -> None:
             bump("requests")
-            who = self._admin_gate()
+            who = self._admin_gate("delete")
             if who is None:
                 return
             if not self._discard_admin_body():
@@ -1760,14 +1805,14 @@ def make_handler(
                             status, body = self._admin_repository_error(exc)
                         else:
                             _admin_swap_evaluator(pack, evaluator)
-                            _record_admin_audit(who, "delete", policy_id, revision, True)
+                            _record_admin_audit(who, "delete", policy_id, revision, True, role=self._admin_role_used)
                             status, body = 200, {"id": policy_id, "revision": revision,
                                                   "deleted": True}
             self._json(status, body)
 
         def _handle_admin_post(self) -> None:
             bump("requests")
-            who = self._admin_gate()
+            who = self._admin_gate("write")
             if who is None:
                 return
             route, _policy_id = self._admin_route()
@@ -1795,7 +1840,7 @@ def make_handler(
                     status, body = self._admin_repository_error(exc)
                 else:
                     _admin_swap_evaluator(pack, evaluator)
-                    _record_admin_audit(who, "reload", None, report.revision, report.changed)
+                    _record_admin_audit(who, "reload", None, report.revision, report.changed, role=self._admin_role_used)
                     status, body = 200, {
                         "revision": report.revision,
                         "changed": report.changed,
@@ -2753,6 +2798,7 @@ def build_server(
     policy_live_reload_clock=None,
     admin_enabled: bool = False,
     admin_bearer_tokens=None,
+    admin_role_tokens=None,
     policy_schema=None,
     authzen_base_url: Optional[str] = None,
     authzen_relations=None,
@@ -2820,6 +2866,7 @@ def build_server(
         policy_live_reload_clock=policy_live_reload_clock,
         admin_enabled=admin_enabled,
         admin_bearer_tokens=admin_bearer_tokens,
+        admin_role_tokens=admin_role_tokens,
         policy_schema=policy_schema,
         authzen_base_url=authzen_base_url,
         authzen_relations=authzen_relations,
@@ -2908,6 +2955,7 @@ def serve(
     policy_live_reload_clock=None,
     admin_enabled: bool = False,
     admin_bearer_tokens=None,
+    admin_role_tokens=None,
     policy_schema=None,
     authzen_base_url: Optional[str] = None,
     authzen_relations=None,
@@ -2964,6 +3012,7 @@ def serve(
         policy_live_reload_clock=policy_live_reload_clock,
         admin_enabled=admin_enabled,
         admin_bearer_tokens=admin_bearer_tokens,
+        admin_role_tokens=admin_role_tokens,
         policy_schema=policy_schema,
         authzen_base_url=authzen_base_url,
         authzen_relations=authzen_relations,
