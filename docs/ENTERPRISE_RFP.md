@@ -5,7 +5,7 @@ the evidence a reviewer can check and the roadmap item for anything missing.
 
 **Legend:** Met · Partial · Not met · Planned (phase)
 
-Counts: **Met 41 · Partial 10 · Not met 17** (as of v1.3.4).
+Counts: **Met 41 · Partial 11 · Not met 16** (as of v1.3.4).
 
 ---
 
@@ -37,7 +37,7 @@ Counts: **Met 41 · Partial 10 · Not met 17** (as of v1.3.4).
 | B7 | Operator cannot approve its own agent | Met | Rule 11 + consent exclusion |
 | B8 | Emergency declarant cannot vote | Met | Rule 12 + consent exclusion |
 | B9 | One person = one vote regardless of agents | Met | `distinct_operators` |
-| B10 | Credential injection / vault (agent holds no secret) | Not met | R2 |
+| B10 | Credential injection / vault (agent holds no secret) | Partial | `lokahi_vault.py` broker resolves `cred://` refs at the execution boundary from static/file/command/Vault KV backends and audits only a fingerprint; not yet wired into the gateway executor |
 
 ## C. Consent and authority
 
