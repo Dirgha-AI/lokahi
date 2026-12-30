@@ -125,6 +125,22 @@ class ReceiptIssuerTrustTest(unittest.TestCase):
         result = verify_attestations([envelope], right, now=NOW)
         self.assertTrue(result.ok, result.as_dict())
 
+    def test_revoked_expired_or_future_receipt_issuer_is_refused(self):
+        envelope = _envelope(_receipt(KEY_B, PUB["B"]), KEY_A)
+        variants = {
+            "revoked": {"revoked": True, "revoked_at": NOW - 10},
+            "expired": {"expires_at": NOW - 10},
+            "future": {"not_before": NOW + 10},
+        }
+        for name, fields in variants.items():
+            with self.subTest(state=name):
+                keys = _keys("A", "B")
+                keys[KID["B"]].update(fields)
+                result = verify_attestations([envelope], _policy(keys), now=NOW)
+                self.assertFalse(result.ok, name)
+                self.assertFalse(result.envelopes[0].valid, name)
+                self.assertIn("not a trusted policy key", result.envelopes[0].error or "")
+
     def test_receipt_issuer_constraint_must_be_hex64(self):
         bad = _policy(_keys("A"), constraints={"receipt_issuer": "not-a-key"})
         with self.assertRaises(AttestationError) as caught:

@@ -606,7 +606,11 @@ def verify_attestations(
                 )
             )
             continue
-        trusted_receipt_issuers = {key["pubkey"].lower() for key in keys.values()}
+        trusted_receipt_issuers = {
+            key["pubkey"].lower()
+            for key in keys.values()
+            if _key_state(key, now) == "valid"
+        }
         try:
             statement = validate_statement(envelope.payload_json())
             summary = validate_predicate(
