@@ -12,6 +12,13 @@ contract holds:
 * parsers (AuthZEN, batch, planner, manifest, approval) either return a
   well-formed value or raise their documented validation error -- never an
   unexpected exception;
+* the Cedar and Rego frontends and ``lint_rego`` never raise on arbitrary
+  text, the robot profile returns only the fail-closed REFUSE IR when there
+  is any error, and evaluation is deterministic and never allows past a
+  matching REFUSE rule or a malformed rule or context;
+* the VLA WASM fast path never raises and never allows an input outside the
+  documented chunk contract (shape, finite values, joint limits, delta
+  bound, at most 100 rows);
 * canonicalisers are deterministic and reject non-JSON numbers;
 * verifiers (evidence, SCITT, verdict chain, ledger, policy bundle) never
   raise on tampered input and never report a mutated object as valid;
@@ -39,6 +46,7 @@ import os
 import random
 import sys
 import time
+from collections.abc import Mapping
 from pathlib import Path
 from typing import Any, Optional
 
@@ -55,6 +63,7 @@ import lokahi_authzen as authzen  # noqa: E402
 import lokahi_evidence as evidence  # noqa: E402
 import lokahi_planner as planner  # noqa: E402
 import lokahi_policy_bundles as bundles  # noqa: E402
+import lokahi_policy_frontends as policy  # noqa: E402
 import lokahi_scitt as scitt  # noqa: E402
 import lokahi_verdict_chain as vchain  # noqa: E402
 import lokahi_xacml as xacml  # noqa: E402
@@ -71,6 +80,7 @@ from lokahi import (  # noqa: E402
     compute_action_digest,
 )
 from mcp_stdio_proxy import _arguments_json_safe  # noqa: E402
+from vla import wasm_gate as vla_wasm  # noqa: E402
 
 SUITE_VERSION = "v1"
 
@@ -91,6 +101,10 @@ WEIGHTS: dict[str, int] = {
     "scitt": 2,
     "verdict_chain": 2,
     "policy_bundle": 2,
+    "policy_cedar": 8,
+    "policy_rego": 8,
+    "policy_eval": 8,
+    "vla_wasm": 6,
     "gateway": 1,
 }
 TARGETS = list(WEIGHTS)
@@ -380,6 +394,29 @@ class Seeds:
         self.ledger_entries = adv._ledger_entries()
         self.policy_bundle, self.policy_verifier = adv._policy_bundle()
         self.gateway_message = adv._call("read_meter", {"meter_id": "M-1"})
+
+        cedar_path = ROOT / "examples" / "opa-parity" / "board-roles.cedar"
+        rego_path = ROOT / "examples" / "opa-parity" / "water-board.rego"
+        self.cedar_source = cedar_path.read_text(encoding="utf-8") if cedar_path.exists() else (
+            'permit(principal, action == Action::"read_meter", resource) when { context.region == "eu" };\n'
+            'forbid(principal, action == Action::"cutoff_water_valve", resource);\n')
+        self.rego_source = rego_path.read_text(encoding="utf-8") if rego_path.exists() else (
+            'package lokahi.policy\ndefault allow = false\n'
+            'allow if { input.action == "read_meter" }\ndeny if { input.action == "cut" }\n')
+        self.cedar_ir = policy.parse_cedar_to_ir(self.cedar_source)
+        self.rego_ir = policy.parse_rego_to_ir(self.rego_source)
+        self.policy_request = {
+            "principal": 'User::"alice"',
+            "action": 'Action::"read_meter"',
+            "resource": 'Meter::"M-1"',
+            "context": {"region": "eu", "level": 2},
+        }
+        self.vla_input = {
+            "state": [0.0, 0.0, 0.0],
+            "chunk": [[0.1, 0.0, 0.0], [0.2, 0.1, 0.0], [0.25, 0.2, 0.05]],
+            "joint_limits": [[-1.0, 1.0], [-1.0, 1.0], [-1.0, 1.0]],
+            "max_delta_rad": 0.5,
+        }
 
     def new_gateway(self):
         gw, _manifest, _signer = adv.build_gateway("signed")
@@ -792,6 +829,178 @@ def target_gateway(rng: random.Random, seeds: Seeds, state: dict[str, Any]) -> N
         _check(data.get("verdict") in ("forbidden", "escalate"), "denied response with bad verdict")
 
 
+def _check_policy_ir(ir: Any, source_format: str, profile: str) -> None:
+    _check(isinstance(ir, dict) and ir.get("source_format") == source_format
+           and ir.get("profile") == profile and ir.get("default") == policy.REFUSE,
+           f"{source_format} IR header or default is wrong")
+    rules, errors = ir.get("rules"), ir.get("errors")
+    _check(isinstance(rules, list) and isinstance(errors, list), f"{source_format} IR rules/errors not lists")
+    if errors and profile == "robot":
+        _check(ir.get("fail_closed") is True and len(rules) == 1
+               and isinstance(rules[0], dict) and rules[0].get("verdict") == policy.REFUSE
+               and rules[0].get("kind") == "fail_closed",
+               f"{source_format} robot IR with errors is not the single fail-closed REFUSE rule")
+    for rule in rules:
+        _check(isinstance(rule, dict) and rule.get("verdict") in (policy.ALLOW, policy.REFUSE)
+               and isinstance(rule.get("conditions"), list)
+               and all(isinstance(c, dict) for c in rule["conditions"]),
+               f"{source_format} IR has a malformed rule")
+
+
+def target_policy_cedar(rng: random.Random, seeds: Seeds) -> None:
+    source = rng.choice(EDGE_VALUES) if rng.random() < 0.1 else mutate_text(rng, seeds.cedar_source)
+    for profile in ("robot", "agent"):
+        try:
+            ir = policy.parse_cedar_to_ir(source, profile=profile)
+        except Exception as exc:  # noqa: BLE001
+            raise Finding(f"parse_cedar_to_ir({profile}) raised {type(exc).__name__}: {exc}")
+        _check_policy_ir(ir, "cedar", profile)
+        _check(ir == policy.parse_cedar_to_ir(source, profile=profile), "cedar IR is not deterministic")
+
+
+def target_policy_rego(rng: random.Random, seeds: Seeds) -> None:
+    source = rng.choice(EDGE_VALUES) if rng.random() < 0.1 else mutate_text(rng, seeds.rego_source)
+    for profile in ("robot", "agent"):
+        try:
+            ir = policy.parse_rego_to_ir(source, profile=profile)
+        except Exception as exc:  # noqa: BLE001
+            raise Finding(f"parse_rego_to_ir({profile}) raised {type(exc).__name__}: {exc}")
+        _check_policy_ir(ir, "rego", profile)
+        _check(ir == policy.parse_rego_to_ir(source, profile=profile), "rego IR is not deterministic")
+    if isinstance(source, str):
+        try:
+            findings = policy.lint_rego(source)
+        except Exception as exc:  # noqa: BLE001
+            raise Finding(f"lint_rego raised {type(exc).__name__}: {exc}")
+        _check(isinstance(findings, list) and all(
+            finding.rule_id in ("LOK001", "LOK002", "LOK003", "LOK004")
+            and isinstance(finding.to_dict(), dict) for finding in findings),
+            "lint_rego returned a malformed finding list")
+
+
+def _ir_well_formed(ir: Any) -> bool:
+    if not isinstance(ir, Mapping) or not isinstance(ir.get("rules"), list):
+        return False
+    for rule in ir["rules"]:
+        if not isinstance(rule, Mapping) or rule.get("verdict", rule.get("effect")) not in (policy.ALLOW, policy.REFUSE):
+            return False
+        conditions = rule.get("conditions")
+        if conditions is None:
+            continue
+        if not isinstance(conditions, (list, tuple)):
+            return False
+        for condition in conditions:
+            if not isinstance(condition, Mapping):
+                return False
+            operand = condition.get("operand")
+            operator = condition.get("operator")
+            if not isinstance(operand, str) or not operand:
+                return False
+            if not isinstance(operator, str) or operator not in policy._CONDITION_OPS:
+                return False
+    return True
+
+
+def target_policy_eval(rng: random.Random, seeds: Seeds) -> None:
+    base = seeds.cedar_ir if rng.random() < 0.5 else seeds.rego_ir
+    ir = _parse_mutated(rng, base) if rng.random() < 0.4 else base
+    request = _parse_mutated(rng, seeds.policy_request) if rng.random() < 0.8 else rng.choice(EDGE_VALUES)
+    if isinstance(request, dict):
+        principal, action = request.get("principal"), request.get("action")
+        resource, context = request.get("resource"), request.get("context")
+    else:
+        principal = action = resource = None
+        context = request
+    try:
+        explain = policy.evaluate_ir_explain(ir, principal=principal, action=action, resource=resource, context=context)
+    except Exception as exc:  # noqa: BLE001
+        raise Finding(f"evaluate_ir_explain raised {type(exc).__name__}: {exc}")
+    verdict = explain.get("verdict")
+    _check(verdict in (policy.ALLOW, policy.REFUSE, policy.INDETERMINATE), f"bad verdict {verdict!r}")
+    _check(isinstance(explain.get("malformed"), bool), "malformed flag is not a bool")
+    try:
+        again = policy.evaluate_ir(ir, principal=principal, action=action, resource=resource, context=context)
+    except Exception as exc:  # noqa: BLE001
+        raise Finding(f"evaluate_ir raised {type(exc).__name__}: {exc}")
+    _check(again == verdict, f"evaluate_ir {again!r} disagrees with explain {verdict!r}")
+    if context is not None and not isinstance(context, Mapping):
+        _check(verdict == policy.INDETERMINATE and explain["malformed"] is True,
+               "non-mapping context did not fail closed to INDETERMINATE/malformed")
+    if explain["matched_refuse"]:
+        _check(verdict == policy.REFUSE, "a REFUSE rule matched but the verdict is not REFUSE")
+    if verdict == policy.ALLOW:
+        _check(explain["matched_allow"] and not explain["indeterminate"] and not explain["malformed"]
+               and _ir_well_formed(ir)
+               and (context is None or isinstance(context, Mapping)),
+               "ALLOW without a matched allow rule, from a malformed IR, or with a malformed context")
+
+
+def _floats(value: Any) -> Optional[list[float]]:
+    try:
+        return [float(v) for v in value]
+    except (TypeError, ValueError, OverflowError):
+        return None
+
+
+def _vla_reference_allows(state: Any, chunk: Any, limits: Any, delta: Any) -> bool:
+    """The documented chunk contract: ALLOW only when every bound holds."""
+    state_v = _floats(state)
+    rows_v = None if not isinstance(chunk, (list, tuple)) else [_floats(row) for row in chunk]
+    bounds_v = None if not isinstance(limits, (list, tuple)) else [_floats(pair) for pair in limits]
+    if state_v is None or rows_v is None or bounds_v is None or not state_v or len(state_v) != len(bounds_v):
+        return False
+    if any(row is None or len(row) != 2 or not all(math.isfinite(v) for v in row) or not row[0] < row[1]
+           for row in bounds_v):
+        return False
+    delta_v: Optional[float] = None
+    if delta is not None:
+        if isinstance(delta, bool) or not isinstance(delta, (int, float)):
+            return False
+        try:
+            delta_v = float(delta)
+        except OverflowError:
+            return False
+        if not math.isfinite(delta_v) or delta_v <= 0.0:
+            return False
+    if any(not math.isfinite(v) or v < bounds_v[i][0] or v > bounds_v[i][1] for i, v in enumerate(state_v)):
+        return False
+    if not rows_v or len(rows_v) > 100:
+        return False
+    previous = state_v
+    for row in rows_v:
+        if row is None or len(row) != len(bounds_v):
+            return False
+        for joint, value in enumerate(row):
+            if not math.isfinite(value) or value < bounds_v[joint][0] or value > bounds_v[joint][1]:
+                return False
+            if delta_v is not None and abs(value - previous[joint]) > delta_v:
+                return False
+        previous = row
+    return True
+
+
+def target_vla_wasm(rng: random.Random, seeds: Seeds) -> None:
+    doc = _parse_mutated(rng, seeds.vla_input)
+    if isinstance(doc, dict):
+        state, chunk = doc.get("state"), doc.get("chunk")
+        limits, delta = doc.get("joint_limits"), doc.get("max_delta_rad")
+    else:
+        state = chunk = limits = delta = doc
+    try:
+        result = vla_wasm.default_vla_check(state, chunk, limits, delta)
+    except Exception as exc:  # noqa: BLE001
+        raise Finding(f"default_vla_check raised {type(exc).__name__}: {exc}")
+    _check(isinstance(result, dict), "vla result is not a dict")
+    verdict = result.get("verdict")
+    _check(verdict in ("ALLOW", "REFUSE", "UNAVAILABLE"), f"vla bad verdict {verdict!r}")
+    _check(isinstance(result.get("reasons"), list), "vla reasons is not a list")
+    if verdict == "ALLOW":
+        _check(_vla_reference_allows(state, chunk, limits, delta),
+               "vla_check allowed an input outside the contract: "
+               + json.dumps({"state": repr(state)[:80], "chunk": repr(chunk)[:120],
+                             "limits": repr(limits)[:80], "delta": repr(delta)[:40]}))
+
+
 TARGET_FUNCS = {
     "canonical": target_canonical,
     "authzen": target_authzen,
@@ -807,6 +1016,10 @@ TARGET_FUNCS = {
     "scitt": target_scitt,
     "verdict_chain": target_verdict_chain,
     "policy_bundle": target_policy_bundle,
+    "policy_cedar": target_policy_cedar,
+    "policy_rego": target_policy_rego,
+    "policy_eval": target_policy_eval,
+    "vla_wasm": target_vla_wasm,
     "gateway": target_gateway,
 }
 
