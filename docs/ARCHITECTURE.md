@@ -159,7 +159,7 @@ Lokahi v1.0.0 enforces a four-layer cascade plus a fail-secure fallback:
 
 ## Layer 4: Execution + Response Inspection
 
-Allowed calls are relayed to the tool server via the MCP client. Tool responses are inspected for indirect prompt injection / hidden data. Every decision is recorded in the tamper-evident hash-chained ledger.
+Allowed calls are relayed to the tool server via the MCP client. Tool responses are inspected for indirect prompt injection / hidden data. Every decision is recorded in the tamper-evident hash-chained ledger. The relay's non-`tools/call` methods can be restricted to an explicit allowlist (`--allowed-method`), and `--response-contract strict` refuses uncorrelated, id-less, unparseable or error responses instead of forwarding them unscanned (G-33).
 
 ## Fail-Secure State & WebXR Teleoperation
 

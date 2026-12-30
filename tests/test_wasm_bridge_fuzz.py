@@ -229,7 +229,7 @@ def test_check_never_crashes_and_always_returns_a_valid_verdict(input_dict, mani
 @FAST
 def test_check_holds_the_contract_for_plausible_calls(call):
     """The same contract, on inputs built to reach the ALLOW and ESCALATE paths."""
-    verdict = _bridge().check(call["input"], call["manifest"])
+    verdict = _bridge().check(call["input"], call["manifest"], manifest_verified=True)
 
     assert isinstance(verdict, PreflightVerdict), (call, verdict)
     assert verdict.verdict in KNOWN_VERDICTS, (verdict.verdict, call)

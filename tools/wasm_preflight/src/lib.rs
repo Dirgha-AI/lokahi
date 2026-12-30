@@ -75,6 +75,8 @@ pub struct PreflightInput {
     pub arguments: Value,
     pub agent: Option<String>,
     pub arniko_findings: Option<Value>,
+    #[serde(default)]
+    pub manifest_verified: bool,
 }
 
 impl PreflightInput {
@@ -96,6 +98,10 @@ impl PreflightInput {
                 .and_then(|v| v.as_str())
                 .map(|s| s.to_string()),
             arniko_findings: obj.and_then(|o| o.get("arniko_findings")).cloned(),
+            manifest_verified: obj
+                .and_then(|o| o.get("manifest_verified"))
+                .and_then(|v| v.as_bool())
+                .unwrap_or(false),
         }
     }
 }
@@ -161,6 +167,7 @@ pub extern "C" fn preflight_check(
             reasons.push(r);
         }
         CheckResult::Escalate(r) => {
+            refuse = true;
             reasons.push(r);
         }
     }
@@ -173,6 +180,7 @@ pub extern "C" fn preflight_check(
             reasons.push(r);
         }
         CheckResult::Escalate(r) => {
+            refuse = true;
             reasons.push(r);
         }
     }
@@ -186,6 +194,7 @@ pub extern "C" fn preflight_check(
                 reasons.push(r);
             }
             CheckResult::Escalate(r) => {
+                refuse = true;
                 reasons.push(r);
             }
         }
@@ -193,13 +202,14 @@ pub extern "C" fn preflight_check(
 
     // 3. Manifest signature + expiry pre-check (HMAC v1; Ed25519-ready)
     if !refuse {
-        match manifest_check(&manifest) {
+        match manifest_check(&manifest, now_us, input.manifest_verified) {
             CheckResult::Allow => {}
             CheckResult::Refuse(r) => {
                 refuse = true;
                 reasons.push(r);
             }
             CheckResult::Escalate(r) => {
+                refuse = true;
                 reasons.push(r);
             }
         }
@@ -214,6 +224,7 @@ pub extern "C" fn preflight_check(
                 reasons.push(r);
             }
             CheckResult::Escalate(r) => {
+                refuse = true;
                 reasons.push(r);
             }
         }
