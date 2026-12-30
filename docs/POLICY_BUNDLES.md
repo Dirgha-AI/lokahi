@@ -145,7 +145,7 @@ usage or infrastructure error (bad invocation, unreadable file or key).
 This slice covers the bundle format, verifier, version store, snapshot token
 replay, and CLI. The gateway loads the active bundle from a
 `PolicyBundleStore` at startup when `bundle_store_path` is configured
-(`bundle_store_bundle_id` is required only when the store holds more than one
+(`bundle_store_bundle_id` is required unless the store holds exactly one
 bundle, and `bundle_trusted_keys` is always required), and a background
 `BundleStoreWatcher` (default poll 1 s, configurable with
 `bundle_store_poll_interval`) hot-swaps `gateway.bundle` and a bundle-derived

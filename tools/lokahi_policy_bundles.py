@@ -1173,7 +1173,8 @@ class BundleStoreWatcher:
                     with self._lock:
                         self._applied_version = active
                         self._swaps += 1
-                        self._last_error = None
+                with self._lock:
+                    self._last_error = None
                 return True
             except Exception as exc:  # noqa: BLE001 - keep last good bundle
                 with self._lock:
@@ -1201,9 +1202,11 @@ class BundleStoreWatcher:
         self._stop.set()
         with self._lock:
             thread = self._thread
-            self._thread = None
         if thread is not None:
             thread.join(timeout=timeout if timeout is not None else max(2.0, self.poll_interval * 2))
+        with self._lock:
+            if self._thread is thread:
+                self._thread = None
         return True
 
     def status(self) -> dict:

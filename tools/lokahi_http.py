@@ -632,6 +632,13 @@ def make_handler(
             "bundle_path and bundle_store_path are alternative policy bundle "
             "sources; configure exactly one"
         )
+    if policy_repository is not None and (
+        bundle_path is not None or bundle_store_path is not None
+    ):
+        raise HttpTransportError(
+            "policy_repository and bundle_path/bundle_store_path are alternative "
+            "policy sources; configure exactly one"
+        )
 
     def _apply_verified_bundle(loaded) -> None:
         """Swap ``gateway.bundle`` (and a bundle-derived DAK evaluator) live."""
@@ -675,22 +682,16 @@ def make_handler(
             bundle_store_id = bundle_store_bundle_id
         try:
             bundle_obj = bundle_store.active(bundle_store_id, trusted_keys=bundle_trusted_keys)
-            active_version = bundle_store.status(bundle_store_id).get("active_version")
         except lokahi_policy_bundles.BundleError as exc:
             raise HttpTransportError(
                 f"policy bundle store has no loadable active bundle: {exc}"
             ) from exc
-        store_view = _stored_bundle_view(bundle_obj)
-        try:
-            gateway.bundle = store_view  # type: ignore[attr-defined]
-        except Exception as exc:  # noqa: BLE001 - an unbindable bundle must not silently drop
+        active_version = bundle_obj.get("version")
+        if not isinstance(active_version, int):
             raise HttpTransportError(
-                f"verified policy bundle cannot be bound to the gateway: {exc}"
-            ) from exc
-        if dak_pack is None and dak_evaluator is None:
-            adopted_pack = _bundle_dak_pack(store_view)
-            if adopted_pack is not None:
-                dak_pack = adopted_pack
+                "policy bundle store returned a bundle without an integer version"
+            )
+        store_view = _stored_bundle_view(bundle_obj)
         try:
             bundle_store_watcher = lokahi_policy_bundles.BundleStoreWatcher(
                 bundle_store,
@@ -708,6 +709,16 @@ def make_handler(
                 f"bundle store watcher refused: {exc}"
             ) from exc
         bundle_store_watcher.seed(active_version)
+        try:
+            gateway.bundle = store_view  # type: ignore[attr-defined]
+        except Exception as exc:  # noqa: BLE001 - an unbindable bundle must not silently drop
+            raise HttpTransportError(
+                f"verified policy bundle cannot be bound to the gateway: {exc}"
+            ) from exc
+        if dak_pack is None and dak_evaluator is None:
+            adopted_pack = _bundle_dak_pack(store_view)
+            if adopted_pack is not None:
+                dak_pack = adopted_pack
 
     # -- policy repository wiring (inactive unless configured) ----------
     # The repository is an alternative static policy source to
