@@ -32,7 +32,7 @@ from typing import Any, Mapping, Sequence
 from ..verifier.verify_witness import canonicalise  # noqa: E402
 
 from ..ledger.head import HeadError, head_digest, validate_head, verify_head  # noqa: E402
-from ..ledger.merkle import MerkleTree, ProofError, verify_consistency, verify_inclusion  # noqa: E402
+from ..ledger.merkle import EMPTY_ROOT_HEX, MerkleTree, ProofError, verify_consistency, verify_inclusion  # noqa: E402
 from .view import Finding, View, head_summary, worst_state  # noqa: E402
 
 COSIGNATURE_DOMAIN = b"hetu-checkpoint-witness/1\n"
@@ -315,6 +315,17 @@ def _compare(left: View, left_head: Mapping[str, Any], right: View, right_head: 
             )
         ]
     if m == 0:
+        if older["root_hex"] != EMPTY_ROOT_HEX:
+            return [
+                Finding(
+                    "INCONSISTENT_EMPTY_ROOT",
+                    "split",
+                    "%s (size 0): empty tree has root %s, expected %s"
+                    % (older_view.name, older["root_hex"], EMPTY_ROOT_HEX),
+                    older["epoch"],
+                    base_evidence,
+                )
+            ]
         return []
     try:
         proof = tree.consistency_proof(m)
