@@ -1,16 +1,19 @@
 //! Deterministic mutation fuzz campaign for the Lokahi WASM pre-flight crate.
 //!
 //! This is the "cargo-fuzz or equivalent" lane for the SW02 fuzz campaign: the
-//! five `tools/wasm_preflight/fuzz/fuzz_targets/*.rs` entry points are driven
+//! six `tools/wasm_preflight/fuzz/fuzz_targets/*.rs` entry points are driven
 //! by a seeded, in-process mutator so millions of cases run without a nightly
 //! toolchain or sanitizer runtime. Every case checks the same contracts the
 //! libFuzzer targets assert:
 //!
 //! * `run_preflight` never panics and always returns `ALLOW` or `REFUSE`;
-//! * `regex_check`, `schema_check`, `manifest_check` and `arniko_check` never
-//!   panic on arbitrary JSON;
+//! * `regex_check`, `schema_check`, `manifest_check`, `arniko_check` and
+//!   `vla_chunk_check` never panic on arbitrary JSON;
 //! * `run_preflight` returns only `ALLOW` or `REFUSE` (rate-limit buckets are
-//!   intentionally stateful per instance, so repeated calls may differ).
+//!   intentionally stateful per instance, so repeated calls may differ);
+//! * `vla_chunk_check` never escalates and never allows an input outside the
+//!   action-chunk contract (shape, finite values, joint limits, delta bound,
+//!   at most 100 rows), checked against an independent reference predicate.
 //!
 //! Usage:
 //!   cargo run --release -- --cases 5000000 --threads 4 --seed 306 --json-out out.json
@@ -32,17 +35,20 @@ use lokahi_wasm_preflight::checks::arniko_check::arniko_check;
 use lokahi_wasm_preflight::checks::manifest_check::manifest_check;
 use lokahi_wasm_preflight::checks::regex_check::regex_check;
 use lokahi_wasm_preflight::checks::schema_check::schema_check;
+use lokahi_wasm_preflight::checks::vla_check::vla_chunk_check;
+use lokahi_wasm_preflight::checks::CheckResult;
 use lokahi_wasm_preflight::{run_preflight, PreflightInput};
 use serde_json::{json, Value};
 
-const TARGETS: [&str; 5] = [
+const TARGETS: [&str; 6] = [
     "preflight_abi",
     "regex_check",
     "schema_check",
     "manifest_check",
     "arniko_check",
+    "vla_check",
 ];
-const WEIGHTS: [usize; 5] = [40, 15, 15, 15, 15];
+const WEIGHTS: [usize; 6] = [36, 13, 13, 13, 13, 12];
 
 struct Rng(u64);
 
@@ -105,6 +111,14 @@ fn edge_values() -> Vec<Value> {
         json!({"__proto__": {"x": 1}}),
         json!({"severity": "critical", "scanner": "garak", "rule_id": "prompt-injection", "description": "x"}),
         json!({"severity": "high", "scanner": "semgrep", "rule_id": "secret", "description": "x"}),
+        json!([0.0, 0.0]),
+        json!([[0.1, 0.0], [0.2, 0.1]]),
+        json!([[-1.0, 1.0], [-1.0, 1.0]]),
+        json!([[-1.0, 1.0], [1.0, -1.0]]),
+        json!(0.5),
+        json!(-0.5),
+        json!(1e-9),
+        json!(1e300),
     ]
 }
 
@@ -115,6 +129,7 @@ fn edge_keys() -> Vec<&'static str> {
         "jurisdiction", "exceptions", "steward", "node", "physical_envelope",
         "sequence", "consent_threshold", "rate_limit", "regex_blocklist", "value",
         "name", "manifest", "severity", "scanner", "rule_id", "description",
+        "state", "chunk", "joint_limits", "max_delta_rad",
         "__proto__", "constructor",
     ]
 }
@@ -274,7 +289,7 @@ fn gen_json(rng: &mut Rng, seed: &Value) -> Value {
     })
 }
 
-fn seeds() -> (Value, Value, Value, Value, Value) {
+fn seeds() -> (Value, Value, Value, Value, Value, Value) {
     let input = json!({
         "tool": "read_meter",
         "arguments": {"meter_id": "M-1", "usage_liters": 10},
@@ -300,7 +315,113 @@ fn seeds() -> (Value, Value, Value, Value, Value) {
         {"severity": "low", "scanner": "semgrep", "rule_id": "x", "description": "ok"},
         {"severity": "critical", "scanner": "garak", "rule_id": "prompt-injection", "description": "bad"}
     ]);
-    (input, manifest, schema, findings, json!({"value": "hello"}))
+    let vla = json!({
+        "state": [0.0, 0.0, 0.0],
+        "chunk": [[0.1, 0.0, 0.0], [0.2, 0.1, 0.0], [0.25, 0.2, 0.05]],
+        "joint_limits": [[-1.0, 1.0], [-1.0, 1.0], [-1.0, 1.0]],
+        "max_delta_rad": 0.5
+    });
+    (input, manifest, schema, findings, json!({"value": "hello"}), vla)
+}
+
+fn vla_vector(value: Option<&Value>) -> Option<Vec<f64>> {
+    let items = value?.as_array()?;
+    if items.is_empty() {
+        return None;
+    }
+    let mut out = Vec::with_capacity(items.len());
+    for item in items {
+        let number = item.as_f64()?;
+        if !number.is_finite() {
+            return None;
+        }
+        out.push(number);
+    }
+    Some(out)
+}
+
+/// Independent reference for the documented action-chunk contract: an ALLOW
+/// from `vla_chunk_check` is only valid when this returns true.
+fn vla_reference_allows(value: &Value) -> bool {
+    let Some(object) = value.as_object() else {
+        return false;
+    };
+    let Some(state) = vla_vector(object.get("state")) else {
+        return false;
+    };
+    let Some(limit_items) = object.get("joint_limits").and_then(|v| v.as_array()) else {
+        return false;
+    };
+    if limit_items.is_empty() {
+        return false;
+    }
+    let mut bounds = Vec::with_capacity(limit_items.len());
+    for pair in limit_items {
+        let Some(pair) = pair.as_array() else {
+            return false;
+        };
+        if pair.len() != 2 {
+            return false;
+        }
+        let (Some(low), Some(high)) = (pair[0].as_f64(), pair[1].as_f64()) else {
+            return false;
+        };
+        if !low.is_finite() || !high.is_finite() || !(low < high) {
+            return false;
+        }
+        bounds.push((low, high));
+    }
+    if state.len() != bounds.len() {
+        return false;
+    }
+    for (index, number) in state.iter().enumerate() {
+        if *number < bounds[index].0 || *number > bounds[index].1 {
+            return false;
+        }
+    }
+    let Some(rows) = object.get("chunk").and_then(|v| v.as_array()) else {
+        return false;
+    };
+    if rows.is_empty() || rows.len() > 100 {
+        return false;
+    }
+    let max_delta = match object.get("max_delta_rad") {
+        None | Some(Value::Null) => None,
+        Some(value) => match value.as_f64() {
+            Some(delta) if delta.is_finite() && delta > 0.0 => Some(delta),
+            _ => return false,
+        },
+    };
+    let mut previous = state;
+    for row in rows {
+        let Some(values) = row.as_array() else {
+            return false;
+        };
+        if values.len() != bounds.len() {
+            return false;
+        }
+        for (joint, item) in values.iter().enumerate() {
+            let Some(number) = item.as_f64() else {
+                return false;
+            };
+            if !number.is_finite() {
+                return false;
+            }
+            if number < bounds[joint].0 || number > bounds[joint].1 {
+                return false;
+            }
+            if let Some(delta) = max_delta {
+                if (number - previous[joint]).abs() > delta {
+                    return false;
+                }
+            }
+        }
+        previous = values
+            .iter()
+            .map(|item| item.as_f64().unwrap_or(f64::NAN))
+            .collect();
+    }
+    true
 }
 
 struct Finding {
@@ -312,14 +433,14 @@ struct Finding {
 struct WorkerResult {
     worker: usize,
     cases: u64,
-    counts: [u64; 5],
+    counts: [u64; 6],
     findings: Vec<Finding>,
     elapsed_seconds: f64,
 }
 
 fn run_worker(worker: usize, cases: u64, seed: u64, max_findings: usize) -> WorkerResult {
     let mut rng = Rng::new(seed ^ (worker as u64).wrapping_mul(0x9E3779B97F4A7C15));
-    let (input_seed, manifest_seed, schema_seed, findings_seed, regex_seed) = seeds();
+    let (input_seed, manifest_seed, schema_seed, findings_seed, regex_seed, vla_seed) = seeds();
     let mut schedule: Vec<usize> = Vec::new();
     for (index, weight) in WEIGHTS.iter().enumerate() {
         for _ in 0..*weight {
@@ -331,8 +452,15 @@ fn run_worker(worker: usize, cases: u64, seed: u64, max_findings: usize) -> Work
         let j = rng.below(i + 1);
         schedule.swap(i, j);
     }
-    let mut counts = [0u64; 5];
+    let mut counts = [0u64; 6];
     let mut findings: Vec<Finding> = Vec::new();
+    if !vla_reference_allows(&vla_seed) {
+        findings.push(Finding {
+            target: "vla_check",
+            case: 0,
+            detail: "reference predicate rejects the valid vla seed".to_string(),
+        });
+    }
     let started = Instant::now();
     for case in 0..cases {
         let target = schedule[(case as usize) % schedule.len()];
@@ -376,9 +504,26 @@ fn run_worker(worker: usize, cases: u64, seed: u64, max_findings: usize) -> Work
                 let _ = manifest_check(&manifest);
                 Ok(())
             }
-            _ => {
+            4 => {
                 let findings_value = gen_json(&mut rng, &findings_seed);
                 let _ = arniko_check(&findings_value);
+                Ok(())
+            }
+            _ => {
+                let doc = gen_json(&mut rng, &vla_seed);
+                match vla_chunk_check(&doc) {
+                    CheckResult::Allow => {
+                        if !vla_reference_allows(&doc) {
+                            return Err(
+                                "vla_chunk_check allowed an input outside the contract".to_string()
+                            );
+                        }
+                    }
+                    CheckResult::Refuse(_) => {}
+                    CheckResult::Escalate(reason) => {
+                        return Err(format!("vla_chunk_check escalated: {}", reason));
+                    }
+                }
                 Ok(())
             }
         }));
@@ -478,7 +623,7 @@ fn main() {
     let elapsed = started.elapsed().as_secs_f64();
     let mut results = results.lock().unwrap();
     results.sort_by_key(|r| r.worker);
-    let mut counts = [0u64; 5];
+    let mut counts = [0u64; 6];
     let mut total_cases = 0u64;
     let mut findings: Vec<(String, u64, String)> = Vec::new();
     for result in results.iter() {
