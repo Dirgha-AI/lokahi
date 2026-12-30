@@ -212,9 +212,6 @@ def test_release_workflow_gates_upload_on_strict_signed_provenance():
     assert "path: publish-input/" in publish_block
     assert "packages-dir: package-dist/" in publish_block
     assert "name: dist\n" not in publish_block
-    verify = text.index("  verify-provenance:")
-    publish = text.index("  publish:")
-    release_assets = text.index("  release-assets:")
     assert verify < publish < release_assets
 
 

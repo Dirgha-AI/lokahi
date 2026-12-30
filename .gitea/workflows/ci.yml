@@ -54,7 +54,7 @@ jobs:
           set -euo pipefail
           want="${{ matrix.python-version }}"
           found=""
-          for cand in "python${want}" "python$(printf '%s' "$want" | tr -d '.')"; do
+          for cand in "/usr/local/bin/python${want}" "/usr/bin/python${want}" "python${want}" "python$(printf '%s' "$want" | tr -d '.')"; do
             if command -v "$cand" >/dev/null 2>&1; then
               got="$("$cand" -c 'import sys; print("%d.%d" % sys.version_info[:2])')"
               if [ "$got" = "$want" ]; then
@@ -171,7 +171,7 @@ jobs:
           set -euo pipefail
           want="${{ matrix.python-version }}"
           found=""
-          for cand in "python${want}" "python$(printf '%s' "$want" | tr -d '.')"; do
+          for cand in "/usr/local/bin/python${want}" "/usr/bin/python${want}" "python${want}" "python$(printf '%s' "$want" | tr -d '.')"; do
             if command -v "$cand" >/dev/null 2>&1; then
               got="$("$cand" -c 'import sys; print("%d.%d" % sys.version_info[:2])')"
               if [ "$got" = "$want" ]; then
@@ -237,7 +237,7 @@ jobs:
         run: |
           set -euo pipefail
           found=""
-          for cand in python3.12 python312; do
+          for cand in /usr/local/bin/python3.12 /usr/bin/python3.12 python3.12 python312; do
             if command -v "$cand" >/dev/null 2>&1; then
               got="$("$cand" -c 'import sys; print("%d.%d" % sys.version_info[:2])')"
               if [ "$got" = "3.12" ]; then
@@ -338,7 +338,7 @@ jobs:
         run: |
           set -euo pipefail
           found=""
-          for cand in python3.12 python312; do
+          for cand in /usr/local/bin/python3.12 /usr/bin/python3.12 python3.12 python312; do
             if command -v "$cand" >/dev/null 2>&1; then
               got="$("$cand" -c 'import sys; print("%d.%d" % sys.version_info[:2])')"
               if [ "$got" = "3.12" ]; then
