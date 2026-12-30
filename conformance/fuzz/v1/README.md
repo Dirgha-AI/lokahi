@@ -49,11 +49,11 @@ chunk outside the documented bounds. The `vla_wasm` target reports
 
 ## Rust/WASM campaign — `wasm_fuzzer/`
 
-Drives the five `tools/wasm_preflight/fuzz/fuzz_targets/*.rs` entry points
+Drives the six `tools/wasm_preflight/fuzz/fuzz_targets/*.rs` entry points
 (`preflight_abi`, `regex_check`, `schema_check`, `manifest_check`,
-`arniko_check`) with a seeded in-process mutator, so millions of cases run
-without a nightly toolchain or sanitizer runtime. It is the cargo-fuzz
-equivalent for this crate.
+`arniko_check`, `vla_check`) with a seeded in-process mutator, so millions of
+cases run without a nightly toolchain or sanitizer runtime. It is the
+cargo-fuzz equivalent for this crate.
 
 ```bash
 cd conformance/fuzz/v1/wasm_fuzzer
@@ -65,3 +65,10 @@ threads in 21.6 s (231,636 cases/s) with **0 findings** after the fixes. The fir
 found a real panic in `manifest_check` (non-ASCII `expires` string sliced by
 byte index); the fix and its Rust regression test are in
 `tools/wasm_preflight/src/checks/manifest_check.rs`.
+
+The `vla_check` target added for SANC-528 drives `vla_chunk_check` on mutated
+action chunks and holds every ALLOW to an independent reference predicate
+(shape, finite values, joint limits, delta bound, at most 100 rows); an
+escalation, an ALLOW outside the contract, or a reference that rejects the
+valid seed is a finding. The matching cargo-fuzz bin is
+`tools/wasm_preflight/fuzz/fuzz_targets/vla_check.rs`.

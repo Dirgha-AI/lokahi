@@ -327,6 +327,119 @@ def test_residual_refuse_rule_also_errors_closed():
     assert not plan.matches({"id": "Meter::M-1"})
 
 
+EXTENDED_CONDITION_CASES = [
+    ("startswith", "context.path", "/api/"),
+    ("endswith", "context.path", ".json"),
+    ("str_contains", "context.path", "public"),
+    ("matches", "context.path", "^/api/"),
+    ("count_eq", "input.tags", 1),
+    ("count_ne", "input.tags", 1),
+    ("count_lt", "input.tags", 1),
+    ("count_le", "input.tags", 1),
+    ("count_gt", "input.tags", 1),
+    ("count_ge", "input.tags", 1),
+]
+
+
+@pytest.mark.parametrize("operator,operand,value", EXTENDED_CONDITION_CASES,
+                         ids=[c[0] for c in EXTENDED_CONDITION_CASES])
+@pytest.mark.parametrize("negated", [False, True], ids=["positive", "negated"])
+def test_extended_operators_on_resource_residual_requires_evaluation(
+        operator, operand, value, negated):
+    ir = ir_of(rule("a1", "ALLOW", [
+        cond(operand, operator, value, negated=negated)], action=READ))
+    plan = plan_resources(ir, ALICE, "Meter", "Action::read_meter")
+    assert plan.kind == KIND_REQUIRES_EVALUATION, plan.to_json()
+    assert plan.reason == "unsupported_operator"
+    assert operator in plan.detail
+    assert plan.residual["op"] == "requires_evaluation"
+    for candidate in itertools.islice(candidate_corpus(), 25):
+        assert not plan.matches(candidate)
+    with pytest.raises(PlannerError):
+        plan.to_sql_where()
+
+
+STRING_EXTENDED_OPS = ("startswith", "endswith", "str_contains", "matches")
+COUNT_EXTENDED_OPS = (
+    "count_eq", "count_ne", "count_lt", "count_le", "count_gt", "count_ge",
+)
+REGEX_LITERALS = ("^/api/", r"\.json$", "public", "[ab]+", "/(?:a|b)/", "")
+
+
+def test_string_extended_operator_folded_plan_equivalent_property():
+    actuals = ("", "a", "/api/x.json", "/api/public.json",
+               "/admin/secret.txt", "b", "/api/", "xabba")
+    literals = ("", "/api/", "a", ".json", "public", "b", "x")
+    for operator in STRING_EXTENDED_OPS:
+        expected_values = REGEX_LITERALS if operator == "matches" else literals
+        for actual, expected, negated in itertools.product(
+                actuals, expected_values, (False, True)):
+            ir = ir_of(rule("a1", "ALLOW", [
+                cond("context.path", operator, expected,
+                     negated=negated)], action=READ))
+            candidate = {"id": "Meter::M-1", "type": "Meter", "path": actual}
+            plan = plan_resources(ir, ALICE, "Meter", "Action::read_meter",
+                                  context={"path": actual})
+            verdict = bridge_evaluate(ir, candidate, ALICE, "Action::read_meter")
+            assert plan.kind in (KIND_ALLOW_ALL, KIND_DENY_ALL), plan.to_json()
+            assert plan.matches(candidate) == (verdict == "ALLOW"), (
+                operator, actual, expected, negated, verdict, plan.to_json())
+
+
+def test_count_extended_operator_folded_plan_equivalent_property():
+    items_values = (
+        [], ["a"], ["a", "b"], ["a", "b", "c", "d"],
+        "", "abc", "abcde", {"a": 1}, {"a": 1, "b": 2},
+    )
+    for operator, items, expected, negated in itertools.product(
+            COUNT_EXTENDED_OPS, items_values, range(6), (False, True)):
+        ir = ir_of(rule("a1", "ALLOW", [
+            cond("context.items", operator, expected,
+                 negated=negated)], action=READ))
+        candidate = {"id": "Meter::M-1", "type": "Meter", "items": items}
+        plan = plan_resources(ir, ALICE, "Meter", "Action::read_meter",
+                              context={"items": items})
+        verdict = bridge_evaluate(ir, candidate, ALICE, "Action::read_meter")
+        assert plan.kind in (KIND_ALLOW_ALL, KIND_DENY_ALL), plan.to_json()
+        assert plan.matches(candidate) == (verdict == "ALLOW"), (
+            operator, items, expected, negated, verdict, plan.to_json())
+
+
+def test_extended_operators_resource_residual_never_overmatches_property():
+    actuals = ("", "a", "/api/x.json", "/api/public.json", "/admin/secret.txt")
+    literals = ("", "/api/", "a", ".json", "public", "b")
+    for operator, literal, negated in itertools.product(
+            STRING_EXTENDED_OPS[:-1], literals, (False, True)):
+        ir = ir_of(rule("a1", "ALLOW", [
+            cond("context.path", operator, literal, negated=negated)],
+            action=READ))
+        plan = plan_resources(ir, ALICE, "Meter", "Action::read_meter")
+        for actual in actuals:
+            assert plan.kind == KIND_REQUIRES_EVALUATION, plan.to_json()
+            assert not plan.matches(
+                {"id": "Meter::M-1", "type": "Meter", "path": actual})
+    for operator, literal, negated in itertools.product(
+            ("matches",), REGEX_LITERALS, (False, True)):
+        ir = ir_of(rule("a1", "ALLOW", [
+            cond("context.path", operator, literal, negated=negated)],
+            action=READ))
+        plan = plan_resources(ir, ALICE, "Meter", "Action::read_meter")
+        for actual in actuals:
+            assert plan.kind == KIND_REQUIRES_EVALUATION, plan.to_json()
+            assert not plan.matches(
+                {"id": "Meter::M-1", "type": "Meter", "path": actual})
+    items_values = ([], ["a"], ["a", "b"], "", "abc", {"a": 1})
+    for operator, items, expected, negated in itertools.product(
+            COUNT_EXTENDED_OPS, items_values, range(4), (False, True)):
+        ir = ir_of(rule("a1", "ALLOW", [
+            cond("input.items", operator, expected, negated=negated)],
+            action=READ))
+        plan = plan_resources(ir, ALICE, "Meter", "Action::read_meter")
+        assert plan.kind == KIND_REQUIRES_EVALUATION, plan.to_json()
+        assert not plan.matches(
+            {"id": "Meter::M-1", "type": "Meter", "items": items})
+
+
 # ----------------------------------------------------------------------
 # SQL rendering: parameterised, injection-safe, executable
 # ----------------------------------------------------------------------

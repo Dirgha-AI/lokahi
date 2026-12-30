@@ -81,10 +81,13 @@ Conservatism (errors closed)
 ----------------------------
 Anything outside the subset the planner can represent *exactly* --
 malformed IR (the shapes ``evaluate_ir`` poisons to INDETERMINATE),
-unknown scope operators, unmappable operands (``principal.role`` with a
-string principal, ``data.*``, ...), non-scalar/SQL-unfriendly literal
-values (dicts, list equality, ``None`` in ordering/in/contains), or
-attribute paths that are not plain dotted identifiers -- yields
+unknown scope operators, extended IR operators the filter AST cannot
+represent (``startswith``/``endswith``/``str_contains``/``matches`` and
+``count_*`` on a per-resource attribute), unmappable operands
+(``principal.role`` with a string principal, ``data.*``, ...),
+non-scalar/SQL-unfriendly literal values (dicts, list equality, ``None``
+in ordering/in/contains), or attribute paths that are not plain dotted
+identifiers -- yields
 ``kind == "requires_evaluation"`` with a residual marker filter
 ``{"op": "requires_evaluation", ...}``. A residual plan matches *nothing*
 (``matches`` is always false) and ``to_sql_where`` raises
@@ -127,6 +130,7 @@ from lokahi_policy_frontends import (
     ALLOW,
     REFUSE,
     _CONDITION_OPS,
+    _EXTENDED_CONDITION_OPS,
     _condition_matches,
     _scope_matches,
 )
@@ -858,6 +862,15 @@ def plan_resources(policy_ir: Any, principal: Any = None,
                     f"rule {rule.get('id')!r} condition operand "
                     f"{condition['operand']!r} is neither known at plan "
                     "time nor a resource attribute",
+                    resource_type,
+                )
+            if condition.get("operator") in _EXTENDED_CONDITION_OPS:
+                return _residual(
+                    "unsupported_operator",
+                    f"rule {rule.get('id')!r} condition on "
+                    f"{condition['operand']!r} uses operator "
+                    f"{condition.get('operator')!r}, which the planner "
+                    "cannot represent exactly",
                     resource_type,
                 )
             node = _condition_to_filter(condition, path)
