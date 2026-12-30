@@ -80,6 +80,19 @@ class TestAttestation(unittest.TestCase):
             dj.verify_attestation(doc, self.verifier, now=500.0)
         self.assertEqual(ctx.exception.code, "attestation_not_yet_valid")
 
+    def test_non_finite_timestamps_are_refused(self):
+        with self.assertRaises(dj.DisjointnessError):
+            dj.sign_attestation(
+                "op-1", _claims("acme-llc", "hsm-a", "cloud-a"), self.signer,
+                issued_at=float("nan"),
+            )
+        doc = dj.sign_attestation(
+            "op-1", _claims("acme-llc", "hsm-a", "cloud-a"), self.signer, issued_at=1000.0,
+        )
+        doc["expires_at"] = float("inf")
+        with self.assertRaises(dj.DisjointnessError):
+            dj.verify_attestation(doc, self.verifier, now=1500.0)
+
     def test_missing_dimension_and_unsigned_documents_are_refused(self):
         bad = _claims("acme-llc", "hsm-a", "cloud-a")
         del bad["key_custody"]
@@ -219,6 +232,14 @@ class TestQuorumGraph(unittest.TestCase):
             dimensions=iter(dj.REQUIRED_DIMENSIONS),
         )
         self.assertFalse(result["sufficient"])
+        with self.assertRaises(dj.DisjointnessError):
+            dj.check_attested_quorum(docs, self.verifiers, 2, now=1500.0, dimensions=())
+        with self.assertRaises(dj.DisjointnessError):
+            dj.check_attested_quorum(docs, self.verifiers, 2, now=1500.0, dimensions=["bogus"])
+        partial = dj.check_attested_quorum(
+            docs, self.verifiers, 2, now=1500.0, dimensions=("legal_entity",),
+        )
+        self.assertTrue(partial["sufficient"])
 
     def test_invalid_quorum_is_refused(self):
         for bad in (0, -1, True, "3", None):

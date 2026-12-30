@@ -17,6 +17,7 @@ Standard library only; Ed25519 is the existing optional ``signatures`` extra.
 from __future__ import annotations
 
 import hashlib
+import math
 import time
 from typing import Any, Iterable, Mapping, Optional
 
@@ -120,10 +121,12 @@ def sign_attestation(
     operator = _validate_operator(operator)
     clean_claims = _validate_claims(claims)
     issued = time.time() if issued_at is None else float(issued_at)
+    if not math.isfinite(issued):
+        raise DisjointnessError("issued_at must be finite", "validity_invalid")
     if expires_at is not None:
         expires = float(expires_at)
-        if expires <= issued:
-            raise DisjointnessError("expires_at must be after issued_at", "validity_invalid")
+        if not math.isfinite(expires) or expires <= issued:
+            raise DisjointnessError("expires_at must be finite and after issued_at", "validity_invalid")
     else:
         expires = None
     body = _unsigned_body(operator, clean_claims, issued, expires)
@@ -149,12 +152,14 @@ def verify_attestation(document: Mapping[str, Any], verifier: Any, *,
     claims = _validate_claims(document.get("claims"))
     issued_raw = document.get("issued_at")
     expires_raw = document.get("expires_at")
-    if not isinstance(issued_raw, (int, float)) or isinstance(issued_raw, bool):
-        raise DisjointnessError("issued_at must be a number", "attestation_invalid")
+    if (not isinstance(issued_raw, (int, float)) or isinstance(issued_raw, bool)
+            or not math.isfinite(float(issued_raw))):
+        raise DisjointnessError("issued_at must be a finite number", "attestation_invalid")
     if expires_raw is not None and (
         not isinstance(expires_raw, (int, float)) or isinstance(expires_raw, bool)
+        or not math.isfinite(float(expires_raw))
     ):
-        raise DisjointnessError("expires_at must be a number or null", "attestation_invalid")
+        raise DisjointnessError("expires_at must be a finite number or null", "attestation_invalid")
     issued = float(issued_raw)
     expires = None if expires_raw is None else float(expires_raw)
     if expires is not None and expires <= issued:
@@ -179,7 +184,7 @@ def verify_attestation(document: Mapping[str, Any], verifier: Any, *,
         "claims": claims,
         "issued_at": issued,
         "expires_at": expires,
-        "sha256": "sha256:" + hashlib.sha256(_signing_bytes(document)).hexdigest()[:16],
+        "sha256": "sha256:" + hashlib.sha256(_signing_bytes(body)).hexdigest()[:16],
     }
 
 
@@ -215,9 +220,15 @@ def operator_graph(attestations: Iterable[Mapping[str, Any]],
     (verified records), ``refusals`` (operator -> code), ``duplicates``
     (operator ids seen more than once) and ``shared`` edges:
     ``[{"a", "b", "dimension", "value"}]`` for every shared dimension value.
-    A duplicated operator id is excluded from ``operators`` entirely.
+    A duplicated operator id is excluded from ``operators`` entirely. An
+    operator id that appears with any refused attestation (for example an
+    invalid one) plus a valid one is treated as a duplicate and fails closed
+    for the quorum; availability of a quorum therefore assumes callers submit
+    one attestation per operator id.
     """
     dims = tuple(dimensions)
+    if not dims:
+        raise DisjointnessError("dimensions must not be empty", "dimension_invalid")
     for dim in dims:
         if dim not in REQUIRED_DIMENSIONS:
             raise DisjointnessError(f"unknown dimension {dim!r}", "dimension_invalid")
@@ -273,11 +284,14 @@ def check_attested_quorum(
 ) -> dict[str, Any]:
     """Return whether at least ``quorum`` pairwise-disjoint attested operators exist.
 
-    Greedy selection over verified operators in sorted id order; an operator
-    is added only when it shares no value with already-selected operators in
-    any required dimension. The result is ``{"sufficient": bool, "quorum":
+    Exact backtracking search over verified operators (worst case exponential
+    when no quorum exists), so a disjoint quorum is found even when a greedy
+    choice would miss it. ``dimensions`` must be a non-empty subset of
+    ``REQUIRED_DIMENSIONS``; a subset checks only those dimensions and the
+    default checks all three. The result is ``{"sufficient": bool, "quorum":
     quorum, "operators": [...], "graph": {...}}``; callers refuse consent
     with ``insufficient_attested_disjointness`` when ``sufficient`` is false.
+    A duplicated operator id fails closed for the whole quorum.
     """
     if not isinstance(quorum, int) or isinstance(quorum, bool) or quorum < 1:
         raise DisjointnessError("quorum must be a positive integer", "quorum_invalid")
