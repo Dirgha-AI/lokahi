@@ -3,6 +3,7 @@
 ## [Unreleased]
 
 ### Fixed
+- **Rollout receipt verifier fails closed on malformed documents (SANC-528).** `verify_receipt` and `lokahi-vla-verify` no longer raise on a malformed receipt: non-mapping entries, non-numeric or non-finite latencies, non-string signature values, non-canonicalisable entries and deeply nested JSON all return a failed verification report (exit 1) or unreadable input (exit 2), never a traceback. The summary recomputation validates each entry's latency fields and verdict type before computing percentiles, and a top-level guard turns any unexpected verifier fault into an unverifiable report. Pinned in `tests/test_vla_receipt_fail_closed.py`; docs: `docs/LOKAHI_VLA.md`.
 - **Auto-merge rail post-merge fixes (SANC-425).** `auto-merge.yml` now dispatches `ci-heavy.yml` on `main` after an auto-merged pull request lands, because a merge made with the workflow token does not trigger `push` workflows. `ci-heavy.yml`'s `open-regression-issue` job now fires on cancelled jobs and on dispatch and schedule runs on `main`, not only `push`. `setup-auto-merge.sh` no longer touches branch protection and points to `scripts/setup-branch-protection.sh` in `Dirgha-AI/.github`.
 
 ### Added
