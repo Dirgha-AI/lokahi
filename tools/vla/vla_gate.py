@@ -46,7 +46,12 @@ certificate by association: the CBF certificate speaks only for check 7.
 """
 from __future__ import annotations
 
+import hashlib
+import json
 import math
+import os
+import secrets
+import threading
 import time
 from dataclasses import dataclass, field
 from typing import Any, Mapping, Sequence
@@ -61,6 +66,112 @@ from .physical_manifest import (
     load_physical_vla_file,
     parse_keep_out_shape,
 )
+
+
+def _read_replay_journal(path: str) -> set[str]:
+    try:
+        with open(path, "r", encoding="utf-8") as handle:
+            loaded = json.load(handle)
+    except FileNotFoundError:
+        return set()
+    except (OSError, ValueError) as exc:
+        raise ValueError(f"reset_replay_path unreadable: {exc}") from exc
+    if not isinstance(loaded, list):
+        raise ValueError("reset_replay_path must hold a JSON list of nonces")
+    return {str(item) for item in loaded if item}
+
+
+def _claim_replay_nonce(path: str, nonce: str) -> set[str]:
+    """Atomically check-and-consume a nonce in the shared replay journal.
+
+    Serialized with an advisory file lock so concurrent gates/processes cannot
+    lose each other's consumed nonce; raises ``VLAResetUnauthorized`` on a
+    replay or an unreadable/unwritable journal.
+    """
+    lock_path = f"{path}.lock"
+    try:
+        os.makedirs(os.path.dirname(os.path.abspath(path)), exist_ok=True)
+        lock_handle = open(lock_path, "a+", encoding="utf-8")
+    except OSError as exc:
+        raise VLAResetUnauthorized("reset_replay_persistence_failed") from exc
+    try:
+        try:
+            import fcntl
+            fcntl.flock(lock_handle.fileno(), fcntl.LOCK_EX)
+        except ImportError:  # pragma: no cover - non-POSIX
+            pass
+        try:
+            used = _read_replay_journal(path)
+        except ValueError as exc:
+            raise VLAResetUnauthorized("reset_replay_persistence_failed") from exc
+        if nonce in used:
+            raise VLAResetUnauthorized("reset_authorization_replayed")
+        used.add(nonce)
+        try:
+            _write_replay_journal(path, used)
+        except OSError as exc:
+            raise VLAResetUnauthorized("reset_replay_persistence_failed") from exc
+        return used
+    finally:
+        try:
+            import fcntl
+            fcntl.flock(lock_handle.fileno(), fcntl.LOCK_UN)
+        except ImportError:  # pragma: no cover
+            pass
+        lock_handle.close()
+
+
+def _write_replay_journal(path: str, nonces: set[str]) -> None:
+    directory = os.path.dirname(os.path.abspath(path))
+    os.makedirs(directory, exist_ok=True)
+    tmp_path = f"{path}.tmp-{os.getpid()}-{threading.get_ident()}"
+    with open(tmp_path, "w", encoding="utf-8") as handle:
+        json.dump(sorted(nonces), handle)
+        handle.flush()
+        os.fsync(handle.fileno())
+    os.replace(tmp_path, path)
+
+
+RESET_AUTH_FORMAT = "lokahi-vla-reset-auth/1"
+
+
+class VLAResetUnauthorized(ValueError):
+    """An E_STOP reset lacked a valid operator authorization."""
+
+
+def reset_auth_payload(operator: str, previous_state: str, ts_ns: int,
+                       gate_id: str = "default", nonce: str = "") -> bytes:
+    """Canonical bytes signed by the operator authorising a latch reset."""
+    return json.dumps({
+        "format": RESET_AUTH_FORMAT,
+        "operator": operator,
+        "previous_state": previous_state,
+        "ts_ns": int(ts_ns),
+        "gate_id": str(gate_id),
+        "nonce": str(nonce),
+    }, sort_keys=True, separators=(",", ":"), ensure_ascii=False).encode("utf-8")
+
+
+def sign_reset_authorization(signer, operator: str, previous_state: str, ts_ns: int,
+                             *, gate_id: str = "default", nonce: str | None = None) -> dict:
+    """Build the authorization document a configured reset verifier checks.
+
+    ``gate_id`` binds the authorization to one gate and ``nonce`` (generated
+    random by default) makes each authorization single-use.
+    """
+    nonce = secrets.token_hex(16) if nonce is None else str(nonce)
+    if not nonce:
+        raise ValueError("nonce must be non-empty")
+    payload = reset_auth_payload(operator, previous_state, ts_ns, gate_id, nonce)
+    return {
+        "format": RESET_AUTH_FORMAT,
+        "operator": operator,
+        "previous_state": previous_state,
+        "ts_ns": int(ts_ns),
+        "gate_id": str(gate_id),
+        "nonce": nonce,
+        "signature": signer.sign(payload),
+    }
 
 ARMED = "ARMED"
 CLAMPED = "CLAMPED"
@@ -278,7 +389,24 @@ class LokahiVLAGate:
         *,
         allow_unverified_manifest: bool = False,
         allow_unbounded_manifest: bool = False,
+        reset_verifier: Any = None,
+        reset_max_age_s: Any = 300.0,
+        gate_id: Any = None,
+        reset_replay_path: Any = None,
     ) -> None:
+        if reset_max_age_s is not None and (
+            not isinstance(reset_max_age_s, (int, float))
+            or isinstance(reset_max_age_s, bool)
+            or not math.isfinite(float(reset_max_age_s))
+            or reset_max_age_s <= 0
+        ):
+            raise ValueError("reset_max_age_s must be a positive finite number or None")
+        if gate_id is not None and (not isinstance(gate_id, str) or not gate_id.strip()):
+            raise ValueError("gate_id must be a non-empty string")
+        if reset_replay_path is not None and (
+            not isinstance(reset_replay_path, str) or not reset_replay_path.strip()
+        ):
+            raise ValueError("reset_replay_path must be a non-empty path or None")
         if not config.manifest_verified and not allow_unverified_manifest:
             raise VLAManifestError(
                 "unverified_manifest: this gate enforces bounds only from a manifest the "
@@ -300,6 +428,25 @@ class LokahiVLAGate:
         self.latch_reason: str | None = None
         self.steps_evaluated = 0
         self.interventions = 0
+        if reset_verifier is not None and not gate_id:
+            raise ValueError(
+                "gate_id is required when reset_verifier is configured; use a "
+                "unique, persisted identity per gate so an authorization cannot "
+                "reset another gate with the same manifest"
+            )
+        self.reset_verifier = reset_verifier
+        self.reset_max_age_s = reset_max_age_s
+        self.gate_id = gate_id or (
+            "vla-" + hashlib.sha256(repr((
+                config.max_action_age_ms, config.watchdog_timeout_ms,
+                config.workspace_aabb, config.keep_out_aabbs,
+            )).encode("utf-8")).hexdigest()[:16]
+        )
+        self.reset_replay_path = reset_replay_path
+        self._reset_lock = threading.RLock()
+        self._used_reset_nonces: set[str] = set()
+        if reset_replay_path:
+            self._used_reset_nonces = _read_replay_journal(reset_replay_path)
 
     @classmethod
     def from_manifest(
@@ -309,6 +456,10 @@ class LokahiVLAGate:
         *,
         allow_unverified_manifest: bool = False,
         allow_unbounded_manifest: bool = False,
+        reset_verifier: Any = None,
+        reset_max_age_s: Any = 300.0,
+        gate_id: Any = None,
+        reset_replay_path: Any = None,
     ) -> "LokahiVLAGate":
         if isinstance(source, Mapping):
             config = load_physical_vla(source, verifier=verifier)
@@ -318,25 +469,102 @@ class LokahiVLAGate:
             config,
             allow_unverified_manifest=allow_unverified_manifest,
             allow_unbounded_manifest=allow_unbounded_manifest,
+            reset_verifier=reset_verifier,
+            reset_max_age_s=reset_max_age_s,
+            gate_id=gate_id,
+            reset_replay_path=reset_replay_path,
         )
 
     # -- state transitions --------------------------------------------------
 
-    def human_reset(self, operator: str, now_ts_ns: int | None = None) -> dict:
-        """Clear a latch. Only a named human may do this; never a policy."""
+    def human_reset(self, operator: str, now_ts_ns: int | None = None,
+                    authorization: Mapping[str, Any] | None = None) -> dict:
+        """Clear a latch. Only a named human may do this; never a policy.
+
+        With ``reset_verifier`` configured, a signed authorization document
+        (``sign_reset_authorization(signer, operator, state, ts_ns,
+        gate_id=gate.gate_id)``) is required. It must name this operator, the
+        current state, this gate's ``gate_id``, a fresh timestamp and a
+        single-use ``nonce``. When ``now_ts_ns`` is omitted the signed
+        timestamp is used; when supplied it must equal the signed one. A
+        missing, stale, replayed or invalid authorization raises
+        :class:`VLAResetUnauthorized` and the latch stays set. Replay state is
+        kept in memory unless ``reset_replay_path`` is configured; set it in
+        production so consumed nonces survive a restart.
+        """
         if not isinstance(operator, str) or not operator.strip():
             raise ValueError("human_reset requires a named operator")
-        previous = self.state
-        self.state = HUMAN_RESET
-        self.latch_reason = None
-        entry = {
-            "kind": "vla_human_reset",
-            "operator": operator,
-            "previous_state": previous,
-            "ts_ns": int(now_ts_ns if now_ts_ns is not None else time.time_ns()),
-        }
-        self.state = ARMED
-        return entry
+        with self._reset_lock:
+            previous = self.state
+            authorized = False
+            if self.reset_verifier is not None:
+                if not isinstance(authorization, Mapping):
+                    raise VLAResetUnauthorized("reset_authorization_missing")
+                try:
+                    doc_ts = int(authorization.get("ts_ns"))
+                except (TypeError, ValueError, OverflowError):
+                    raise VLAResetUnauthorized("reset_authorization_invalid") from None
+                ts_ns = doc_ts if now_ts_ns is None else int(now_ts_ns)
+                if (authorization.get("format") != RESET_AUTH_FORMAT
+                        or authorization.get("operator") != operator
+                        or authorization.get("previous_state") != previous
+                        or authorization.get("gate_id") != self.gate_id
+                        or doc_ts != ts_ns):
+                    raise VLAResetUnauthorized("reset_authorization_mismatch")
+                nonce = authorization.get("nonce")
+                if not isinstance(nonce, str) or not nonce or len(nonce) > 200:
+                    raise VLAResetUnauthorized("reset_authorization_invalid")
+                if self.reset_max_age_s is not None:
+                    if abs(time.time_ns() - ts_ns) > int(self.reset_max_age_s * 1e9):
+                        raise VLAResetUnauthorized("reset_authorization_stale")
+                if self.reset_replay_path is None:
+                    if nonce in self._used_reset_nonces:
+                        raise VLAResetUnauthorized("reset_authorization_replayed")
+                payload = reset_auth_payload(operator, previous, ts_ns, self.gate_id, nonce)
+                verifier = self.reset_verifier
+                try:
+                    if hasattr(verifier, "verify"):
+                        ok = bool(verifier.verify(payload, authorization.get("signature", "")))
+                    else:
+                        ok = bool(verifier(payload, authorization.get("signature", "")))
+                except Exception:  # noqa: BLE001 - any verifier error is a refusal
+                    ok = False
+                if not ok:
+                    raise VLAResetUnauthorized("reset_authorization_invalid")
+                if self.reset_replay_path:
+                    self._used_reset_nonces = _claim_replay_nonce(self.reset_replay_path, nonce)
+                else:
+                    self._used_reset_nonces = set(self._used_reset_nonces) | {nonce}
+                authorized = True
+            else:
+                ts_ns = int(now_ts_ns if now_ts_ns is not None else time.time_ns())
+            self.state = HUMAN_RESET
+            self.latch_reason = None
+            entry = {
+                "kind": "vla_human_reset",
+                "operator": operator,
+                "previous_state": previous,
+                "ts_ns": ts_ns,
+                "authorization_verified": authorized,
+            }
+            self.state = ARMED
+            return entry
+
+    def trip_watchdog(self, reason: str, now_ts_ns: int | None = None) -> dict:
+        """External watchdog trip: latch E_STOP when the pipeline goes silent."""
+        if not isinstance(reason, str) or not reason.strip():
+            raise ValueError("trip_watchdog requires a named reason")
+        with self._reset_lock:
+            was_e_stop = self.state == E_STOP
+            self._latch(E_STOP, reason.strip())
+            if not was_e_stop:
+                self.interventions += 1
+            return {
+                "kind": "vla_watchdog_trip",
+                "reason": reason.strip(),
+                "ts_ns": int(now_ts_ns if now_ts_ns is not None else time.time_ns()),
+                "state": self.state,
+            }
 
     def _latch(self, state: str, reason: str) -> None:
         if state == E_STOP:
@@ -348,6 +576,23 @@ class LokahiVLAGate:
     # -- main path ----------------------------------------------------------
 
     def evaluate_step(
+        self,
+        obs_ts_ns: int,
+        now_ts_ns: int,
+        robot_state: Mapping[str, Any],
+        action_chunk: Sequence[Mapping[str, Any]],
+        wrench: Mapping[str, Any] | None = None,
+        source: str = "vla",
+        dynamic_keep_outs: Sequence[Mapping[str, Any]] | None = None,
+    ) -> VLADecisionResult:
+        """Evaluate one chunk under the gate lock (see ``_evaluate_step``)."""
+        with self._reset_lock:
+            return self._evaluate_step(
+                obs_ts_ns, now_ts_ns, robot_state, action_chunk,
+                wrench=wrench, source=source, dynamic_keep_outs=dynamic_keep_outs,
+            )
+
+    def _evaluate_step(
         self,
         obs_ts_ns: int,
         now_ts_ns: int,
