@@ -54,7 +54,7 @@ in this pack), **different** (same capability, different mechanism), **gap**
 | `opa parse` | — | gap | `lokahi policy inspect --json` is close; add `policy parse` emitting the IR JSON (or AST) for a single file |
 | `opa exec` | — | gap | Batch evaluate a corpus (`policy eval --inputs FILE`) — coverage already does this; expose as `exec` |
 | `opa sign` | `lokahi bundle sign` (Ed25519 signed bundles) | different | OPA-compatible JWT `.signatures.json` signing/verification for exported bundles |
-| `opa run` / `opa serve` | Lokahi HTTP gateway (`lokahi --http`), `/v1/data`, `/v1/status`, `/v1/health` | shipped (partial) | TLS/client-cert/basic auth options, `/v1/config` discovery, OPA bundle loading |
+| `opa run` / `opa serve` | Lokahi HTTP gateway (`lokahi --http`), `/v1/data`, `/v1/status`, `/v1/health` | shipped (partial) | native TLS/client-cert/basic auth in `lokahi_http`, `/v1/config` discovery; OPA bundle loading |
 | `opa repl` | — | gap | Optional `lokahi policy repl` over `eval`; low priority |
 | `opa oracle find-definition` | — | gap | Editor tooling; low priority |
 | `opa refactor move` | — | gap | Editor tooling; low priority |
@@ -78,7 +78,7 @@ in this pack), **different** (same capability, different mechanism), **gap**
 | Decision-log console mode | `--console` | shipped | — |
 | Decision-log retries/backoff/size limits | exponential backoff, 32768 bytes / 10000 events defaults | shipped | — |
 | OPA Control Plane | — | gap | Register Lokahi as a bundle/status client of the control plane API; reuse `lokahi_discovery` |
-| Security: TLS, bearer/client-cert/basic authn, authz, locked-down serve | bearer tokens + OAuth verifier; TLS via reverse proxy | different | Native TLS, client-cert and basic auth options in `lokahi_http` |
+| Security: TLS, bearer/client-cert/basic authn, authz, locked-down serve | bearer tokens + OAuth verifier; native TLS, mutual TLS client-cert and Basic auth in `lokahi_http` | different | Native TLS, client-cert and basic auth options in `lokahi_http` (stdout serves HTTP) |
 
 ## Targets and integrations
 
