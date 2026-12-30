@@ -122,3 +122,13 @@ PYTHONPATH=tools python -m witness.verdict.cli check --seed 20261219 --count 100
 The `witness` extra installs `blake3`, `cryptography` and `jsonschema`;
 verification falls back to the stdlib BLAKE3 and Ed25519 implementations when
 the wheels are absent (signing requires `cryptography`).
+
+
+## Offline transparency log (G-24)
+
+`tools/lokahi_transparency.py` provides a local, offline RFC 6962 log: `merkle_root`,
+`inclusion_proof`/`verify_inclusion`, `consistency_proof`/`verify_consistency` (detects a
+split view), and a `TransparencyLog` that appends canonical records, signs a
+`lokahi-transparency-checkpoint/1` tree head with Ed25519, and accepts witness cosignatures
+(`cosign_checkpoint` / `verify_cosignature`). Everything verifies offline against trusted
+public keys; there is no network anchor by default.
