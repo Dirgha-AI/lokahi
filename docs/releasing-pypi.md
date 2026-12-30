@@ -272,9 +272,8 @@ additionally pins the exact source commit and ref as shown in
 
 Notes on the two checks people reach for first:
 
-- `lokahi --version` is **not** a usable check: the `lokahi` entry point
-  (`tools/mcp_stdio_proxy.py:main`) defines no `--version` argument, so
-  argparse exits 2. Use `importlib.metadata.version('lokahi')` as above.
+- `lokahi --version` is supported (it was added in 1.2.0); leave this
+  installed-package check unchanged.
 - Receipt-compat smoke command from M3 (needs the `signatures` extra
   installed above, and a checkout of the 1.3.4 tag for the fixture paths):
 
