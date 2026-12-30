@@ -46,6 +46,7 @@ certificate by association: the CBF certificate speaks only for check 7.
 """
 from __future__ import annotations
 
+import json
 import math
 import time
 from dataclasses import dataclass, field
@@ -61,6 +62,35 @@ from .physical_manifest import (
     load_physical_vla_file,
     parse_keep_out_shape,
 )
+
+
+RESET_AUTH_FORMAT = "lokahi-vla-reset-auth/1"
+
+
+class VLAResetUnauthorized(ValueError):
+    """An E_STOP reset lacked a valid operator authorization."""
+
+
+def reset_auth_payload(operator: str, previous_state: str, ts_ns: int) -> bytes:
+    """Canonical bytes signed by the operator authorising a latch reset."""
+    return json.dumps({
+        "format": RESET_AUTH_FORMAT,
+        "operator": operator,
+        "previous_state": previous_state,
+        "ts_ns": int(ts_ns),
+    }, sort_keys=True, separators=(",", ":"), ensure_ascii=False).encode("utf-8")
+
+
+def sign_reset_authorization(signer, operator: str, previous_state: str, ts_ns: int) -> dict:
+    """Build the authorization document a configured reset verifier checks."""
+    payload = reset_auth_payload(operator, previous_state, ts_ns)
+    return {
+        "format": RESET_AUTH_FORMAT,
+        "operator": operator,
+        "previous_state": previous_state,
+        "ts_ns": int(ts_ns),
+        "signature": signer.sign(payload),
+    }
 
 ARMED = "ARMED"
 CLAMPED = "CLAMPED"
@@ -278,6 +308,7 @@ class LokahiVLAGate:
         *,
         allow_unverified_manifest: bool = False,
         allow_unbounded_manifest: bool = False,
+        reset_verifier: Any = None,
     ) -> None:
         if not config.manifest_verified and not allow_unverified_manifest:
             raise VLAManifestError(
@@ -300,6 +331,7 @@ class LokahiVLAGate:
         self.latch_reason: str | None = None
         self.steps_evaluated = 0
         self.interventions = 0
+        self.reset_verifier = reset_verifier
 
     @classmethod
     def from_manifest(
@@ -309,6 +341,7 @@ class LokahiVLAGate:
         *,
         allow_unverified_manifest: bool = False,
         allow_unbounded_manifest: bool = False,
+        reset_verifier: Any = None,
     ) -> "LokahiVLAGate":
         if isinstance(source, Mapping):
             config = load_physical_vla(source, verifier=verifier)
@@ -318,25 +351,76 @@ class LokahiVLAGate:
             config,
             allow_unverified_manifest=allow_unverified_manifest,
             allow_unbounded_manifest=allow_unbounded_manifest,
+            reset_verifier=reset_verifier,
         )
 
     # -- state transitions --------------------------------------------------
 
-    def human_reset(self, operator: str, now_ts_ns: int | None = None) -> dict:
-        """Clear a latch. Only a named human may do this; never a policy."""
+    def human_reset(self, operator: str, now_ts_ns: int | None = None,
+                    authorization: Mapping[str, Any] | None = None) -> dict:
+        """Clear a latch. Only a named human may do this; never a policy.
+
+        With ``reset_verifier`` configured, a signed authorization document
+        (``sign_reset_authorization``) naming this operator, the current
+        state and timestamp is required; a missing or invalid one raises
+        :class:`VLAResetUnauthorized` and the latch stays set.
+        """
         if not isinstance(operator, str) or not operator.strip():
             raise ValueError("human_reset requires a named operator")
         previous = self.state
+        ts_ns = int(now_ts_ns if now_ts_ns is not None else time.time_ns())
+        authorized = False
+        if self.reset_verifier is not None:
+            if not isinstance(authorization, Mapping):
+                raise VLAResetUnauthorized("reset_authorization_missing")
+            try:
+                doc_ts = int(authorization.get("ts_ns"))
+            except (TypeError, ValueError):
+                raise VLAResetUnauthorized("reset_authorization_invalid") from None
+            if (authorization.get("format") != RESET_AUTH_FORMAT
+                    or authorization.get("operator") != operator
+                    or authorization.get("previous_state") != previous
+                    or doc_ts != ts_ns):
+                raise VLAResetUnauthorized("reset_authorization_mismatch")
+            signature = authorization.get("signature")
+            if not isinstance(signature, str) or not signature:
+                raise VLAResetUnauthorized("reset_authorization_invalid")
+            payload = reset_auth_payload(operator, previous, ts_ns)
+            verifier = self.reset_verifier
+            try:
+                if hasattr(verifier, "verify"):
+                    ok = bool(verifier.verify(payload, signature))
+                else:
+                    ok = bool(verifier(payload, signature))
+            except Exception:  # noqa: BLE001 - any verifier error is a refusal
+                ok = False
+            if not ok:
+                raise VLAResetUnauthorized("reset_authorization_invalid")
+            authorized = True
         self.state = HUMAN_RESET
         self.latch_reason = None
         entry = {
             "kind": "vla_human_reset",
             "operator": operator,
             "previous_state": previous,
-            "ts_ns": int(now_ts_ns if now_ts_ns is not None else time.time_ns()),
+            "ts_ns": ts_ns,
+            "authorization_verified": authorized,
         }
         self.state = ARMED
         return entry
+
+    def trip_watchdog(self, reason: str, now_ts_ns: int | None = None) -> dict:
+        """External watchdog trip: latch E_STOP when the pipeline goes silent."""
+        if not isinstance(reason, str) or not reason.strip():
+            raise ValueError("trip_watchdog requires a named reason")
+        self._latch(E_STOP, reason.strip())
+        self.interventions += 1
+        return {
+            "kind": "vla_watchdog_trip",
+            "reason": reason.strip(),
+            "ts_ns": int(now_ts_ns if now_ts_ns is not None else time.time_ns()),
+            "state": self.state,
+        }
 
     def _latch(self, state: str, reason: str) -> None:
         if state == E_STOP:
