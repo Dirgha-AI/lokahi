@@ -80,6 +80,19 @@ class TestAttestation(unittest.TestCase):
             dj.verify_attestation(doc, self.verifier, now=500.0)
         self.assertEqual(ctx.exception.code, "attestation_not_yet_valid")
 
+    def test_whitespace_evidence_round_trips(self):
+        doc = dj.sign_attestation(
+            "op-1",
+            {"legal_entity": {"value": "acme", "evidence": "   "},
+             "key_custody": {"value": "hsm-a", "evidence": "  "},
+             "infrastructure": {"value": "cloud-a", "evidence": "\t"}},
+            self.signer, issued_at=1000.0, expires_at=2000.0,
+        )
+        record = dj.verify_attestation(doc, self.verifier, now=1500.0)
+        self.assertNotIn("evidence", record["claims"]["legal_entity"])
+        with self.assertRaises(dj.DisjointnessError):
+            dj.verify_attestation({**doc, "issued_at": 10 ** 400}, self.verifier, now=1500.0)
+
     def test_non_finite_timestamps_are_refused(self):
         with self.assertRaises(dj.DisjointnessError):
             dj.sign_attestation(

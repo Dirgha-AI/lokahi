@@ -84,7 +84,7 @@ def _validate_claims(claims: Any) -> dict[str, dict[str, str]]:
                 "claims_invalid",
             )
         out[dimension] = {"value": value.strip()}
-        if evidence:
+        if isinstance(evidence, str) and evidence.strip():
             out[dimension]["evidence"] = evidence.strip()
     return out
 
@@ -120,13 +120,21 @@ def sign_attestation(
         )
     operator = _validate_operator(operator)
     clean_claims = _validate_claims(claims)
-    issued = time.time() if issued_at is None else float(issued_at)
-    if not math.isfinite(issued):
-        raise DisjointnessError("issued_at must be finite", "validity_invalid")
+    try:
+        issued = time.time() if issued_at is None else float(issued_at)
+        if not math.isfinite(issued):
+            raise ValueError
+    except (TypeError, ValueError, OverflowError):
+        raise DisjointnessError("issued_at must be finite", "validity_invalid") from None
     if expires_at is not None:
-        expires = float(expires_at)
-        if not math.isfinite(expires) or expires <= issued:
-            raise DisjointnessError("expires_at must be finite and after issued_at", "validity_invalid")
+        try:
+            expires = float(expires_at)
+            if not math.isfinite(expires) or expires <= issued:
+                raise ValueError
+        except (TypeError, ValueError, OverflowError):
+            raise DisjointnessError(
+                "expires_at must be finite and after issued_at", "validity_invalid"
+            ) from None
     else:
         expires = None
     body = _unsigned_body(operator, clean_claims, issued, expires)
@@ -152,16 +160,27 @@ def verify_attestation(document: Mapping[str, Any], verifier: Any, *,
     claims = _validate_claims(document.get("claims"))
     issued_raw = document.get("issued_at")
     expires_raw = document.get("expires_at")
-    if (not isinstance(issued_raw, (int, float)) or isinstance(issued_raw, bool)
-            or not math.isfinite(float(issued_raw))):
-        raise DisjointnessError("issued_at must be a finite number", "attestation_invalid")
-    if expires_raw is not None and (
-        not isinstance(expires_raw, (int, float)) or isinstance(expires_raw, bool)
-        or not math.isfinite(float(expires_raw))
-    ):
-        raise DisjointnessError("expires_at must be a finite number or null", "attestation_invalid")
-    issued = float(issued_raw)
-    expires = None if expires_raw is None else float(expires_raw)
+    try:
+        if not isinstance(issued_raw, (int, float)) or isinstance(issued_raw, bool):
+            raise ValueError
+        issued = float(issued_raw)
+        if not math.isfinite(issued):
+            raise ValueError
+    except (TypeError, ValueError, OverflowError):
+        raise DisjointnessError("issued_at must be a finite number", "attestation_invalid") from None
+    if expires_raw is None:
+        expires = None
+    else:
+        try:
+            if not isinstance(expires_raw, (int, float)) or isinstance(expires_raw, bool):
+                raise ValueError
+            expires = float(expires_raw)
+            if not math.isfinite(expires):
+                raise ValueError
+        except (TypeError, ValueError, OverflowError):
+            raise DisjointnessError(
+                "expires_at must be a finite number or null", "attestation_invalid"
+            ) from None
     if expires is not None and expires <= issued:
         raise DisjointnessError("expires_at must be after issued_at", "validity_invalid")
     signature = document.get("signature")
