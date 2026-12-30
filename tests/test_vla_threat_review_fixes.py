@@ -106,15 +106,22 @@ def test_in_and_contains_do_not_confuse_booleans_with_numbers():
 
 
 def test_matches_rejects_catastrophic_backtracking_patterns_as_indeterminate():
-    condition = {"operand": "context.text", "operator": "matches", "value": "(a+)+$"}
-    document = ir(refuse_rule(conditions=[condition]), allow_rule())
     subject = "a" * 30 + "!"
-    started = time.perf_counter()
-    explain = pf.evaluate_ir_explain(document, context={"text": subject})
-    elapsed = time.perf_counter() - started
-    assert explain["verdict"] == "INDETERMINATE"
-    assert explain["indeterminate"] == ["deny"]
-    assert elapsed < 0.5
+    for pattern in ("(a+)+$", "(a|a)+$", "((a+))+$", "(a*)*$", "(a+){5}$", "(.+a)+$"):
+        condition = {"operand": "context.text", "operator": "matches", "value": pattern}
+        document = ir(refuse_rule(conditions=[condition]), allow_rule())
+        started = time.perf_counter()
+        explain = pf.evaluate_ir_explain(document, context={"text": subject})
+        elapsed = time.perf_counter() - started
+        assert explain["verdict"] == "INDETERMINATE", pattern
+        assert explain["indeterminate"] == ["deny"], pattern
+        assert elapsed < 0.5, pattern
+    assert pf._condition_matches(
+        {"operand": "context.text", "operator": "matches", "value": "(a+)+$"},
+        {"context": {"text": subject}}) is None
+    assert pf._condition_matches(
+        {"operand": "context.text", "operator": "matches", "value": "^/api/[0-9]+$"},
+        {"context": {"text": "/api/123"}}) is True
     safe = {"operand": "context.path", "operator": "matches", "value": "^/api/"}
     document = ir(refuse_rule(conditions=[safe]), allow_rule())
     assert pf.evaluate_ir(document, context={"path": "/api/x"}) == "REFUSE"
@@ -145,7 +152,8 @@ def test_python_gate_refuses_an_over_long_chunk_fast():
     result = gate.evaluate_step(obs_ts_ns=NOW - 5_000_000, now_ts_ns=NOW, robot_state=state,
                                 action_chunk=chunk, wrench=WRENCH)
     elapsed = time.perf_counter() - started
-    assert result.verdict == "FORBIDDEN" or result.verdict == "CLAMPED"
+    assert result.verdict == "FORBIDDEN"
+    assert result.allowed is False
     assert any(f"chunk_too_long:5000>{MAX_CHUNK_ROWS}" in r for r in result.violated_invariants)
     assert elapsed < 0.5
 
@@ -219,16 +227,22 @@ def test_cli_max_age_refuses_a_stale_binding(tmp_path, capsys):
 
 
 def test_signed_receipt_with_out_of_domain_structure_is_refused():
+    from lokahi_consent import Ed25519Signer
+    from vla.rollout_receipt import _signature_block
+
     receipt = _receipt()
+    assert verify_receipt(receipt).ok is True
+    signer = Ed25519Signer.generate()
     for field, value in (("execution_mode", "bogus"), ("policy_id", 123), ("episode_id", ""),
                          ("node", None), ("created_ts_ns", "now"), ("created_ts_ns", True)):
         tampered = copy.deepcopy(receipt)
         tampered[field] = value
+        body = {key: item for key, item in tampered.items() if key != "signature"}
+        tampered["signature"] = _signature_block(signer, tampered["canon"], body)
         report = verify_receipt(tampered)
         assert report.ok is False, field
-    for mode in EXECUTION_MODES:
-        if mode == receipt["execution_mode"]:
-            assert verify_receipt(receipt).ok is True
+        assert "structure" in report.failed(), (field, report.failed())
+    assert EXECUTION_MODES
 
 
 def test_dex_boundary_refuses_boolean_and_string_joint_values():

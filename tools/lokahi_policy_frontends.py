@@ -2034,22 +2034,63 @@ def _strict_equal(left: Any, right: Any) -> bool:
     return left == right
 
 
-_REGEX_QUANTIFIED_GROUP = re.compile(r"\([^()]*[*+][^()]*\)\s*(?:[*+]|\{\d*,?\d*\})")
 _MATCH_PATTERN_MAX = 1000
 _MATCH_SUBJECT_MAX = 4096
+
+
+def _has_ambiguous_quantifier(pattern: str) -> bool:
+    """True when a quantified group can backtrack exponentially.
+
+    A group followed by a quantifier (``*``, ``+``, ``?`` or ``{m,n}``) whose
+    body itself contains a quantifier, an alternation or a nested group is the
+    ``(a+)+$`` / ``(a|a)+$`` / ``((a+))+$`` class: when the tail fails, the
+    engine retries every split. Such a group is refused before ``re.search``
+    runs.
+    """
+    stack: list[bool] = []
+    index = 0
+    length = len(pattern)
+    in_class = False
+    while index < length:
+        ch = pattern[index]
+        if ch == "\\":
+            index += 2
+            continue
+        if in_class:
+            if ch == "]":
+                in_class = False
+            index += 1
+            continue
+        if ch == "[":
+            in_class = True
+        elif ch == "(":
+            stack.append(False)
+        elif ch == ")":
+            body_meta = stack.pop() if stack else False
+            index += 1
+            quantified = index < length and pattern[index] in "*+?{"
+            if quantified and body_meta:
+                return True
+            if stack and (body_meta or quantified):
+                stack[-1] = True
+            continue
+        elif ch in "|*+?{" and stack:
+            stack[-1] = True
+        index += 1
+    return False
 
 
 def _regex_problem(pattern: str, subject: str) -> Optional[str]:
     """Why a `matches` evaluation is refused before running the regex, or None.
 
-    Python's re backtracks; a nested quantifier such as ``(a+)+$`` takes
-    exponential time, and an over-long subject multiplies it. A rejected
+    Python's re backtracks; an ambiguous quantified group such as ``(a+)+$``
+    takes exponential time, and an over-long subject multiplies it. A rejected
     pattern is indeterminate (fail closed), never a match.
     """
     if len(pattern) > _MATCH_PATTERN_MAX or len(subject) > _MATCH_SUBJECT_MAX:
         return "pattern or subject too long"
-    if _REGEX_QUANTIFIED_GROUP.search(pattern):
-        return "nested quantifier"
+    if _has_ambiguous_quantifier(pattern):
+        return "ambiguous quantifier"
     return None
 
 
