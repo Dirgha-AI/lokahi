@@ -51,7 +51,7 @@ _MATCHER_ALLOWED = {
     "field_equals": {"kind", "tool", "field", "value"},
 }
 _MATCHER_REQUIRED = {
-    "tool_absent": {"kind"},
+    "tool_absent": {"kind", "tool"},
     "tool_present": {"kind", "tool"},
     "host_cidr": {"kind", "tool", "field", "cidr"},
     "max_int": {"kind", "tool", "field", "max"},
@@ -413,11 +413,11 @@ def match_action(matcher: Mapping[str, Any], action: Mapping[str, Any]) -> bool 
     if not isinstance(action, Mapping):
         return None
     tool = matcher.get("tool")
-    if kind not in ("tool_absent", "tool_present") and not isinstance(tool, str):
+    if not isinstance(tool, str) or not tool:
+        # Every matcher names a tool; a presence matcher without one is
+        # undecidable, never a match on every action.
         return None
-    if kind == "tool_present" and not isinstance(tool, str):
-        return None
-    if tool is not None and action.get("tool") != tool:
+    if action.get("tool") != tool:
         return False
     if kind == "tool_absent":
         return True

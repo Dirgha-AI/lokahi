@@ -779,7 +779,8 @@
               "rule_id": "r1",
               "effect": "forbid",
               "matcher": {
-                "kind": "tool_absent"
+                "kind": "tool_absent",
+                "tool": "x"
               }
             },
             {

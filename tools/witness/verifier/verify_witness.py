@@ -627,9 +627,11 @@ def _rule_crossed(matcher: Any, action: Mapping[str, Any]) -> bool | None:
     if kind not in MATCHER_KINDS:
         return None
     tool = matcher.get("tool")
-    if kind != "tool_absent" and not isinstance(tool, str):
+    if not isinstance(tool, str) or not tool:
+        # A tool_absent matcher with no tool is undecidable, never a match
+        # on every action.
         return None
-    if tool is not None and action.get("tool") != tool:
+    if action.get("tool") != tool:
         return False
     if kind == "tool_absent":
         return True

@@ -94,7 +94,7 @@ BUNDLE_SCHEMA: dict[str, Any] = {
         },
         "matcher": {
             "oneOf": [
-                _matcher_schema("tool_absent", {"tool": {"type": "string", "minLength": 1}}, []),
+                _matcher_schema("tool_absent", {"tool": {"type": "string", "minLength": 1}}, ["tool"]),
                 _matcher_schema("tool_present", {"tool": {"type": "string", "minLength": 1}}, ["tool"]),
                 _matcher_schema(
                     "host_cidr",

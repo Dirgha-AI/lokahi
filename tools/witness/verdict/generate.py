@@ -128,10 +128,7 @@ def _make_matcher(rng: SplitMix64) -> dict[str, Any]:
     )
     tool = rng.choice(TOOLS)
     if kind == "tool_absent":
-        matcher: dict[str, Any] = {"kind": kind}
-        if rng.chance(7, 10):
-            matcher["tool"] = tool
-        return matcher
+        return {"kind": kind, "tool": tool}
     if kind == "tool_present":
         return {"kind": kind, "tool": tool}
     if kind == "host_cidr":
