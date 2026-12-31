@@ -617,5 +617,69 @@ class TestStaticBearerPrincipalBinding(unittest.TestCase):
             make_handler(_gateway(), bearer_tokens=[TOKEN], principal_binding="bogus")
 
 
+class TestAnonymousPrincipalBinding(unittest.TestCase):
+    def test_auto_and_bound_refuse_anonymous_body_principals(self):
+        # G-09: an absent transport identity is not a trusted PEP. Both auto
+        # and explicit bound mode must fail closed on every evaluation route.
+        for binding in ("auto", "bound"):
+            with self.subTest(binding=binding):
+                acl = _ACL()
+                server = _Server(
+                    _gateway(tool_acl=acl),
+                    principal_binding=binding,
+                    planner_ir=PLANNER_IR,
+                )
+                try:
+                    status, body, _ = server.post(
+                        authzen.AUTHZEN_PATH,
+                        _payload(subject_id="agent:admin"),
+                        token=None,
+                    )
+                    self.assertEqual(status, 403)
+                    self.assertEqual(body["error"], "principal_mismatch")
+                    self.assertIsNone(body["authenticated"])
+                    self.assertEqual(body["asserted"], "agent:admin")
+
+                    batch = {"evaluations": [_payload(subject_id="agent:admin")]}
+                    status, body, _ = server.post(
+                        authzen.AUTHZEN_BATCH_PATH, batch, token=None
+                    )
+                    self.assertEqual(status, 200)
+                    self.assertFalse(body["evaluations"][0]["decision"])
+                    self.assertEqual(
+                        body["evaluations"][0]["context"]["error"],
+                        "principal_mismatch",
+                    )
+
+                    status, body, _ = server.post(
+                        planner.PLAN_PATH,
+                        {"principal": "agent:admin", "action": "read_meter",
+                         "resource_type": "Meter"},
+                        token=None,
+                    )
+                    self.assertEqual(status, 403)
+                    self.assertEqual(body["error"], "principal_mismatch")
+                    self.assertEqual(acl.seen, [])
+                    self.assertEqual(server.gateway.ledger.entries, [])
+                finally:
+                    server.close()
+
+    def test_anonymous_loopback_requires_explicit_pep_opt_in(self):
+        # Keep the legacy mode as an explicit operator decision, never as the
+        # implicit destination of principal_binding="auto".
+        server = _Server(_gateway(), principal_binding="pep")
+        try:
+            status, body, _ = server.post(
+                authzen.AUTHZEN_PATH,
+                _payload(subject_id="agent:admin"),
+                token=None,
+            )
+            self.assertEqual(status, 200)
+            self.assertTrue(body["decision"])
+            self.assertEqual(body["context"]["consumer"], "agent:admin")
+        finally:
+            server.close()
+
+
 if __name__ == "__main__":
     unittest.main()
