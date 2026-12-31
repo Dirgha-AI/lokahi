@@ -189,6 +189,32 @@ def test_release_workflow_builds_sbom_reproducible_wheel_and_attests():
     assert "ghcr.io/dirgha-ai/lokahi" in values
 
 
+def test_release_workflow_gates_upload_on_strict_signed_provenance():
+    text = read(".github/workflows/publish-pypi.yml")
+    assert text.count("git archive --format=tar HEAD") == 2
+    assert text.count("syft-version: v1.57.2") == 2
+    assert "scripts/release_integrity.py compare" in text
+    assert "scripts/release_integrity.py sbom" in text
+    assert "scripts/release_integrity.py extract-provenance" in text
+    assert "--signer-workflow" in text
+    assert "--source-digest" in text
+    assert "--source-ref" in text
+    assert "--predicate-type" in text
+    assert "--bundle release/lokahi.intoto.jsonl" in text
+    assert "--format json" in text
+    assert "needs: [build, verify-provenance]" in text
+    assert "name: verified-release-assets" in text
+    verify = text.index("  verify-provenance:")
+    publish = text.index("  publish:")
+    release_assets = text.index("  release-assets:")
+    publish_block = text[publish:release_assets]
+    assert "name: verified-release-assets" in publish_block
+    assert "path: publish-input/" in publish_block
+    assert "packages-dir: package-dist/" in publish_block
+    assert "name: dist\n" not in publish_block
+    assert verify < publish < release_assets
+
+
 def test_docs_carry_no_stale_live_state_claims():
     stale = {
         "docs/ENTERPRISE_RFP.md": [

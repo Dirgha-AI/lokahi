@@ -50,7 +50,9 @@ For host-mode runners (`self-hosted:host`, what the workflow assumes):
 - `node` — `actions/checkout` is a JavaScript action, so the runner needs a Node
   runtime for it even though no other step uses JavaScript.
 - Python 3.10, 3.11 and 3.12, each startable as `python3.10` / `python3.11` /
-  `python3.12`. If the toolchains live elsewhere, add shims to `PATH` or symlink
+  `python3.12`. The resolver also checks `/usr/local/bin` and `/usr/bin`
+  explicitly, since a host executor can have a narrower `PATH` than a login
+  shell. If the toolchains live elsewhere, add shims to `PATH` or symlink
   them; the resolve step matches the interpreter's own version, not its name, so
   any name on `PATH` works as long as it reports the right major.minor.
 - A Rust toolchain: `cargo` on `PATH`, `rustup` recommended so the job can add the

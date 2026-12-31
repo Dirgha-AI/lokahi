@@ -72,6 +72,7 @@ jobs:
         tests/test_request_schema.py
         tests/test_fail_closed_corpus.py
         tests/test_doc_claims.py
+        tests/test_release_integrity.py
         tests/test_version_consistency.py
         tests/test_dependency_discipline.py
         tests/test_exit_codes.py
