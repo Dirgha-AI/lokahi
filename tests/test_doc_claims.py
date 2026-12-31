@@ -247,9 +247,16 @@ def test_handle_authzen_docstring_states_the_bound_default():
     text = read("tools/lokahi_http.py")
     start = text.index("def _handle_authzen(self)")
     doc = text[start:start + 1600]
-    assert "whenever OAuth or a static bearer token is configured" in doc
+    assert 'principal_binding="auto"`` in every configuration' in doc
+    assert "anonymous request has no" in doc
+    assert "transport principal to match and is refused" in doc
+    assert "whenever OAuth or a static bearer token is configured" not in doc
     assert "the default for a static shared bearer token" not in doc
     assert 'principal_binding="pep"' in doc
+    authzen_doc = " ".join(read("tools/lokahi_authzen.py").split())
+    assert "anonymous requests fail closed" in authzen_doc
+    assert "the default for a static shared bearer token" not in authzen_doc
+    assert 'PEP mode (explicit ``principal_binding="pep"`` only)' in authzen_doc
 
 
 def test_status_report_uses_the_selected_interpreter_version(tmp_path, monkeypatch):

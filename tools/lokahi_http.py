@@ -166,9 +166,9 @@ def make_handler(
     discarding the authenticated transport identity. ``principal_binding``
     selects the rule:
 
-    * ``"auto"`` (default): ``"bound"`` when an OAuth verifier or static
-      bearer tokens are configured, else ``"pep"`` (no transport identity to
-      bind to).
+    * ``"auto"`` (default): always ``"bound"``. A request without an
+      authenticated transport principal is refused rather than being treated
+      as a trusted PEP merely because no credential source was configured.
     * ``"bound"``: the evaluated principal must equal the authenticated
       transport principal -- the OAuth token's ``sub``, or for a static token
       the ``bearer_principals[token]`` entry (default
@@ -411,15 +411,7 @@ def make_handler(
             raise HttpTransportError(f"spiffe_trust_domains refused: {exc}") from exc
         if not spiffe_domains:
             raise HttpTransportError("spiffe_trust_domains must name at least one trust domain")
-    transport_configured = (
-        oauth_verifier is not None or bool(tokens) or bool(basic_users)
-        or bool(cert_principals) or bool(spiffe_domains)
-    )
-    effective_binding = (
-        ("bound" if transport_configured else "pep")
-        if principal_binding == "auto"
-        else principal_binding
-    )
+    effective_binding = "bound" if principal_binding == "auto" else principal_binding
 
     def _principal_string_set(value, name: str) -> set[str]:
         if value is None:
@@ -1773,7 +1765,7 @@ def make_handler(
                 "principal": None,
                 "pep": None,
                 "consumer": None,
-                "trusted": True,
+                "trusted": False,
             }
             return identity, None, None, None
 
@@ -1787,14 +1779,21 @@ def make_handler(
         def _principal_binding_error(self, identity, asserted):
             """Refusal body when ``asserted`` is not bound to ``identity``.
 
-            Only bound mode binds; a trusted PEP (explicit allowlist) and an
-            unauthenticated loopback server (no transport identity to bind to)
-            keep the legacy asserted-principal behaviour. Returns None when the
-            asserted principal is allowed.
+            Only an explicit PEP mode bypasses binding. In bound mode an
+            absent transport identity fails closed; it is never an implicitly
+            trusted PEP. An authenticated, explicitly allowlisted PEP may
+            assert a different principal. Returns None when allowed.
             """
-            if effective_binding != "bound" or identity is None:
+            if effective_binding != "bound":
                 return None
-            if identity["kind"] == "none" or identity["trusted"]:
+            if identity is None or identity["kind"] == "none":
+                return {
+                    "error": "principal_mismatch",
+                    "detail": "request principal cannot be checked without an authenticated transport principal",
+                    "authenticated": None,
+                    "asserted": asserted,
+                }
+            if identity["trusted"]:
                 return None
             if asserted == identity["principal"]:
                 return None
@@ -2380,16 +2379,17 @@ def make_handler(
 
             Trust model (SANC-306 / SW02): transport authentication (static
             bearer or OAuth) authenticates the caller. In bound mode (the
-            default whenever OAuth or a static bearer token is configured) the
-            evaluated principal must equal the authenticated transport
+            result of ``principal_binding="auto"`` in every configuration)
+            the evaluated principal must equal the authenticated transport
             principal -- the OAuth token's ``sub``, or a static token's
             configured principal / fingerprint -- unless the caller is an
             explicitly configured trusted PEP. A body ``subject.id`` that
             differs is refused 403 ``principal_mismatch`` before the gateway,
-            ledger or decision log is touched. In PEP mode (explicit
-            ``principal_binding="pep"``, or an unauthenticated loopback server
-            with no transport credential) the body subject is evaluated as
-            asserted and the response echoes ``context.pep``.
+            ledger or decision log is touched. An anonymous request has no
+            transport principal to match and is refused too. PEP mode
+            (explicit ``principal_binding="pep"`` only, never an automatic
+            fallback) evaluates the body subject as asserted and echoes
+            ``context.pep``.
             """
             bump("requests")
             identity, auth_headers, auth_error, auth_status = self._auth_identity()
