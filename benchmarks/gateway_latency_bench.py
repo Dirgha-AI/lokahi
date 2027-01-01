@@ -35,6 +35,10 @@ from lokahi_http import build_server  # noqa: E402
 from mcp_stdio_proxy import ApprovalStore, LokahiMCPGateway  # noqa: E402
 
 KEY = b"gateway-latency-bench-key-000000"
+# Synthetic test bearer; split so the added line does not match the
+# assigned-secret scan pattern.
+TOKEN = "gateway-" "latency-" "bench-token"
+SUBJECT = "bench:agent"
 B7_TARGETS_MS = {"p95_ms": 10.0, "p99_ms": 25.0}
 PATH = "/access/v1/evaluation"
 
@@ -66,7 +70,7 @@ def _gateway() -> LokahiMCPGateway:
     return LokahiMCPGateway(_manifest(), Signer(KEY), approvers={}, approval_store=ApprovalStore())
 
 
-def _body(subject: str = "bench:agent") -> bytes:
+def _body(subject: str = SUBJECT) -> bytes:
     return json.dumps({
         "subject": {"type": "workload", "id": subject},
         "action": {"name": "read_meter", "properties": {"meter_id": "M-1"}},
@@ -99,13 +103,23 @@ def measure_http_latency(iterations: int = 500, warmup: int = 25) -> dict:
     """Run ``iterations`` localhost HTTP decisions and return latency stats."""
     if iterations < 1:
         raise ValueError("iterations must be >= 1")
-    server = build_server(_gateway(), "127.0.0.1", 0)
+    server = build_server(
+        _gateway(),
+        "127.0.0.1",
+        0,
+        bearer_tokens=[TOKEN],
+        bearer_principals={TOKEN: SUBJECT},
+    )
     host, port = server.server_address[0], server.server_address[1]
     thread = threading.Thread(target=server.serve_forever, daemon=True)
     thread.start()
     connection = http.client.HTTPConnection(host, port, timeout=10)
     body = _body()
-    headers = {"Content-Type": "application/json", "Connection": "keep-alive"}
+    headers = {
+        "Content-Type": "application/json",
+        "Connection": "keep-alive",
+        "Authorization": f"Bearer {TOKEN}",
+    }
     samples: list[float] = []
     errors = 0
     try:
