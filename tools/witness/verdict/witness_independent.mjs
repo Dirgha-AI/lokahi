@@ -521,8 +521,8 @@ function ruleCrossed(matcher, action) {
   const kind = matcher.kind;
   if (!REPLAY_MATCHER_KINDS.includes(kind)) return null;
   const tool = matcher.tool;
-  if (kind !== "tool_absent" && typeof tool !== "string") return null;
-  if (tool !== undefined && tool !== null && action.tool !== tool) return false;
+  if (typeof tool !== "string" || !tool) return null;
+  if (action.tool !== tool) return false;
   if (kind === "tool_absent") return true;
   const field = matcher.field ? String(matcher.field) : "";
   const value = fieldValue(action.input, field);

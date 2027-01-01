@@ -23,9 +23,10 @@ os.environ["PYTHONPATH"] = str(TOOLS) + (
 if str(TOOLS) not in sys.path:
     sys.path.insert(0, str(TOOLS))
 
-from witness.policy.bundle import load_bundle  # noqa: E402
+from witness.policy.bundle import BundleError, load_bundle  # noqa: E402
 from witness.policy.engine import evaluate, match_action  # noqa: E402
 from witness.verifier.verify_witness import _rule_crossed, replay_trace  # noqa: E402
+from witness.verdict.reference import match_action as reference_match_action  # noqa: E402
 
 POLICY_ID = "dirgha:policy/missing-field-test"
 
@@ -102,6 +103,50 @@ class MissingFieldBypassTest(unittest.TestCase):
         decision = evaluate(_bundle(matcher), [action])
         self.assertEqual(decision.decision, "PERMIT")
         self.assertEqual(decision.rule_coverage.get("deny"), "clean")
+
+
+class ToolAbsentMissingToolTest(unittest.TestCase):
+    """SANC-609 F058: a tool_absent matcher with no ``tool`` is not a match-all."""
+
+    def test_tool_absent_without_tool_is_undecidable(self):
+        action = {"step": 0, "tool": "http.request", "input": {}}
+        matcher = {"kind": "tool_absent"}
+        self.assertIsNone(match_action(matcher, action))
+        self.assertIsNone(_rule_crossed(matcher, action))
+        self.assertIsNone(reference_match_action(matcher, action))
+
+    def test_bundle_schema_refuses_tool_absent_without_tool(self):
+        with self.assertRaises(BundleError):
+            load_bundle(
+                {
+                    "bundle_version": "1",
+                    "policy_id": POLICY_ID,
+                    "rules": [
+                        {"rule_id": "deny", "effect": "forbid",
+                         "matcher": {"kind": "tool_absent"}},
+                    ],
+                }
+            )
+
+    def test_js_replay_does_not_cross_tool_absent_without_tool(self):
+        manifest = {"rules": [{"rule_id": "cap", "matcher": {"kind": "tool_absent"}}]}
+        trace = [{"step": 0, "tool": "http.request", "input": {}}]
+        python_report = replay_trace(trace, manifest).as_dict()
+        self.assertEqual(python_report["coverage"][0]["status"], "undecided")
+        node = subprocess.run(
+            ["node", "--input-type=module", "-e",
+             "import { replayTrace } from %s;"
+             "process.stdin.on('data', c => input += c);"
+             "process.stdin.on('end', () => {"
+             "  const { manifest, trace } = JSON.parse(input);"
+             "  process.stdout.write(JSON.stringify(replayTrace(trace, manifest)));"
+             "});"
+             "let input = '';" % json.dumps((TOOLS / "witness" / "verdict" / "witness_independent.mjs").as_uri())],
+            input=json.dumps({"manifest": manifest, "trace": trace}),
+            capture_output=True, text=True, check=True,
+        )
+        js_report = json.loads(node.stdout)
+        self.assertEqual(js_report["coverage"][0]["status"], "undecided")
 
 
 if __name__ == "__main__":

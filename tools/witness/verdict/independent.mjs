@@ -61,7 +61,7 @@ const MATCHER_ALLOWED = {
   field_equals: new Set(["kind", "tool", "field", "value"]),
 };
 const MATCHER_REQUIRED = {
-  tool_absent: new Set(["kind"]),
+  tool_absent: new Set(["kind", "tool"]),
   tool_present: new Set(["kind", "tool"]),
   host_cidr: new Set(["kind", "tool", "field", "cidr"]),
   max_int: new Set(["kind", "tool", "field", "max"]),
@@ -295,9 +295,8 @@ function matchAction(matcher, action) {
   if (typeof kind !== "string" || !MATCHER_KINDS.has(kind)) return null;
   if (!isPlainObject(action)) return null;
   const tool = matcher.tool;
-  if (kind !== "tool_absent" && kind !== "tool_present" && typeof tool !== "string") return null;
-  if (kind === "tool_present" && typeof tool !== "string") return null;
-  if (tool !== undefined && action.tool !== tool) return false;
+  if (typeof tool !== "string" || !tool) return null;
+  if (action.tool !== tool) return false;
   if (kind === "tool_absent") return true;
   if (kind === "tool_present") return true;
   const value = fieldValue(action.input, String(matcher.field || ""));

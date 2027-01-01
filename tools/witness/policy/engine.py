@@ -140,11 +140,11 @@ def match_action(matcher: Any, action: Mapping[str, Any]) -> bool | None:
     if not isinstance(action, Mapping):
         return None
     tool = matcher.get("tool")
-    if kind not in ("tool_absent", "tool_present") and not isinstance(tool, str):
+    if not isinstance(tool, str) or not tool:
+        # Every matcher names a tool; a tool_absent/tool_present matcher with
+        # no tool cannot be decided instead of matching every action.
         return None
-    if kind == "tool_present" and not isinstance(tool, str):
-        return None
-    if tool is not None and action.get("tool") != tool:
+    if action.get("tool") != tool:
         return False
     if kind == "tool_absent":
         return True
