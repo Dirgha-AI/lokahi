@@ -891,7 +891,7 @@ class LokahiMCPGateway:
                 if self.temporal is not None:
                     self.temporal.window_store = self.window_store
             except (WindowStoreError, OSError) as exc:
-                raise GatewayConfigError(f"cannot open durable window store: {exc}") from exc
+                raise GatewayConfigError(f"--window-db {window_db} could not be opened: {exc}") from exc
 
     def _rebuild_pending_windows(self) -> dict[str, float]:
         """L-05: replay ledger entries to reopen still-pending windows.
@@ -2259,7 +2259,14 @@ def load_approvers(path: str) -> dict[str, Signer]:
     approvers: dict[str, Signer] = {}
     for operator, key_path in data.items():
         resolved = key_path if os.path.isabs(key_path) else os.path.join(base, key_path)
-        approvers[str(operator)] = Signer(load_key(resolved))
+        try:
+            approvers[str(operator)] = Signer(load_key(resolved))
+        except OSError as exc:
+            raise ValueError(
+                f"approvers file {path} maps operator {operator!r} to key file {resolved}, "
+                f"which could not be read ({exc.strerror or exc}). Create it with "
+                f"`lokahi-sign keygen --ed25519 --out {resolved}` or point the entry at an existing key file."
+            ) from exc
     return approvers
 
 
@@ -2509,7 +2516,10 @@ def main(argv: list[str] | None = None) -> int:
             try:
                 signer = load_manifest_verifier(args.key_file)
             except (OSError, ValueError) as exc:
-                return refuse(str(exc), lokahi_errors.SIGNATURE_INVALID)
+                return refuse(
+                    f"--key-file {args.key_file} could not be read: {exc}",
+                    lokahi_errors.SIGNATURE_INVALID,
+                )
         elif os.environ.get("LOKAHI_MANIFEST_KEY"):
             try:
                 signer = _verifier_from_text(os.environ["LOKAHI_MANIFEST_KEY"])
@@ -2524,11 +2534,17 @@ def main(argv: list[str] | None = None) -> int:
             with open(args.manifest, encoding="utf-8") as f:
                 manifest = Manifest.from_dict(json.load(f))
         except (OSError, ValueError) as exc:
-            return refuse(str(exc), lokahi_errors.INVALID_MANIFEST)
+            return refuse(
+                f"--manifest {args.manifest} could not be loaded: {exc}",
+                lokahi_errors.INVALID_MANIFEST,
+            )
         try:
             approvers = load_approvers(args.approvers) if args.approvers else {}
         except (OSError, ValueError) as exc:
-            return refuse(str(exc), lokahi_errors.SIGNATURE_INVALID)
+            return refuse(
+                f"--approvers {args.approvers} could not be loaded: {exc}",
+                lokahi_errors.SIGNATURE_INVALID,
+            )
     except (OSError, ValueError) as exc:
         return refuse(str(exc))
 
