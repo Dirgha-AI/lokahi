@@ -1054,6 +1054,29 @@ class LokahiMCPGateway:
             self._log_context_tls.value = _prev_details
         if self.ledger_path:
             append_ledger_line(self.ledger_path, entry)
+        # The decision is durable: close the in-flight hold. A compliant entry
+        # carries the executed amount, so the hold is dropped and the ledger is
+        # the charge; anything else keeps the estimate counted until its TTL.
+        sequence_evidence = extra.get("sequence")
+        reservation_id = (
+            sequence_evidence.get("reservation")
+            if isinstance(sequence_evidence, dict)
+            else None
+        )
+        if reservation_id:
+            temporal_ledger = getattr(self, "temporal", None)
+            if temporal_ledger is not None:
+                executed = sequence_evidence.get("executed")
+                if decision.verdict == COMPLIANT:
+                    actual = sum(float(v) for v in executed.values()) if isinstance(executed, dict) and executed else 0.0
+                    temporal_ledger.settle(reservation_id, actual, now=now)
+                else:
+                    # Pre-forward refusals/escalations never executed the call; release hold
+                    # to prevent DoS lockouts. Forwarded executor faults stay held until TTL.
+                    forwarded_fault = "execution" in extra or any(
+                        isinstance(r, str) and r.startswith("executor_") for r in decision.reasons
+                    )
+                    temporal_ledger.settle(reservation_id, None, now=now, release=not forwarded_fault)
         data: dict[str, Any] = {
             "verdict": decision.verdict,
             # T-164: additive outcome next to the legacy verdict -- REFUSED
@@ -1539,7 +1562,17 @@ class LokahiMCPGateway:
         forwarded_arguments = arguments
         if sequence_active:
             temporal = self.temporal.admit(
-                self.ledger.entries, tool_name, arguments, now, self.manifest.node
+                self.ledger.entries, tool_name, arguments, now, self.manifest.node,
+                principal=principal,
+                # Reserve-before-forward (WP-A2): the hold is inserted in the
+                # same critical section as the budget check, so two callers
+                # can never both pass the same free budget.
+                reserve_amount=(
+                    self.temporal.config.reservation.per_call_cap
+                    if self.temporal.config is not None
+                    and self.temporal.config.reservation is not None
+                    else None
+                ),
             )
             if temporal.verdict == TEMPORAL_FORBIDDEN:
                 return self._record(
