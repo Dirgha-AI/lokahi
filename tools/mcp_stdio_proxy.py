@@ -2825,5 +2825,15 @@ def main(argv: list[str] | None = None) -> int:
     return 0
 
 
+def mcp_main(argv: list[str] | None = None) -> int:
+    """Entry point for MCP hosts: the FastMCP operation surface over stdio.
+
+    Takes the same gateway flags as ``lokahi``; the surface and the transport
+    are chosen here so a host config names one command.
+    """
+    args = list(sys.argv[1:] if argv is None else argv)
+    return main(["--mcp-surface", "fastmcp", "--transport", "stdio", *args])
+
+
 if __name__ == "__main__":
     sys.exit(main())

@@ -90,6 +90,67 @@ lokahi-approve --key-file reviewer.key \
   --approvals approvals.jsonl
 ```
 
+## MCP server
+
+`lokahi-mcp` is the standalone MCP surface a host connects to: `decide`, `receipt`, `verify`, `compile`, `ratify` and `conformance`. (`lokahi-gate` is the other shape: a transparent gate in front of another MCP server.) One command runs it from the published package:
+
+```bash
+uvx --from 'lokahi[mcp,signatures]' lokahi-mcp \
+  --manifest manifest.json --key-file manifest.key --ledger lokahi-ledger.jsonl
+```
+
+The two extras are the MCP surface (`mcp`) and Ed25519 manifest verification (`signatures`). The manifest and keys come from the Quick start above. Point a host at the same command, with absolute paths:
+
+```json title="claude_desktop_config.json, or Cursor's ~/.cursor/mcp.json"
+{
+  "mcpServers": {
+    "lokahi": {
+      "command": "uvx",
+      "args": ["--from", "lokahi[mcp,signatures]", "lokahi-mcp",
+               "--manifest", "/abs/path/manifest.json",
+               "--key-file", "/abs/path/manifest.key",
+               "--ledger", "/abs/path/lokahi-ledger.jsonl"]
+    }
+  }
+}
+```
+
+```json title=".vscode/mcp.json"
+{
+  "servers": {
+    "lokahi": {
+      "type": "stdio",
+      "command": "uvx",
+      "args": ["--from", "lokahi[mcp,signatures]", "lokahi-mcp",
+               "--manifest", "/abs/path/manifest.json",
+               "--key-file", "/abs/path/manifest.key"]
+    }
+  }
+}
+```
+
+```json title="opencode.json"
+{
+  "mcp": {
+    "lokahi": {
+      "type": "local",
+      "command": ["uvx", "--from", "lokahi[mcp,signatures]", "lokahi-mcp",
+                  "--manifest", "/abs/path/manifest.json",
+                  "--key-file", "/abs/path/manifest.key"]
+    }
+  }
+}
+```
+
+```yaml title="Hermes ~/.hermes/config.yaml"
+mcp_servers:
+  lokahi:
+    command: uvx
+    args: ["--from", "lokahi[mcp,signatures]", "lokahi-mcp",
+           "--manifest", "/abs/path/manifest.json",
+           "--key-file", "/abs/path/manifest.key"]
+```
+
 From Python:
 
 ```python
