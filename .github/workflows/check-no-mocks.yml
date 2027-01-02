@@ -1,0 +1,36 @@
+name: Check no mocks
+
+# WP-00 no-mocks guard for the swarm-defense test contract. Runs the guard's
+# self-test (a planted vi.mock fixture must fail) and then scans the protected
+# test paths on every pull request. New workflow on purpose: ci-heavy.yml and
+# ci-fast.yml are founder-gate files owned by other changes.
+
+on:
+  pull_request:
+    types: [opened, synchronize, reopened, ready_for_review]
+  push:
+    branches:
+      - "train/batch-*"
+  merge_group:
+  workflow_dispatch:
+
+concurrency:
+  group: check-no-mocks-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  check-no-mocks:
+    name: check-no-mocks
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+    - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+
+    - name: Self-test the guard
+      run: bash scripts/check-no-mocks.sh --self-test
+
+    - name: Scan protected test paths
+      run: bash scripts/check-no-mocks.sh
