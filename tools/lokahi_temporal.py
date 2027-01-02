@@ -17,13 +17,40 @@ The dimension is deliberately small. It is **not** a policy language:
       "amount_cap": 5000,
       "max_calls": 10,
       "on_exceed": "clamp",
-      "approval_once": true
+      "approval_once": true,
+      "principal_scope": "per_agent",
+      "principal_max_calls": 3,
+      "principal_amount_cap": 200,
+      "denied_calls": {"max": 20, "cooldown_seconds": 300},
+      "reservation": {"amount_arg": "amount_usd", "per_call_cap": 50, "ttl_seconds": 120}
     }
 
 `window_seconds`, `amount_arg`, `amount_cap`, `max_calls`, `tools`,
 `on_exceed` and `approval_once` are declarative budget metadata in the signed
 manifest, next to `exceptions` and `physical_envelope`. There is nothing to
 compile and no expression to evaluate.
+
+Three optional sections extend the same budget against a swarm:
+
+`principal_scope: "per_agent"` (WP-A2) scopes every cap to one verified
+principal -- the OAuth subject the gateway already authenticated -- so forty
+rotated accounts on one gateway do not share one window. The manifest-wide
+caps keep applying on top (defense in depth); `principal_max_calls` and
+`principal_amount_cap` set the per-principal caps when they should be tighter
+than the aggregate ones. A call that cannot name its principal is refused,
+never folded into the shared window.
+
+`denied_calls` (WP-A2) is the failure-burst window: `max` refusals inside the
+window put the principal (or the manifest) into `cooldown_seconds` of deny, so
+an agent hammering a cap is locked out instead of retried forever. Blocks
+caused by the burst do not extend the cooldown.
+
+`reservation` (WP-A2) holds `per_call_cap` against the window while an
+upstream call is in flight, because a call's cost is only known when it
+completes. The hold is counted by every later admission and is closed by the
+decision that ledgers the executed amount; a hold with no actual stays counted
+until `ttl_seconds` and is never released to zero silently. Holds are
+process-local here; WP-A3 moves them into the durable window store.
 
 Decision semantics, in the gate's vocabulary:
 
@@ -72,6 +99,7 @@ call.
 from __future__ import annotations
 
 import math
+import threading
 from dataclasses import dataclass, field
 from decimal import Decimal, InvalidOperation
 from typing import Any, Iterable, Mapping
@@ -97,8 +125,18 @@ _CONFIG_KEYS = frozenset(
         "max_calls",
         "on_exceed",
         "approval_once",
+        "principal_scope",
+        "principal_max_calls",
+        "principal_amount_cap",
+        "denied_calls",
+        "reservation",
     }
 )
+
+PRINCIPAL_SCOPES = ("manifest", "per_agent")
+_DENIED_CALLS_KEYS = frozenset({"max", "cooldown_seconds", "window_seconds"})
+_RESERVATION_KEYS = frozenset({"amount_arg", "per_call_cap", "ttl_seconds"})
+DEFAULT_RESERVATION_TTL_SECONDS = 120.0
 
 
 class TemporalConfigError(ValueError):
@@ -135,6 +173,11 @@ def _number(value: Decimal) -> float:
     return float(value)
 
 
+def _scope_prefix(scope: str) -> str:
+    """Reason prefix: the manifest scope keeps the historical wording."""
+    return "sequence_" if scope == "manifest" else "sequence_principal_"
+
+
 def _positive_int(value: Any, name: str) -> int:
     if isinstance(value, bool) or not isinstance(value, int) or value <= 0:
         raise TemporalConfigError(f"{name} must be a positive integer")
@@ -151,6 +194,38 @@ def _positive_seconds(value: Any, name: str) -> float:
 
 
 @dataclass(frozen=True)
+class DeniedCallsConfig:
+    """Failure-burst window: denials that trip a cooldown for the principal.
+
+    A swarm rotates fresh accounts after each refusal, so a refusal count is
+    the signal a per-call budget misses: ``max_denied`` refusals inside the
+    window put the principal (or the manifest, when the scope is manifest)
+    into ``cooldown_seconds`` of deny. Blocks caused by the burst itself do
+    not extend the cooldown.
+    """
+
+    max_denied: int
+    cooldown_seconds: float
+    window_seconds: float | None = None
+
+
+@dataclass(frozen=True)
+class ReservationConfig:
+    """Reserve-before-forward: hold an estimate for an in-flight call.
+
+    Upstream model calls cost money while they run and report usage only when
+    they finish, so a concurrent burst can spend past a window that is summed
+    from completed decisions alone. A reservation holds ``per_call_cap`` (the
+    signed per-call ceiling) against the window from admission until the
+    decision is ledgered, so the next caller sees it as already spent.
+    """
+
+    amount_arg: str
+    per_call_cap: Decimal
+    ttl_seconds: float = DEFAULT_RESERVATION_TTL_SECONDS
+
+
+@dataclass(frozen=True)
 class TemporalConfig:
     """A signed, declarative budget for a sequence of decisions."""
 
@@ -161,6 +236,14 @@ class TemporalConfig:
     max_calls: int | None = None
     on_exceed: str = "refuse"
     approval_once: bool = True
+    # Per-principal scope (WP-A2): when "per_agent" every cap is ALSO checked
+    # against one OAuth subject, so 40 rotated accounts cannot share one
+    # budget -- and the manifest-wide caps keep applying (defense in depth).
+    principal_scope: str = "manifest"
+    principal_max_calls: int | None = None
+    principal_amount_cap: Decimal | None = None
+    denied_calls: DeniedCallsConfig | None = None
+    reservation: ReservationConfig | None = None
 
     def in_scope(self, tool: str) -> bool:
         return not self.tools or tool in self.tools
@@ -221,6 +304,78 @@ class TemporalConfig:
         if not isinstance(approval_once, bool):
             raise TemporalConfigError("approval_once must be true or false")
 
+        principal_scope = raw.get("principal_scope", "manifest")
+        if principal_scope not in PRINCIPAL_SCOPES:
+            raise TemporalConfigError(
+                f"principal_scope must be one of {','.join(PRINCIPAL_SCOPES)}"
+            )
+        principal_max_calls = raw.get("principal_max_calls")
+        if principal_max_calls is not None:
+            principal_max_calls = _positive_int(principal_max_calls, "principal_max_calls")
+        principal_amount_cap_raw = raw.get("principal_amount_cap")
+        principal_amount_cap = None
+        if principal_amount_cap_raw is not None:
+            principal_amount_cap = _decimal(principal_amount_cap_raw)
+            if principal_amount_cap is None or principal_amount_cap <= 0:
+                raise TemporalConfigError("principal_amount_cap must be a positive finite number")
+            if amount_arg is None:
+                raise TemporalConfigError("amount_arg is required when principal_amount_cap is set")
+        if (principal_max_calls is not None or principal_amount_cap is not None) and (
+            principal_scope != "per_agent"
+        ):
+            raise TemporalConfigError(
+                "principal_max_calls/principal_amount_cap require principal_scope per_agent"
+            )
+
+        denied_calls_raw = raw.get("denied_calls")
+        denied_calls = None
+        if denied_calls_raw is not None:
+            if not isinstance(denied_calls_raw, Mapping):
+                raise TemporalConfigError("denied_calls must be an object")
+            unknown_denied = sorted(set(denied_calls_raw) - _DENIED_CALLS_KEYS)
+            if unknown_denied:
+                raise TemporalConfigError(
+                    f"unknown denied_calls keys: {','.join(unknown_denied)}"
+                )
+            denied_max = _positive_int(denied_calls_raw.get("max"), "denied_calls.max")
+            denied_cooldown = _positive_seconds(
+                denied_calls_raw.get("cooldown_seconds"), "denied_calls.cooldown_seconds"
+            )
+            denied_window = denied_calls_raw.get("window_seconds")
+            if denied_window is not None:
+                denied_window = _positive_seconds(denied_window, "denied_calls.window_seconds")
+            denied_calls = DeniedCallsConfig(
+                max_denied=denied_max,
+                cooldown_seconds=denied_cooldown,
+                window_seconds=denied_window,
+            )
+
+        reservation_raw = raw.get("reservation")
+        reservation = None
+        if reservation_raw is not None:
+            if not isinstance(reservation_raw, Mapping):
+                raise TemporalConfigError("reservation must be an object")
+            unknown_reservation = sorted(set(reservation_raw) - _RESERVATION_KEYS)
+            if unknown_reservation:
+                raise TemporalConfigError(
+                    f"unknown reservation keys: {','.join(unknown_reservation)}"
+                )
+            reserve_arg = reservation_raw.get("amount_arg")
+            if not isinstance(reserve_arg, str) or not reserve_arg.strip():
+                raise TemporalConfigError("reservation.amount_arg must be a non-empty string")
+            per_call_cap = _decimal(reservation_raw.get("per_call_cap"))
+            if per_call_cap is None or per_call_cap <= 0:
+                raise TemporalConfigError("reservation.per_call_cap must be a positive finite number")
+            ttl = reservation_raw.get("ttl_seconds")
+            ttl = (
+                _positive_seconds(ttl, "reservation.ttl_seconds")
+                if ttl is not None
+                else DEFAULT_RESERVATION_TTL_SECONDS
+            )
+            reservation = ReservationConfig(
+                amount_arg=reserve_arg, per_call_cap=per_call_cap, ttl_seconds=ttl
+            )
+
         return cls(
             window_seconds=window_seconds,
             tools=tools,
@@ -229,6 +384,11 @@ class TemporalConfig:
             max_calls=max_calls,
             on_exceed=on_exceed,
             approval_once=approval_once,
+            principal_scope=principal_scope,
+            principal_max_calls=principal_max_calls,
+            principal_amount_cap=principal_amount_cap,
+            denied_calls=denied_calls,
+            reservation=reservation,
         )
 
 
@@ -246,6 +406,10 @@ class TemporalVerdict:
     remaining_after: dict[str, float] = field(default_factory=dict)
     calls_before: int = 0
     max_calls: int | None = None
+    # Per-principal scope (WP-A2): the subject this verdict was measured for,
+    # and the reservation id held for the call while it is in flight.
+    principal: str | None = None
+    reservation: str | None = None
     # False only for the out-of-scope all-clear path (all_clear): the legacy
     # verdict there is ALLOW ("nothing to object to"), but no sequence rule
     # was consulted at all -- T-164 spells that NOT_APPLICABLE.
@@ -275,6 +439,8 @@ class TemporalVerdict:
             "remaining_after": dict(self.remaining_after),
             "calls_before": self.calls_before,
             "max_calls": self.max_calls,
+            **({"principal": self.principal} if self.principal else {}),
+            **({"reservation": self.reservation} if self.reservation else {}),
         }
 
     def ledger_record(self) -> dict[str, Any]:
@@ -297,6 +463,10 @@ class TemporalVerdict:
             "remaining_after": dict(self.remaining_after),
             "calls_before": self.calls_before,
             "max_calls": self.max_calls,
+            # Additive fields (WP-A2): the principal the window was scoped to
+            # and the reservation this call held. Replay ignores both.
+            **({"principal": self.principal} if self.principal else {}),
+            **({"reservation": self.reservation} if self.reservation else {}),
         }
 
     @classmethod
@@ -335,6 +505,13 @@ class TemporalLedger:
 
     def __init__(self, config: TemporalConfig | None) -> None:
         self.config = config
+        # In-flight holds (WP-A2). Deliberately process-local and bounded by
+        # ttl_seconds: WP-A3 moves them into the durable window store so a
+        # restart cannot forget them. Until then a hung call counts against
+        # the window for at most its TTL and is never released to zero.
+        self._reservations: dict[str, dict[str, Any]] = {}
+        self._reservation_seq = 0
+        self._reservation_lock = threading.Lock()
 
     @classmethod
     def from_manifest(cls, manifest: Any) -> "TemporalLedger | None":
@@ -351,6 +528,7 @@ class TemporalLedger:
         arguments: Mapping[str, Any],
         now: float,
         node: str,
+        principal: str | None = None,
     ) -> TemporalVerdict:
         config = self.config
         if config is None or not config.in_scope(tool):
@@ -358,61 +536,99 @@ class TemporalLedger:
 
         if isinstance(now, bool) or not isinstance(now, (int, float)) or not math.isfinite(float(now)):
             return self._forbidden("sequence_time_unmeasurable")
+        # The window is read once per scope, so a one-shot iterable is
+        # materialised before any of those reads.
+        if not isinstance(entries, (list, tuple)):
+            entries = list(entries)
 
         requested_amount: Decimal | None = None
-        if config.amount_cap is not None:
+        if config.amount_cap is not None or config.principal_amount_cap is not None:
             raw = arguments.get(config.amount_arg) if config.amount_arg is not None else None
             requested_amount = _decimal(raw)
             if requested_amount is None:
                 return self._forbidden(f"sequence_amount_unmeasurable:{config.amount_arg}")
 
-        used_amount, used_calls, history_error = self._usage(entries, node, now)
-        if history_error:
-            return self._forbidden(history_error)
+        # A principal that is already refusing call after call is in
+        # cooldown: the burst check runs before any budget is read, so a
+        # retrying attacker cannot spend the window while it is locked out.
+        burst = self._failure_burst(entries, node, now, principal)
+        if burst is not None:
+            return burst
 
-        if config.max_calls is not None and used_calls >= config.max_calls:
-            return TemporalVerdict(
-                verdict=FORBIDDEN,
-                reasons=[f"sequence_calls_exceeded:{used_calls}>={config.max_calls}"],
-                amount_arg=config.amount_arg,
-                window_seconds=config.window_seconds,
-                used_before={"calls": float(used_calls), "amount": _number(used_amount)},
-                calls_before=used_calls,
-                max_calls=config.max_calls,
-            )
+        scopes: list[tuple[str, str | None]] = []
+        if config.principal_scope == "per_agent":
+            if not isinstance(principal, str) or not principal.strip():
+                # Per-agent windows that cannot name the agent are not a
+                # reason to fall back to the shared budget: refuse.
+                return self._forbidden("sequence_principal_unmeasurable")
+            scopes.append(("principal", principal))
+        scopes.append(("manifest", None))
+
+        measured: list[tuple[str, Decimal, int, Decimal, int]] = []
+        for scope, who in scopes:
+            used_amount, used_calls, history_error = self._usage(entries, node, now, principal=who)
+            if history_error:
+                return self._forbidden(history_error)
+            reserved_amount, reserved_calls = self.active_reservations(now, principal=who)
+            measured.append((scope, used_amount, used_calls, reserved_amount, reserved_calls))
+
+        principal_field = principal if config.principal_scope == "per_agent" else None
+        for scope, _, used_calls, _, reserved_calls in measured:
+            cap_calls = config.max_calls if scope == "manifest" else config.principal_max_calls
+            enforced_calls = used_calls + reserved_calls
+            if cap_calls is not None and enforced_calls >= cap_calls:
+                verdict = self._scope_forbidden(
+                    scope,
+                    f"{_scope_prefix(scope)}calls_exceeded:{enforced_calls}>={cap_calls}",
+                    calls_before=used_calls,
+                    max_calls=cap_calls,
+                )
+                verdict.principal = principal_field
+                return verdict
 
         executed_amount = requested_amount or Decimal(0)
         clamped = False
-        if config.amount_cap is not None:
-            remaining = config.amount_cap - used_amount
+        for scope, used_amount, used_calls, reserved_amount, _ in measured:
+            cap = config.amount_cap if scope == "manifest" else config.principal_amount_cap
+            if cap is None:
+                continue
+            enforced_amount = used_amount + reserved_amount
+            remaining = cap - enforced_amount
             if remaining <= 0:
-                return TemporalVerdict(
-                    verdict=FORBIDDEN,
-                    reasons=[f"sequence_cap_exceeded:{config.amount_arg}"],
-                    amount_arg=config.amount_arg,
-                    window_seconds=config.window_seconds,
-                    requested={config.amount_arg: _number(requested_amount or Decimal(0))},
+                verdict = self._scope_forbidden(
+                    scope,
+                    f"{_scope_prefix(scope)}cap_exceeded:{config.amount_arg}",
                     used_before={config.amount_arg: _number(used_amount)},
                     remaining_after={config.amount_arg: 0.0},
                     calls_before=used_calls,
                     max_calls=config.max_calls,
                 )
+                verdict.principal = principal_field
+                return verdict
             if requested_amount is not None and requested_amount > remaining:
                 if config.on_exceed != "clamp":
-                    return TemporalVerdict(
-                        verdict=FORBIDDEN,
-                        reasons=[f"sequence_cap_exceeded:{config.amount_arg}"],
-                        amount_arg=config.amount_arg,
-                        window_seconds=config.window_seconds,
+                    verdict = self._scope_forbidden(
+                        scope,
+                        f"{_scope_prefix(scope)}cap_exceeded:{config.amount_arg}",
                         requested={config.amount_arg: _number(requested_amount)},
                         used_before={config.amount_arg: _number(used_amount)},
                         remaining_after={config.amount_arg: _number(remaining)},
                         calls_before=used_calls,
                         max_calls=config.max_calls,
                     )
-                executed_amount = remaining
+                    verdict.principal = principal_field
+                    return verdict
+                executed_amount = min(executed_amount, remaining) if executed_amount else remaining
                 clamped = True
 
+        # The recorded evidence stays the ledger-only window (replay() must be
+        # able to recompute it); reservations are enforcement-time state and
+        # are named in the reason text instead.
+        manifest_amount, manifest_calls = Decimal(0), 0
+        for scope, used_amount, used_calls, _, _ in measured:
+            if scope == "manifest":
+                manifest_amount, manifest_calls = used_amount, used_calls
+        cap_for_reason = config.amount_cap if config.amount_cap is not None else config.principal_amount_cap
         reasons: list[str] = []
         if clamped:
             reasons.append(
@@ -420,28 +636,109 @@ class TemporalLedger:
                 % (
                     config.amount_arg,
                     _number(executed_amount),
-                    _number(config.amount_cap),  # type: ignore[arg-type]
+                    _number(cap_for_reason),  # type: ignore[arg-type]
                 )
             )
 
-        verdict = CLAMPED if clamped else ALLOW
+        verdict_word = CLAMPED if clamped else ALLOW
         record = TemporalVerdict(
-            verdict=verdict,
+            verdict=verdict_word,
             reasons=reasons,
             amount_arg=config.amount_arg,
             window_seconds=config.window_seconds,
             requested={config.amount_arg: _number(requested_amount)} if requested_amount is not None else {},
             executed={config.amount_arg: _number(executed_amount)} if config.amount_arg is not None else {},
-            used_before={config.amount_arg: _number(used_amount)} if config.amount_arg is not None else {},
+            used_before={config.amount_arg: _number(manifest_amount)} if config.amount_arg is not None else {},
             remaining_after={
-                config.amount_arg: _number(config.amount_cap - used_amount - executed_amount)
+                config.amount_arg: _number(cap_for_reason - manifest_amount - executed_amount)  # type: ignore[operator]
             }
-            if config.amount_cap is not None and config.amount_arg is not None
+            if cap_for_reason is not None and config.amount_arg is not None
             else {},
-            calls_before=used_calls,
+            calls_before=manifest_calls,
             max_calls=config.max_calls,
+            principal=principal_field,
         )
         return record
+
+    def _scope_forbidden(
+        self,
+        scope: str,
+        reason: str,
+        *,
+        used_before: Mapping[str, float] | None = None,
+        remaining_after: Mapping[str, float] | None = None,
+        requested: Mapping[str, float] | None = None,
+        calls_before: int = 0,
+        max_calls: int | None = None,
+    ) -> TemporalVerdict:
+        config = self.config
+        return TemporalVerdict(
+            verdict=FORBIDDEN,
+            reasons=[reason],
+            amount_arg=getattr(config, "amount_arg", None),
+            window_seconds=getattr(config, "window_seconds", DEFAULT_WINDOW_SECONDS),
+            requested=dict(requested or {}),
+            used_before=dict(used_before or {}),
+            remaining_after=dict(remaining_after or {}),
+            calls_before=calls_before,
+            max_calls=max_calls if max_calls is not None else getattr(config, "max_calls", None),
+        )
+
+    def _failure_burst(
+        self,
+        entries: Iterable[Mapping[str, Any]],
+        node: str,
+        now: float,
+        principal: str | None,
+    ) -> TemporalVerdict | None:
+        """Refuse for a cooldown after too many denials in the window.
+
+        Counts non-compliant in-scope decisions (a refusal did not spend
+        budget, but it is exactly the signal of a rotating swarm). Entries
+        whose own reason is a burst block are not counted, so the block does
+        not extend itself; the cooldown runs from the last genuine denial.
+        """
+        config = self.config
+        burst = config.denied_calls if config is not None else None
+        if burst is None:
+            return None
+        window = burst.window_seconds if burst.window_seconds is not None else config.window_seconds
+        cutoff = float(now) - window
+        denied = 0
+        last: float | None = None
+        for entry in entries:
+            if not isinstance(entry, Mapping):
+                continue
+            if entry.get("node") != node:
+                continue
+            entry_tool = entry.get("tool")
+            if not isinstance(entry_tool, str) or not config.in_scope(entry_tool):
+                continue
+            if config.principal_scope == "per_agent" and entry.get("principal") != principal:
+                continue
+            if entry.get("verdict") == "compliant":
+                continue
+            ts = entry.get("ts")
+            if isinstance(ts, bool) or not isinstance(ts, (int, float)):
+                return self._forbidden("sequence_history_unmeasurable:timestamp")
+            ts = float(ts)
+            if ts < cutoff or ts > float(now):
+                continue
+            reasons = entry.get("reasons") or ()
+            if any(isinstance(r, str) and r.startswith("sequence_failure_burst") for r in reasons):
+                continue
+            denied += 1
+            last = ts if last is None else max(last, ts)
+        if denied >= burst.max_denied and last is not None:
+            remaining = burst.cooldown_seconds - (float(now) - last)
+            if remaining > 0:
+                verdict = self._forbidden(
+                    "sequence_failure_burst:denied=%d>=%d:cooldown_remaining=%d"
+                    % (denied, burst.max_denied, int(math.ceil(remaining)))
+                )
+                verdict.calls_before = denied
+                return verdict
+        return None
 
     def _forbidden(self, reason: str) -> TemporalVerdict:
         config = self.config
@@ -461,6 +758,7 @@ class TemporalLedger:
         entries: Iterable[Mapping[str, Any]],
         node: str,
         now: float,
+        principal: str | None = None,
     ) -> tuple[Decimal, int, str]:
         """Rebuild the window counters from ledger entries (T-313).
 
@@ -472,13 +770,14 @@ class TemporalLedger:
         non-empty error means the history cannot be measured and callers
         must refuse rather than treat the window as empty.
         """
-        return self._usage(entries, node, now)
+        return self._usage(entries, node, now, principal=principal)
 
     def _usage(
         self,
         entries: Iterable[Mapping[str, Any]],
         node: str,
         now: float,
+        principal: str | None = None,
     ) -> tuple[Decimal, int, str]:
         """Sum the executed amount and call count inside one sliding window.
 
@@ -500,6 +799,10 @@ class TemporalLedger:
             if not isinstance(entry, Mapping):
                 continue
             if entry.get("node") != node:
+                continue
+            if principal is not None and entry.get("principal") != principal:
+                # One OAuth subject's window: entries recorded for another
+                # account on the same gateway do not spend this budget.
                 continue
             entry_tool = entry.get("tool")
             if not isinstance(entry_tool, str) or not config.in_scope(entry_tool):
@@ -525,6 +828,99 @@ class TemporalLedger:
                 amount += value
             calls += 1
         return amount, calls, ""
+
+    # ------------------------------------------------------------------
+    # reservations (reserve-before-forward)
+    # ------------------------------------------------------------------
+    def reserve(
+        self,
+        principal: str | None,
+        amount: Any,
+        now: float,
+        ttl_seconds: float | None = None,
+    ) -> str | None:
+        """Hold an estimate for an in-flight call; None when not configured.
+
+        The hold is counted by every later ``admit`` (per principal when the
+        scope is per_agent, and always in the manifest-wide window) until
+        ``settle`` or its TTL. No reservation is ever released to zero
+        without a settlement record.
+        """
+        config = self.config
+        if config is None or config.reservation is None:
+            return None
+        value = _decimal(amount)
+        if value is None or value <= 0:
+            return None
+        ttl = config.reservation.ttl_seconds if ttl_seconds is None else float(ttl_seconds)
+        if not math.isfinite(ttl) or ttl <= 0:
+            return None
+        with self._reservation_lock:
+            self._reservation_seq += 1
+            reservation_id = "res-%d" % self._reservation_seq
+            self._reservations[reservation_id] = {
+                "principal": principal,
+                "amount": value,
+                "created": float(now),
+                "expires": float(now) + ttl,
+                "abandoned": False,
+            }
+            return reservation_id
+
+    def settle(
+        self,
+        reservation_id: str | None,
+        actual: Any = None,
+        now: float | None = None,
+    ) -> dict[str, Any] | None:
+        """Close a reservation with the ledgered actual, or keep the estimate.
+
+        ``actual`` is the amount the ledger entry now records: the hold is
+        dropped because the ledger carries the charge. When no actual is
+        known (aborted or refused call, upstream exception) the estimate
+        stays counted until its TTL and the returned record says so -- a
+        silent release to zero is exactly what this must never do.
+        """
+        if not reservation_id:
+            return None
+        with self._reservation_lock:
+            item = self._reservations.get(reservation_id)
+            if item is None:
+                return None
+            actual_value = _decimal(actual) if actual is not None else None
+            if actual_value is None:
+                item["abandoned"] = True
+                return {
+                    "reservation": reservation_id,
+                    "reserved": _number(item["amount"]),
+                    "actual": None,
+                    "charged": _number(item["amount"]),
+                    "pending_ttl": True,
+                }
+            self._reservations.pop(reservation_id, None)
+            return {
+                "reservation": reservation_id,
+                "reserved": _number(item["amount"]),
+                "actual": _number(actual_value),
+                "charged": _number(actual_value),
+                "pending_ttl": False,
+            }
+
+    def active_reservations(
+        self, now: float, principal: str | None = None
+    ) -> tuple[Decimal, int]:
+        """(amount, count) still held at ``now``; expired holds are dropped."""
+        with self._reservation_lock:
+            for reservation_id, item in list(self._reservations.items()):
+                if float(now) >= item["expires"]:
+                    self._reservations.pop(reservation_id, None)
+            items = [
+                item
+                for item in self._reservations.values()
+                if principal is None or item["principal"] == principal
+            ]
+            amount = sum((item["amount"] for item in items), Decimal(0))
+            return amount, len(items)
 
     # ------------------------------------------------------------------
     # replay and approval-once

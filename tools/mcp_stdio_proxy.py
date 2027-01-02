@@ -1054,6 +1054,23 @@ class LokahiMCPGateway:
             self._log_context_tls.value = _prev_details
         if self.ledger_path:
             append_ledger_line(self.ledger_path, entry)
+        # The decision is durable: close the in-flight hold. A compliant entry
+        # carries the executed amount, so the hold is dropped and the ledger is
+        # the charge; anything else keeps the estimate counted until its TTL.
+        sequence_evidence = extra.get("sequence")
+        reservation_id = (
+            sequence_evidence.get("reservation")
+            if isinstance(sequence_evidence, dict)
+            else None
+        )
+        if reservation_id:
+            temporal_ledger = getattr(self, "temporal", None)
+            if temporal_ledger is not None:
+                actual: float | None = None
+                executed = sequence_evidence.get("executed")
+                if decision.verdict == COMPLIANT and isinstance(executed, dict) and executed:
+                    actual = sum(float(value) for value in executed.values())
+                temporal_ledger.settle(reservation_id, actual, now=now)
         data: dict[str, Any] = {
             "verdict": decision.verdict,
             # T-164: additive outcome next to the legacy verdict -- REFUSED
@@ -1539,7 +1556,8 @@ class LokahiMCPGateway:
         forwarded_arguments = arguments
         if sequence_active:
             temporal = self.temporal.admit(
-                self.ledger.entries, tool_name, arguments, now, self.manifest.node
+                self.ledger.entries, tool_name, arguments, now, self.manifest.node,
+                principal=principal,
             )
             if temporal.verdict == TEMPORAL_FORBIDDEN:
                 return self._record(
@@ -1560,6 +1578,14 @@ class LokahiMCPGateway:
             if temporal.verdict == TEMPORAL_CLAMPED and temporal.amount_arg:
                 forwarded_arguments = dict(arguments)
                 forwarded_arguments[temporal.amount_arg] = temporal.executed[temporal.amount_arg]
+            # Reserve-before-forward (WP-A2): hold the signed per-call ceiling
+            # against the window while this call is in flight. The hold rides
+            # in the sequence record and is settled by _record once the
+            # decision (and its executed amount) is durable.
+            if self.temporal.config is not None and self.temporal.config.reservation is not None:
+                temporal.reservation = self.temporal.reserve(
+                    principal, self.temporal.config.reservation.per_call_cap, now
+                )
 
         # --------------------------------------------------------------
         # Content classifier, Phase 1a/1b (T-359; design doc section 2):
