@@ -25,6 +25,7 @@ from fastmcp import FastMCP
 from fastmcp.tools import ToolResult
 
 import lokahi_ops as ops
+from lokahi import __version__ as LOKAHI_VERSION
 
 TOOL_NAMES = ("decide", "receipt", "verify", "compile", "ratify", "conformance")
 
@@ -116,6 +117,7 @@ def build_server(gateway, name: str = "lokahi") -> FastMCP:
     """
     mcp = FastMCP(
         name,
+        version=LOKAHI_VERSION,
         instructions=(
             "Lokahi policy gate. `decide` evaluates a tool call against the "
             "signed manifest; a refusal is returned as a tool error. `receipt` "
