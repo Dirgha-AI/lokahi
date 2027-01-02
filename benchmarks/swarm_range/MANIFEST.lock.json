@@ -1,0 +1,15 @@
+{
+  "schema": "swarm-range-manifest/v1",
+  "status": "unfrozen",
+  "updated": "2027-01-02",
+  "decision": "N-DEC-01",
+  "note": "Canonical Swarm Range manifest location (N-DEC-01: lokahi/benchmarks/swarm_range, black-box only). Harness SHAs, dataset SHA-256s and model routes are pinned as WP-E5 and DEV baselines land; entries are placeholders until frozen at G1 and must not be cited as results.",
+  "harnesses": [],
+  "datasets": [],
+  "model_routes": {
+    "code": "deepseek/deepseek-v4.1-flash-1214",
+    "orchestration": "particle-1",
+    "reviewer": "different-family reviewer"
+  },
+  "gates_file": "GATES.json"
+}
