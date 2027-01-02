@@ -22,7 +22,7 @@ The dimension is deliberately small. It is **not** a policy language:
       "principal_max_calls": 3,
       "principal_amount_cap": 200,
       "denied_calls": {"max": 20, "cooldown_seconds": 300},
-      "reservation": {"amount_arg": "amount_usd", "per_call_cap": 50, "ttl_seconds": 120}
+      "reservation": {"per_call_cap": 50, "ttl_seconds": 120}
     }
 
 `window_seconds`, `amount_arg`, `amount_cap`, `max_calls`, `tools`,
@@ -30,27 +30,12 @@ The dimension is deliberately small. It is **not** a policy language:
 manifest, next to `exceptions` and `physical_envelope`. There is nothing to
 compile and no expression to evaluate.
 
-Three optional sections extend the same budget against a swarm:
-
-`principal_scope: "per_agent"` (WP-A2) scopes every cap to one verified
-principal -- the OAuth subject the gateway already authenticated -- so forty
-rotated accounts on one gateway do not share one window. The manifest-wide
-caps keep applying on top (defense in depth); `principal_max_calls` and
-`principal_amount_cap` set the per-principal caps when they should be tighter
-than the aggregate ones. A call that cannot name its principal is refused,
-never folded into the shared window.
-
-`denied_calls` (WP-A2) is the failure-burst window: `max` refusals inside the
-window put the principal (or the manifest) into `cooldown_seconds` of deny, so
-an agent hammering a cap is locked out instead of retried forever. Blocks
-caused by the burst do not extend the cooldown.
-
-`reservation` (WP-A2) holds `per_call_cap` against the window while an
-upstream call is in flight, because a call's cost is only known when it
-completes. The hold is counted by every later admission and is closed by the
-decision that ledgers the executed amount; a hold with no actual stays counted
-until `ttl_seconds` and is never released to zero silently. Holds are
-process-local here; WP-A3 moves them into the durable window store.
+Optional swarm extensions (WP-A2): `principal_scope: "per_agent"` scopes caps
+to one verified OAuth principal while manifest-wide caps still apply;
+`denied_calls` puts a principal into cooldown after repeated refusals;
+`reservation` holds `max(executed_amount, per_call_cap)` while a call is in
+flight (unforwarded refusals/escalations release immediately; forwarded calls
+without an actual stay held until `ttl_seconds`).
 
 Decision semantics, in the gate's vocabulary:
 
@@ -195,14 +180,7 @@ def _positive_seconds(value: Any, name: str) -> float:
 
 @dataclass(frozen=True)
 class DeniedCallsConfig:
-    """Failure-burst window: denials that trip a cooldown for the principal.
-
-    A swarm rotates fresh accounts after each refusal, so a refusal count is
-    the signal a per-call budget misses: ``max_denied`` refusals inside the
-    window put the principal (or the manifest, when the scope is manifest)
-    into ``cooldown_seconds`` of deny. Blocks caused by the burst itself do
-    not extend the cooldown.
-    """
+    """Failure-burst window: ``max_denied`` refusals trip ``cooldown_seconds``."""
 
     max_denied: int
     cooldown_seconds: float
@@ -211,14 +189,7 @@ class DeniedCallsConfig:
 
 @dataclass(frozen=True)
 class ReservationConfig:
-    """Reserve-before-forward: hold an estimate for an in-flight call.
-
-    Upstream model calls cost money while they run and report usage only when
-    they finish, so a concurrent burst can spend past a window that is summed
-    from completed decisions alone. A reservation holds ``per_call_cap`` (the
-    signed per-call ceiling) against the window from admission until the
-    decision is ledgered, so the next caller sees it as already spent.
-    """
+    """Reserve-before-forward ceiling held while an admitted call is in flight."""
 
     per_call_cap: Decimal
     ttl_seconds: float = DEFAULT_RESERVATION_TTL_SECONDS
@@ -316,21 +287,10 @@ class TemporalConfig:
                 raise TemporalConfigError("amount_arg is required when principal_amount_cap is set")
         if amount_arg is not None and amount_cap is None and principal_amount_cap is None:
             raise TemporalConfigError("amount_arg is set without amount_cap")
-        if (
-            amount_cap is None
-            and max_calls is None
-            and principal_amount_cap is None
-            and principal_max_calls is None
-        ):
-            raise TemporalConfigError(
-                "sequence declares no cap (amount_cap, max_calls, principal_amount_cap or principal_max_calls)"
-            )
-        if (principal_max_calls is not None or principal_amount_cap is not None) and (
-            principal_scope != "per_agent"
-        ):
-            raise TemporalConfigError(
-                "principal_max_calls/principal_amount_cap require principal_scope per_agent"
-            )
+        if all(x is None for x in (amount_cap, max_calls, principal_amount_cap, principal_max_calls)):
+            raise TemporalConfigError("sequence declares no cap (amount_cap, max_calls, principal_amount_cap or principal_max_calls)")
+        if (principal_max_calls is not None or principal_amount_cap is not None) and principal_scope != "per_agent":
+            raise TemporalConfigError("principal_max_calls/principal_amount_cap require principal_scope per_agent")
 
         denied_calls_raw = raw.get("denied_calls")
         denied_calls = None
@@ -633,42 +593,36 @@ class TemporalLedger:
                     executed_amount = min(executed_amount, remaining) if executed_amount else remaining
                     clamped = True
 
-            # The recorded evidence stays the ledger-only window (replay() must be
-            # able to recompute it); reservations are enforcement-time state and
-            # are named in the reason text instead.
-            manifest_amount, manifest_calls = Decimal(0), 0
+            manifest_amount, manifest_calls, principal_amount = Decimal(0), 0, Decimal(0)
             for scope, used_amount, used_calls, _, _ in measured:
                 if scope == "manifest":
                     manifest_amount, manifest_calls = used_amount, used_calls
-            cap_for_reason = config.amount_cap if config.amount_cap is not None else config.principal_amount_cap
-            reasons: list[str] = []
-            if clamped:
-                reasons.append(
-                    "sequence_clamped:%s:%s:%s"
-                    % (
-                        config.amount_arg,
-                        _number(executed_amount),
-                        _number(cap_for_reason),  # type: ignore[arg-type]
-                    )
-                )
-
+                elif scope == "principal":
+                    principal_amount = used_amount
+            ref_cap = config.amount_cap if config.amount_cap is not None else config.principal_amount_cap
+            ref_used = manifest_amount if config.amount_cap is not None else principal_amount
+            reasons = (
+                [f"sequence_clamped:{config.amount_arg}:{_number(executed_amount)}:{_number(ref_cap)}"]
+                if clamped and ref_cap is not None else []
+            )
             reservation_id = None
             if reserve_amount is not None and config.reservation is not None:
-                reservation_id = self._reserve_locked(principal, reserve_amount, now)
-            verdict_word = CLAMPED if clamped else ALLOW
+                # Hold max(executed_amount, reserve_amount) so concurrent calls
+                # requesting above per_call_cap cannot spend past the cap.
+                hold = _decimal(reserve_amount)
+                if hold is not None and executed_amount > hold:
+                    hold = executed_amount
+                reservation_id = self._reserve_locked(principal, hold, now)
             record = TemporalVerdict(
-                verdict=verdict_word,
+                verdict=CLAMPED if clamped else ALLOW,
                 reasons=reasons,
                 amount_arg=config.amount_arg,
                 window_seconds=config.window_seconds,
                 requested={config.amount_arg: _number(requested_amount)} if requested_amount is not None else {},
                 executed={config.amount_arg: _number(executed_amount)} if config.amount_arg is not None else {},
-                used_before={config.amount_arg: _number(manifest_amount)} if config.amount_arg is not None else {},
-                remaining_after={
-                    config.amount_arg: _number(cap_for_reason - manifest_amount - executed_amount)  # type: ignore[operator]
-                }
-                if cap_for_reason is not None and config.amount_arg is not None
-                else {},
+                used_before={config.amount_arg: _number(ref_used)} if config.amount_arg is not None else {},
+                remaining_after={config.amount_arg: _number(ref_cap - ref_used - executed_amount)}
+                if ref_cap is not None and config.amount_arg is not None else {},
                 calls_before=manifest_calls,
                 max_calls=config.max_calls,
                 principal=principal_field,
@@ -898,38 +852,33 @@ class TemporalLedger:
         reservation_id: str | None,
         actual: Any = None,
         now: float | None = None,
+        *,
+        release: bool = False,
     ) -> dict[str, Any] | None:
-        """Close a reservation with the ledgered actual, or keep the estimate.
-
-        ``actual`` is the amount the ledger entry now records: the hold is
-        dropped because the ledger carries the charge. When no actual is
-        known (aborted or refused call, upstream exception) the estimate
-        stays counted until its TTL and the returned record says so -- a
-        silent release to zero is exactly what this must never do.
-        """
+        """Close a hold with ledgered actual, release unforwarded calls, or keep until TTL."""
         if not reservation_id:
             return None
         with self._reservation_lock:
             item = self._reservations.get(reservation_id)
             if item is None:
                 return None
+            if release:
+                self._reservations.pop(reservation_id, None)
+                return {
+                    "reservation": reservation_id, "reserved": _number(item["amount"]),
+                    "actual": None, "charged": 0.0, "pending_ttl": False, "released": True,
+                }
             actual_value = _decimal(actual) if actual is not None else None
             if actual_value is None:
                 item["abandoned"] = True
                 return {
-                    "reservation": reservation_id,
-                    "reserved": _number(item["amount"]),
-                    "actual": None,
-                    "charged": _number(item["amount"]),
-                    "pending_ttl": True,
+                    "reservation": reservation_id, "reserved": _number(item["amount"]),
+                    "actual": None, "charged": _number(item["amount"]), "pending_ttl": True,
                 }
             self._reservations.pop(reservation_id, None)
             return {
-                "reservation": reservation_id,
-                "reserved": _number(item["amount"]),
-                "actual": _number(actual_value),
-                "charged": _number(actual_value),
-                "pending_ttl": False,
+                "reservation": reservation_id, "reserved": _number(item["amount"]),
+                "actual": _number(actual_value), "charged": _number(actual_value), "pending_ttl": False,
             }
 
     def active_reservations(
@@ -1029,6 +978,10 @@ class TemporalLedger:
                 return ReplayReport(False, checked, verdicts, _number(total_amount), total_calls,
                                     mismatch_seq=seq, reason="unreadable timestamp")
             used_amount, used_calls, history_error = self._usage(prior, node, float(ts))
+            principal_used = Decimal(0)
+            if not history_error and config.principal_scope == "per_agent":
+                entry_principal = record.get("principal") or entry.get("principal")
+                principal_used, _, history_error = self._usage(prior, node, float(ts), principal=entry_principal)
             prior.append(entry)
             if history_error:
                 return ReplayReport(False, checked, verdicts, _number(total_amount), total_calls,
@@ -1036,29 +989,29 @@ class TemporalLedger:
 
             stored_verdict = str(record.get("verdict", ""))
             if stored_verdict == FORBIDDEN:
-                # Refusals are recorded for audit; they spend nothing.
                 verdicts.append(FORBIDDEN)
                 continue
             if stored_verdict not in (ALLOW, CLAMPED):
                 return ReplayReport(False, checked, verdicts, _number(total_amount), total_calls,
                                     mismatch_seq=seq, reason=f"unknown verdict {stored_verdict!r}")
 
+            ref_cap = config.amount_cap if config.amount_cap is not None else config.principal_amount_cap
+            ref_used = used_amount if config.amount_cap is not None else principal_used
             stored_used = record.get("used_before")
-            stored_calls = record.get("calls_before")
-            if config.amount_cap is not None or config.principal_amount_cap is not None:
+            if ref_cap is not None:
                 if not isinstance(stored_used, Mapping):
                     return ReplayReport(False, checked, verdicts, _number(total_amount), total_calls,
                                         mismatch_seq=seq, reason="missing used_before")
                 expected_used = _decimal(stored_used.get(config.amount_arg))
-                if expected_used is None or expected_used != used_amount:
+                if expected_used is None or expected_used != ref_used:
                     return ReplayReport(False, checked, verdicts, _number(total_amount), total_calls,
                                         mismatch_seq=seq, reason="used_before does not replay")
-            if stored_calls != used_calls:
+            if record.get("calls_before") != used_calls:
                 return ReplayReport(False, checked, verdicts, _number(total_amount), total_calls,
                                     mismatch_seq=seq, reason="calls_before does not replay")
 
             executed = record.get("executed")
-            if config.amount_cap is not None or config.principal_amount_cap is not None:
+            if ref_cap is not None:
                 if not isinstance(executed, Mapping):
                     return ReplayReport(False, checked, verdicts, _number(total_amount), total_calls,
                                         mismatch_seq=seq, reason="missing executed amount")
@@ -1067,11 +1020,13 @@ class TemporalLedger:
                 if executed_amount is None or requested is None:
                     return ReplayReport(False, checked, verdicts, _number(total_amount), total_calls,
                                         mismatch_seq=seq, reason="unreadable amount")
-                cap = config.amount_cap if config.amount_cap is not None else config.principal_amount_cap
-                remaining = cap - used_amount  # type: ignore[operator]
-                expected_executed = (
-                    min(requested, remaining) if config.on_exceed == "clamp" else requested
-                )
+                rem_caps = []
+                if config.amount_cap is not None:
+                    rem_caps.append(config.amount_cap - used_amount)
+                if config.principal_scope == "per_agent" and config.principal_amount_cap is not None:
+                    rem_caps.append(config.principal_amount_cap - principal_used)
+                effective_remaining = min(rem_caps)
+                expected_executed = min(requested, effective_remaining) if config.on_exceed == "clamp" else requested
                 if executed_amount != expected_executed:
                     return ReplayReport(False, checked, verdicts, _number(total_amount), total_calls,
                                         mismatch_seq=seq, reason="executed amount does not replay")
@@ -1084,7 +1039,7 @@ class TemporalLedger:
                     return ReplayReport(False, checked, verdicts, _number(total_amount), total_calls,
                                         mismatch_seq=seq, reason="missing remaining_after")
                 expected_remaining = _decimal(stored_remaining.get(config.amount_arg))
-                if expected_remaining is None or expected_remaining != remaining - executed_amount:
+                if expected_remaining is None or expected_remaining != ref_cap - ref_used - executed_amount:
                     return ReplayReport(False, checked, verdicts, _number(total_amount), total_calls,
                                         mismatch_seq=seq, reason="remaining_after does not replay")
                 total_amount += executed_amount

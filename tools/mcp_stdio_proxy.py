@@ -1066,11 +1066,17 @@ class LokahiMCPGateway:
         if reservation_id:
             temporal_ledger = getattr(self, "temporal", None)
             if temporal_ledger is not None:
-                actual: float | None = None
                 executed = sequence_evidence.get("executed")
-                if decision.verdict == COMPLIANT and isinstance(executed, dict) and executed:
-                    actual = sum(float(value) for value in executed.values())
-                temporal_ledger.settle(reservation_id, actual, now=now)
+                if decision.verdict == COMPLIANT:
+                    actual = sum(float(v) for v in executed.values()) if isinstance(executed, dict) and executed else 0.0
+                    temporal_ledger.settle(reservation_id, actual, now=now)
+                else:
+                    # Pre-forward refusals/escalations never executed the call; release hold
+                    # to prevent DoS lockouts. Forwarded executor faults stay held until TTL.
+                    forwarded_fault = "execution" in extra or any(
+                        isinstance(r, str) and r.startswith("executor_") for r in decision.reasons
+                    )
+                    temporal_ledger.settle(reservation_id, None, now=now, release=not forwarded_fault)
         data: dict[str, Any] = {
             "verdict": decision.verdict,
             # T-164: additive outcome next to the legacy verdict -- REFUSED
