@@ -246,3 +246,7 @@ Regionally partitioned transparency logs with cross-realm Merkle consistency pro
 2. **Threshold Ring (FROST) Integration:** Replace independent Ed25519 signatures with RFC 9591 two-round FROST threshold signatures so an aggregating gate never sees individual signatures and a colluding minority cannot reconstruct key shares.
 3. **Transparency Witness Federation:** Deploy immutable Rekor-compatible log instances with Merkle tree consistency checks.
 4. **External Cryptographic Audit:** Formal threat modeling and independent penetration testing.
+
+### Durable Temporal Window & Reservation Store (WP-A3)
+
+Configured via `--window-db` / `LOKAHI_WINDOW_DB`, `tools/lokahi_window_store.py` backs `TemporalLedger` with WAL-mode SQLite (`PRAGMA journal_mode=WAL`, `PRAGMA synchronous=FULL`) so sliding windows, failure-burst cooldowns, and in-flight holds survive `SIGKILL` restarts and serialize atomically across multi-worker gateways (`BEGIN IMMEDIATE`). Pre-forward refusals/escalations release holds immediately; forwarded aborts/crashes remain held until `expires_at` and then charge into `window_events` (`expired_charged`, never reset to zero). Every mutation stamps `ledger_head_hash`; startup rebuilds a missing/corrupt DB from a chain-verified ledger and fails closed (`sequence_store_unmeasurable`, outcome `REFUSED`) on lock/busy/corruption/unwritable paths (`:memory:` refused outside `test_only_memory=True`).

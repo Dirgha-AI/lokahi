@@ -339,10 +339,15 @@ _LEDGER_FSYNC = os.environ.get("LOKAHI_LEDGER_FSYNC", "1") != "0"
 
 
 def append_ledger_line(path: str, entry: dict) -> None:
-    """Append one ledger entry as a JSONL line, flush it, and fsync by default."""
+    """Append one ledger entry as a JSONL line, flock-serialized, flushed and fsynced."""
     line = json.dumps(entry, sort_keys=True) + "\n"
     with _LEDGER_FILE_LOCK:
         with open(path, "a", encoding="utf-8") as f:
+            try:
+                import fcntl
+                fcntl.flock(f.fileno(), fcntl.LOCK_EX)
+            except (ImportError, OSError):
+                pass
             f.write(line)
             f.flush()
             if _LEDGER_FSYNC:
@@ -522,6 +527,8 @@ class LokahiMCPGateway:
         decision_log_sink: Any = None,
         decision_log_path: str | None = None,
         decision_log_mask_keys: Any = None,
+        window_db: str | None = None,
+        window_store: Any = None,
     ) -> None:
         if signer is None:
             raise GatewayConfigError(
@@ -867,14 +874,24 @@ class LokahiMCPGateway:
                 validate_tool_policy(manifest.tools)
             except ValueError:
                 self._policy_error = "invalid_tool_policy"
-        # Stateful sequence dimension. A malformed signed budget refuses every
-        # call rather than silently behaving as if no budget was declared.
+        # Stateful sequence dimension + optional durable SQLite store (WP-A3).
+        self.window_store = window_store
         try:
-            self.temporal = TemporalLedger.from_manifest(manifest)
+            self.temporal = TemporalLedger.from_manifest(manifest, window_store=window_store)
             self._sequence_error: str | None = None
-        except Exception as exc:  # noqa: BLE001 - an unreadable budget refuses, never defaults
+        except Exception as exc:  # noqa: BLE001
             self.temporal = None
             self._sequence_error = f"{type(exc).__name__}: {exc}"
+        if window_db is not None and window_store is None:
+            from lokahi_window_store import WindowStoreError, open_or_rebuild
+            try:
+                head = self.ledger.entries[-1]["hash"] if self.ledger.entries else ""
+                self.window_store = open_or_rebuild(window_db, entries=self.ledger.entries, node=manifest.node,
+                                                    config=self.temporal.config if self.temporal else None, ledger_head_hash=head)
+                if self.temporal is not None:
+                    self.temporal.window_store = self.window_store
+            except (WindowStoreError, OSError) as exc:
+                raise GatewayConfigError(f"cannot open durable window store: {exc}") from exc
 
     def _rebuild_pending_windows(self) -> dict[str, float]:
         """L-05: replay ledger entries to reopen still-pending windows.
@@ -1063,20 +1080,25 @@ class LokahiMCPGateway:
             if isinstance(sequence_evidence, dict)
             else None
         )
-        if reservation_id:
-            temporal_ledger = getattr(self, "temporal", None)
-            if temporal_ledger is not None:
-                executed = sequence_evidence.get("executed")
-                if decision.verdict == COMPLIANT:
-                    actual = sum(float(v) for v in executed.values()) if isinstance(executed, dict) and executed else 0.0
-                    temporal_ledger.settle(reservation_id, actual, now=now)
-                else:
-                    # Pre-forward refusals/escalations never executed the call; release hold
-                    # to prevent DoS lockouts. Forwarded executor faults stay held until TTL.
-                    forwarded_fault = "execution" in extra or any(
-                        isinstance(r, str) and r.startswith("executor_") for r in decision.reasons
+        temporal_ledger = getattr(self, "temporal", None)
+        if temporal_ledger is not None and temporal_ledger.config is not None:
+            executed = sequence_evidence.get("executed") if isinstance(sequence_evidence, dict) else None
+            actual = (sum(float(v) for v in executed.values()) if isinstance(executed, dict) and executed else 0.0) if decision.verdict == COMPLIANT else None
+            forwarded_fault = "execution" in extra or any(isinstance(r, str) and r.startswith("executor_") for r in decision.reasons)
+            if temporal_ledger.window_store is not None and temporal_ledger.config.in_scope(action.tool):
+                is_burst = any(isinstance(r, str) and r.startswith("sequence_failure_burst") for r in decision.reasons)
+                try:
+                    temporal_ledger.record_decision(
+                        self.manifest.node, action.tool, decision.verdict, now,
+                        principal=extra.get("principal") or (sequence_evidence.get("principal") if isinstance(sequence_evidence, dict) else None),
+                        executed_amount=actual if actual is not None else 0, reservation_id=reservation_id,
+                        ledger_seq=entry.get("seq"), ledger_head_hash=entry.get("hash", ""),
+                        is_burst_block=is_burst, release_reservation=(decision.verdict != COMPLIANT and not forwarded_fault),
                     )
-                    temporal_ledger.settle(reservation_id, None, now=now, release=not forwarded_fault)
+                except Exception:  # noqa: BLE001 - ledger entry durable; next admit fails closed
+                    pass
+            elif reservation_id:
+                temporal_ledger.settle(reservation_id, actual, now=now, release=(decision.verdict != COMPLIANT and not forwarded_fault))
         data: dict[str, Any] = {
             "verdict": decision.verdict,
             # T-164: additive outcome next to the legacy verdict -- REFUSED
@@ -1573,6 +1595,7 @@ class LokahiMCPGateway:
                     and self.temporal.config.reservation is not None
                     else None
                 ),
+                ledger_head_hash=self.ledger.entries[-1]["hash"] if self.ledger.entries else "",
             )
             if temporal.verdict == TEMPORAL_FORBIDDEN:
                 return self._record(
@@ -2416,6 +2439,10 @@ def main(argv: list[str] | None = None) -> int:
         help="SQLite token/client revocation store (or set LOKAHI_REVOCATION_DB). Requires OAuth configuration.",
     )
     parser.add_argument(
+        "--window-db",
+        help="SQLite durable temporal window & reservation store (or set LOKAHI_WINDOW_DB).",
+    )
+    parser.add_argument(
         "--allow-hs256-insecure",
         action="store_true",
         default=False,
@@ -2719,6 +2746,7 @@ def main(argv: list[str] | None = None) -> int:
             operator_roles=operator_roles,
             tool_executor=tool_executor,
             decision_log_path=args.decision_log_path,
+            window_db=args.window_db or os.environ.get("LOKAHI_WINDOW_DB"),
             decision_log_mask_keys=args.decision_log_mask_keys,
         )
     except GatewayConfigError as exc:
