@@ -35,11 +35,11 @@ jobs:
           node-version: 24
       - name: Fetch the shared auto-merge guard
         env:
-          GUARD_REF: 7588425a8262d7a82a0a32a1ead56d13df041192
+          GUARD_REF: 9eb40170fed6d9bf807f35f7529cf6ecd639ae08
         run: |
           set -euo pipefail
           curl -fsSL "https://raw.githubusercontent.com/Dirgha-AI/.github/${GUARD_REF}/scripts/auto-merge-guard.mjs" -o "$RUNNER_TEMP/auto-merge-guard.mjs"
       - name: Independent review verdict (exact head, non-author, fails closed)
         env:
           GH_TOKEN: ${{ github.token }}
-        run: node "$RUNNER_TEMP/auto-merge-guard.mjs" --mode review --pr "${{ github.event.pull_request.number }}" --repo "${{ github.repository }}"
+        run: node "$RUNNER_TEMP/auto-merge-guard.mjs" --mode review --pr "${{ github.event.pull_request.number }}" --repo "${{ github.repository }}" --trusted-reviewers salikshah
