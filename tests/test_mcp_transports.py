@@ -129,3 +129,20 @@ def test_both_transports_expose_the_same_tools_and_results(tmp_path):
     assert stdio_result.structured_content == http_result.structured_content
     assert stdio_result.structured_content["ok"] is True
     assert stdio_result.structured_content["policy_digest"] == http_result.structured_content["policy_digest"]
+
+
+def test_mcp_server_reports_the_lokahi_version():
+    import lokahi
+    from lokahi_mcp import build_server
+
+    assert build_server(object()).version == lokahi.__version__
+
+
+def test_mcp_entry_point_chooses_the_fastmcp_stdio_surface(monkeypatch):
+    import mcp_stdio_proxy
+
+    seen = []
+    monkeypatch.setattr(mcp_stdio_proxy, "main", lambda argv=None: seen.append(argv) or 0)
+
+    assert mcp_stdio_proxy.mcp_main(["--manifest", "m.json"]) == 0
+    assert seen == [["--mcp-surface", "fastmcp", "--transport", "stdio", "--manifest", "m.json"]]
