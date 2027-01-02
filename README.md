@@ -69,6 +69,9 @@ pip install "lokahi[signatures]"            # adds Ed25519 signing and the conse
 lokahi-sign keygen --ed25519 --out manifest.key
 lokahi-sign keygen --ed25519 --out reviewer.key
 
+# reviewers.json maps an operator id to the key file that operator signs with
+printf '{"reviewer:alice": "reviewer.key"}\n' > approvers.json
+
 # 2. Sign the manifest
 lokahi-sign manifest --key-file manifest.key \
   --in examples/editorial-desk.manifest.json \
@@ -77,7 +80,7 @@ lokahi-sign manifest --key-file manifest.key \
 # 3. Run the gate between an agent and an MCP server
 lokahi-gate --manifest manifest.json \
   --key-file manifest.key \
-  --approvers examples/approvers.example.json \
+  --approvers approvers.json \
   --approvals approvals.jsonl \
   --ledger lokahi-ledger.jsonl \
   --requester agent:coding-agent \
