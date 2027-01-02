@@ -70,6 +70,8 @@ OPTIONAL_IMPORTS = {
     "sklearn": ("decisions", "scikit-learn"),
     "jsonschema": ("decisions", "jsonschema"),
     "blake3": ("witness", "blake3"),
+    "pqcrypto": ("pq", "pqcrypto"),
+    "dilithium_py": ("pq", "dilithium-py"),
 }
 
 APPROVED_IMPORTS = {**HARD_PACKAGE_IMPORTS, **OPTIONAL_IMPORTS}
