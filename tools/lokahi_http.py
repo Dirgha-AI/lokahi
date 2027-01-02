@@ -3176,6 +3176,14 @@ def build_server(
     """
     if not isinstance(port, int) or not (0 <= port < 65536):
         raise HttpTransportError(f"invalid port: {port!r}")
+    if oauth_verifier is not None and host not in ("127.0.0.1", "localhost", "::1"):
+        algorithms = getattr(oauth_verifier, "algorithms", []) or []
+        hs256_configured = "HS256" in algorithms or bool(getattr(oauth_verifier, "hs256_secret", None))
+        if hs256_configured and not getattr(oauth_verifier, "allow_hs256_insecure", False):
+            raise HttpTransportError(
+                "HS256 bearer tokens are refused on a non-loopback bind unless "
+                "allow_hs256_insecure is set explicitly on the verifier"
+            )
     handler = make_handler(
         gateway,
         path=path,

@@ -2379,6 +2379,16 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--oauth-hs256-secret", help="Shared secret for HS256 tokens (local testing only). Or set LOKAHI_OAUTH_HS256_SECRET.")
     parser.add_argument("--oauth-resource", help="Canonical resource URI published in RFC 9728 metadata.")
     parser.add_argument(
+        "--revocation-db",
+        help="SQLite token/client revocation store (or set LOKAHI_REVOCATION_DB). Requires OAuth configuration.",
+    )
+    parser.add_argument(
+        "--allow-hs256-insecure",
+        action="store_true",
+        default=False,
+        help="Allow HS256 bearer tokens on a non-loopback bind (local testing only; refused by default).",
+    )
+    parser.add_argument(
         "--principal-binding", choices=("auto", "bound", "pep"), default="auto",
         help="AuthZEN/planner principal binding: auto or bound (body principal must equal the "
              "authenticated identity; anonymous assertion is refused), or pep "
@@ -2730,6 +2740,15 @@ def main(argv: list[str] | None = None) -> int:
             resource = args.oauth_resource or f"http://{host}:{port}"
             secret = args.oauth_hs256_secret or os.environ.get("LOKAHI_OAUTH_HS256_SECRET")
             algorithms = [a.strip() for a in (args.oauth_alg or "").split(",") if a.strip()]
+            revocation_db = args.revocation_db or os.environ.get("LOKAHI_REVOCATION_DB")
+            revocation_store = None
+            if revocation_db:
+                try:
+                    from lokahi_revocation import RevocationStore, RevocationStoreError
+
+                    revocation_store = RevocationStore(revocation_db)
+                except (ImportError, RevocationStoreError, OSError) as exc:
+                    return refuse(f"cannot open revocation store: {exc}")
             try:
                 from lokahi_oauth import JWTVerifier, ResourceMetadata
 
@@ -2739,6 +2758,8 @@ def main(argv: list[str] | None = None) -> int:
                     algorithms=algorithms or None,
                     jwks_url=args.oauth_jwks,
                     hs256_secret=secret.encode("utf-8") if secret else None,
+                    revocation_store=revocation_store,
+                    allow_hs256_insecure=args.allow_hs256_insecure,
                 )
                 resource_metadata = ResourceMetadata(
                     resource=resource,
@@ -2746,6 +2767,9 @@ def main(argv: list[str] | None = None) -> int:
                 )
             except (ImportError, ValueError) as exc:
                 return refuse(f"cannot configure OAuth: {exc}")
+
+        if (args.revocation_db or os.environ.get("LOKAHI_REVOCATION_DB")) and oauth_verifier is None:
+            return refuse("--revocation-db requires OAuth configuration (--oauth-issuer/--oauth-audience)")
 
         loopback = host in ("127.0.0.1", "localhost", "::1")
         if not loopback and not tokens and oauth_verifier is None:
