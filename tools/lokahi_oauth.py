@@ -209,6 +209,11 @@ class JWTVerifier:
     jwks_url: JWKS location for RS*/ES* tokens.
     hs256_secret: shared secret for HS256 tokens (local testing only).
     leeway_seconds: clock skew allowance for exp/nbf/iat.
+    revocation_store: optional object with ``is_jti_revoked(jti)`` and
+        ``is_client_revoked(client_id)`` (see ``lokahi_revocation``); a
+        revoked token is refused with ``token_revoked`` / ``client_revoked``.
+    allow_hs256_insecure: explicit opt-in required before an HS256 verifier
+        may be bound on a non-loopback address (checked by lokahi_http).
     """
 
     def __init__(
@@ -220,6 +225,8 @@ class JWTVerifier:
         jwks_url: Optional[str] = None,
         hs256_secret: Optional[bytes] = None,
         leeway_seconds: int = 30,
+        revocation_store=None,
+        allow_hs256_insecure: bool = False,
     ) -> None:
         if not issuers:
             raise ValueError("at least one issuer is required")
@@ -236,6 +243,8 @@ class JWTVerifier:
         self.jwks = JWKSCache(jwks_url) if jwks_url else None
         self.hs256_secret = hs256_secret
         self.leeway = int(leeway_seconds)
+        self.revocation_store = revocation_store
+        self.allow_hs256_insecure = bool(allow_hs256_insecure)
 
     @classmethod
     def from_config(cls, config: dict) -> "JWTVerifier":
@@ -250,6 +259,8 @@ class JWTVerifier:
                 else None
             ),
             leeway_seconds=int(config.get("leeway_seconds", 30)),
+            revocation_store=config.get("revocation_store"),
+            allow_hs256_insecure=bool(config.get("allow_hs256_insecure", False)),
         )
 
     # ------------------------------------------------------------------
@@ -281,7 +292,20 @@ class JWTVerifier:
         signing_input = (parts[0] + "." + parts[1]).encode("ascii")
         signature = _b64url_decode(parts[2])
         self._verify_signature(alg, header.get("kid"), signing_input, signature)
-        return self._verify_claims(payload)
+        claims = self._verify_claims(payload)
+        self._check_revocation(claims)
+        return claims
+
+    def _check_revocation(self, claims: Claims) -> None:
+        store = self.revocation_store
+        if store is None:
+            return
+        jti = claims.raw.get("jti")
+        if isinstance(jti, str) and jti and store.is_jti_revoked(jti):
+            raise OAuthError("token_revoked", "token jti has been revoked")
+        client_id = claims.raw.get("client_id")
+        if isinstance(client_id, str) and client_id and store.is_client_revoked(client_id):
+            raise OAuthError("client_revoked", "OAuth client has been revoked")
 
     # ------------------------------------------------------------------
     def _verify_signature(self, alg: str, kid: Optional[str], signing_input: bytes,
