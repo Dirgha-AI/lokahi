@@ -9,7 +9,9 @@ Run: python3 -m pytest tests/test_temporal_reservation.py
 """
 import os
 import sys
+import threading
 import unittest
+from decimal import Decimal
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.abspath(os.path.join(HERE, ".."))
@@ -40,7 +42,7 @@ class TestReservation(unittest.TestCase):
         "amount_arg": "amount_usd",
         "amount_cap": 100,
         "on_exceed": "refuse",
-        "reservation": {"amount_arg": "amount_usd", "per_call_cap": 30, "ttl_seconds": 60},
+        "reservation": {"per_call_cap": 30, "ttl_seconds": 60},
     }
 
     def test_reservation_config_is_signed_and_validated(self):
@@ -49,10 +51,10 @@ class TestReservation(unittest.TestCase):
         self.assertEqual(config.reservation.per_call_cap, 30)
         self.assertEqual(config.reservation.ttl_seconds, 60)
         for bad in (
-            {"amount_arg": "amount_usd", "per_call_cap": -1},
-            {"amount_arg": "", "per_call_cap": 5},
-            {"amount_arg": "amount_usd", "per_call_cap": 5, "ttl_seconds": 0},
-            {"amount_arg": "amount_usd", "per_call_cap": 5, "unknown": 1},
+            {"per_call_cap": -1},
+            {"per_call_cap": 0},
+            {"per_call_cap": 5, "ttl_seconds": 0},
+            {"per_call_cap": 5, "unknown": 1},
         ):
             with self.subTest(bad=bad):
                 with self.assertRaises(TemporalConfigError):
@@ -87,6 +89,35 @@ class TestReservation(unittest.TestCase):
         allowed = ledger.admit([], "pay_invoice", {"amount_usd": 80}, NOW + 61, NODE,
                                principal="user:alice")
         self.assertEqual(allowed.verdict, ALLOW, allowed.reasons)
+
+    def test_concurrent_admit_and_reserve_cannot_overshoot(self):
+        # Cap 100, a 30 hold per call and a 20 request: at most three calls can
+        # be in flight (3 x 30 = 90 leaves 10 < 20). Before the hold moved into
+        # the admission critical section every thread passed and overshot.
+        ledger = TemporalLedger.from_manifest(make_manifest(self.SEQUENCE))
+        barrier = threading.Barrier(12)
+        results = []
+        results_lock = threading.Lock()
+
+        def worker():
+            barrier.wait()
+            verdict = ledger.admit(
+                [], "pay_invoice", {"amount_usd": 20}, NOW, NODE,
+                principal="user:alice", reserve_amount=30,
+            )
+            with results_lock:
+                results.append(verdict)
+
+        threads = [threading.Thread(target=worker) for _ in range(12)]
+        for thread in threads:
+            thread.start()
+        for thread in threads:
+            thread.join(timeout=10)
+        admitted = [verdict for verdict in results if verdict.allowed]
+        self.assertLessEqual(len(admitted), 3, [v.reasons for v in results if v.allowed])
+        self.assertTrue(all(verdict.reservation for verdict in admitted))
+        held, count = ledger.active_reservations(NOW)
+        self.assertEqual((held, count), (Decimal(30) * len(admitted), len(admitted)))
 
     def test_gateway_ledgers_and_settles_the_hold(self):
         gw = gateway(self.SEQUENCE)

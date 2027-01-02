@@ -58,7 +58,7 @@ RESERVED = {
     "amount_arg": "amount_usd",
     "amount_cap": 100,
     "on_exceed": "refuse",
-    "reservation": {"amount_arg": "amount_usd", "per_call_cap": 30, "ttl_seconds": 60},
+    "reservation": {"per_call_cap": 30, "ttl_seconds": 60},
 }
 
 
@@ -131,6 +131,17 @@ def _tools_call(msg_id=1, amount=None) -> dict:
         "method": "tools/call",
         "params": {"name": "read_meter", "arguments": arguments},
     }
+
+
+def _post_retry(port: int, payload: dict, token: str, attempts: int = 6):
+    """The threading HTTP server keeps a backlog of 5, so a burst can reset."""
+    for attempt in range(attempts):
+        try:
+            return _post(port, payload, token)
+        except (ConnectionResetError, urllib.error.URLError):
+            if attempt == attempts - 1:
+                raise
+            time.sleep(0.05)
 
 
 def _post(port: int, payload: dict, token: str):
@@ -309,6 +320,39 @@ class TestPerPrincipalWindowsOverHttp(unittest.TestCase):
         self.assertTrue(denied["result"]["isError"], denied)
         reasons = _reasons(denied)
         self.assertTrue(any(r.startswith("sequence_calls_exceeded:5>=5") for r in reasons), reasons)
+
+    def test_concurrent_calls_cannot_overshoot_the_window(self):
+        proxy = self._proxy(RESERVED, "concurrent")
+        token = self._token("user:alice")
+        barrier = threading.Barrier(20)
+        results = []
+        results_lock = threading.Lock()
+
+        def worker(index):
+            barrier.wait()
+            status, body = _post_retry(proxy.port, _tools_call(index, amount=20), token)
+            with results_lock:
+                results.append((status, body))
+
+        threads = [threading.Thread(target=worker, args=(i,)) for i in range(20)]
+        for thread in threads:
+            thread.start()
+        for thread in threads:
+            thread.join(timeout=30)
+        self.assertEqual(len(results), 20)
+        allowed = [
+            body for _, body in results
+            if not (body.get("result") or {}).get("isError", False)
+        ]
+        self.assertGreaterEqual(len(allowed), 1)
+        entries = [e for e in proxy.ledger_entries() if e.get("verdict") == "compliant"]
+        executed = [
+            e["sequence"]["executed"]["amount_usd"]
+            for e in entries if isinstance(e.get("sequence"), dict)
+        ]
+        self.assertLessEqual(sum(executed), 100)
+        self.assertEqual(sum(executed), len(allowed) * 20)
+        self.assertTrue(all(e["sequence"].get("reservation") for e in entries))
 
     def test_reservation_is_ledgered_and_settled(self):
         proxy = self._proxy(RESERVED, "reserved")
