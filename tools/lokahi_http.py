@@ -37,6 +37,12 @@ import time
 import types
 from collections.abc import Mapping
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+
+
+class _LokahiHTTPServer(ThreadingHTTPServer):
+    """ThreadingHTTPServer with a burst-safe listen backlog (WP-A3)."""
+
+    request_queue_size = 128
 from typing import Any, Optional
 from urllib.parse import unquote, urlparse
 
@@ -3055,13 +3061,13 @@ def make_handler(
             else:
                 bump("decisions")
 
+            retry_val = _temporal_retry_after(decision.reasons, gateway) if (not dak_blocked and not decision.allowed) else None
+            retry_headers = {"Retry-After": str(retry_val)} if retry_val is not None else None
             accept = self.headers.get("Accept", "")
             if "text/event-stream" in accept:
-                payload = _json_bytes(result)
-                stream = b"event: message\ndata: " + payload + b"\n\n"
-                self._send(200, stream, "text/event-stream")
+                self._send(200, b"event: message\ndata: " + _json_bytes(result) + b"\n\n", "text/event-stream", extra_headers=retry_headers)
             else:
-                self._send(200, _json_bytes(result))
+                self._send(200, _json_bytes(result), extra_headers=retry_headers)
 
     # Reachable for lifecycle management (build_server starts/stops it;
     # direct make_handler callers may start/stop it themselves).
@@ -3092,6 +3098,21 @@ def make_handler(
         relations_config is not None and relations_config.enabled
     )  # type: ignore[attr-defined]
     return Handler
+
+
+def _temporal_retry_after(reasons: list[str], gateway: Any) -> Optional[int]:
+    for r in reasons or ():
+        if isinstance(r, str) and "cooldown_remaining=" in r:
+            try:
+                return max(1, int(r.split("cooldown_remaining=", 1)[1].split(":", 1)[0]))
+            except ValueError:
+                return 1
+        if isinstance(r, str) and r.startswith(("sequence_calls_exceeded", "sequence_principal_calls_exceeded",
+                                                "sequence_cap_exceeded", "sequence_principal_cap_exceeded",
+                                                "sequence_concurrency_exceeded")):
+            cfg = getattr(getattr(gateway, "temporal", None), "config", None)
+            return max(1, int(getattr(cfg, "window_seconds", 60)))
+    return None
 
 
 def build_server(
@@ -3274,7 +3295,7 @@ def build_server(
                 )
         except (OSError, ssl.SSLError) as exc:
             raise HttpTransportError(f"TLS configuration refused: {exc}") from exc
-    server = ThreadingHTTPServer((host, port), handler)
+    server = _LokahiHTTPServer((host, port), handler)
     server.daemon_threads = True
     if ssl_context is not None:
         try:

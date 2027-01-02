@@ -120,7 +120,7 @@ _CONFIG_KEYS = frozenset(
 
 PRINCIPAL_SCOPES = ("manifest", "per_agent")
 _DENIED_CALLS_KEYS = frozenset({"max", "cooldown_seconds", "window_seconds"})
-_RESERVATION_KEYS = frozenset({"per_call_cap", "ttl_seconds"})
+_RESERVATION_KEYS = frozenset({"per_call_cap", "ttl_seconds", "max_concurrent"})
 DEFAULT_RESERVATION_TTL_SECONDS = 120.0
 
 
@@ -193,6 +193,7 @@ class ReservationConfig:
 
     per_call_cap: Decimal
     ttl_seconds: float = DEFAULT_RESERVATION_TTL_SECONDS
+    max_concurrent: int | None = None
 
 
 @dataclass(frozen=True)
@@ -340,7 +341,9 @@ class TemporalConfig:
                 if ttl is not None
                 else DEFAULT_RESERVATION_TTL_SECONDS
             )
-            reservation = ReservationConfig(per_call_cap=per_call_cap, ttl_seconds=ttl)
+            mc = reservation_raw.get("max_concurrent")
+            mc = _positive_int(mc, "reservation.max_concurrent") if mc is not None else None
+            reservation = ReservationConfig(per_call_cap=per_call_cap, ttl_seconds=ttl, max_concurrent=mc)
 
         return cls(
             window_seconds=window_seconds,
@@ -376,6 +379,7 @@ class TemporalVerdict:
     # and the reservation id held for the call while it is in flight.
     principal: str | None = None
     reservation: str | None = None
+    retry_after: int | None = None
     # False only for the out-of-scope all-clear path (all_clear): the legacy
     # verdict there is ALLOW ("nothing to object to"), but no sequence rule
     # was consulted at all -- T-164 spells that NOT_APPLICABLE.
@@ -407,6 +411,7 @@ class TemporalVerdict:
             "max_calls": self.max_calls,
             **({"principal": self.principal} if self.principal else {}),
             **({"reservation": self.reservation} if self.reservation else {}),
+            **({"retry_after": self.retry_after} if self.retry_after is not None else {}),
         }
 
     def ledger_record(self) -> dict[str, Any]:
@@ -469,8 +474,10 @@ class ReplayReport:
 class TemporalLedger:
     """Read and replay the stateful dimension over a hash-chained ledger."""
 
-    def __init__(self, config: TemporalConfig | None) -> None:
+    def __init__(self, config: TemporalConfig | None, *, window_store: Any = None, node: str = "") -> None:
         self.config = config
+        self.window_store = window_store
+        self._store_node = node
         # In-flight holds (WP-A2). Deliberately process-local and bounded by
         # ttl_seconds: WP-A3 moves them into the durable window store so a
         # restart cannot forget them. Until then a hung call counts against
@@ -482,9 +489,9 @@ class TemporalLedger:
         self._reservation_lock = threading.RLock()
 
     @classmethod
-    def from_manifest(cls, manifest: Any) -> "TemporalLedger | None":
+    def from_manifest(cls, manifest: Any, *, window_store: Any = None) -> "TemporalLedger | None":
         config = TemporalConfig.from_manifest(manifest)
-        return cls(config) if config is not None else None
+        return cls(config, window_store=window_store, node=str(getattr(manifest, "node", "") or "")) if config is not None else None
 
     # ------------------------------------------------------------------
     # admission
@@ -498,6 +505,7 @@ class TemporalLedger:
         node: str,
         principal: str | None = None,
         reserve_amount: Any = None,
+        ledger_head_hash: str = "",
     ) -> TemporalVerdict:
         config = self.config
         if config is None or not config.in_scope(tool):
@@ -527,6 +535,9 @@ class TemporalLedger:
                 return self._forbidden("sequence_principal_unmeasurable")
             scopes.append(("principal", principal))
         scopes.append(("manifest", None))
+
+        if self.window_store is not None:
+            return self._admit_via_store(tool, now, node, principal, requested_amount, reserve_amount, ledger_head_hash)
 
         # A principal that is already refusing call after call is in
         # cooldown: the burst check runs before any budget is read, so a
@@ -629,6 +640,52 @@ class TemporalLedger:
                 reservation=reservation_id,
             )
         return record
+
+    def _admit_via_store(self, tool: str, now: float, node: str, principal: str | None,
+                         requested_amount: Decimal | None, reserve_amount: Any, ledger_head_hash: str) -> TemporalVerdict:
+        config = self.config
+        assert config is not None
+        res_dec = _decimal(reserve_amount) if reserve_amount is not None else None
+        try:
+            res = self.window_store.admit_and_reserve(config, node, tool, float(now), principal=principal,
+                                                      requested_amount=requested_amount, reserve_amount=res_dec, ledger_head_hash=ledger_head_hash)
+        except Exception as exc:  # noqa: BLE001 - fail closed on store lock/corruption
+            return self._forbidden(f"sequence_store_unmeasurable:{type(exc).__name__}")
+        principal_field = principal if config.principal_scope == "per_agent" else None
+        if res["verdict"] == FORBIDDEN:
+            v = self._scope_forbidden(
+                res.get("scope", "manifest"), res["reason"],
+                used_before={config.amount_arg: _number(res["used_before"])} if "used_before" in res and config.amount_arg else None,
+                remaining_after={config.amount_arg: _number(res["remaining_after"])} if "remaining_after" in res and config.amount_arg else None,
+                requested={config.amount_arg: _number(res["requested"])} if res.get("requested") is not None and config.amount_arg else None,
+                calls_before=res.get("calls_before", 0), max_calls=res.get("max_calls"),
+            )
+            v.principal, v.retry_after = principal_field, res.get("retry_after")
+            return v
+        ex, m_amt, m_calls, p_amt = res["executed_amount"], res["manifest_amount"], res["manifest_calls"], res["principal_amount"]
+        ref_cap = config.amount_cap if config.amount_cap is not None else config.principal_amount_cap
+        ref_used = m_amt if config.amount_cap is not None else p_amt
+        reasons = [f"sequence_clamped:{config.amount_arg}:{_number(ex)}:{_number(ref_cap)}"] if res.get("clamped") and ref_cap is not None else []
+        return TemporalVerdict(
+            verdict=res["verdict"], reasons=reasons, amount_arg=config.amount_arg, window_seconds=config.window_seconds,
+            requested={config.amount_arg: _number(requested_amount)} if requested_amount is not None else {},
+            executed={config.amount_arg: _number(ex)} if config.amount_arg is not None else {},
+            used_before={config.amount_arg: _number(ref_used)} if config.amount_arg is not None else {},
+            remaining_after={config.amount_arg: _number(ref_cap - ref_used - ex)} if ref_cap is not None and config.amount_arg is not None else {},
+            calls_before=m_calls, max_calls=config.max_calls, principal=principal_field, reservation=res.get("reservation"),
+        )
+
+    def record_decision(self, node: str, tool: str, verdict: str, now: float, *, principal: str | None = None,
+                        executed_amount: Any = 0, reservation_id: str | None = None, ledger_seq: int | None = None,
+                        ledger_head_hash: str = "", is_burst_block: bool = False, release_reservation: bool = False):
+        if self.window_store is None:
+            return None
+        amt = _decimal(executed_amount) if executed_amount is not None else Decimal(0)
+        return self.window_store.record_decision(
+            node, tool, verdict, float(now), principal=principal, executed_amount=amt if amt is not None else Decimal(0),
+            reservation_id=reservation_id, ledger_seq=ledger_seq, ledger_head_hash=ledger_head_hash,
+            is_burst_block=is_burst_block, release_reservation=release_reservation,
+        )
 
     def _scope_forbidden(
         self,
@@ -740,6 +797,12 @@ class TemporalLedger:
         non-empty error means the history cannot be measured and callers
         must refuse rather than treat the window as empty.
         """
+        if self.window_store is not None and self.config is not None:
+            try:
+                amt, calls = self.window_store.usage(self.config, node, float(now), principal=principal)
+                return amt, calls, ""
+            except Exception as exc:  # noqa: BLE001
+                return Decimal(0), 0, f"sequence_store_unmeasurable:{type(exc).__name__}"
         return self._usage(entries, node, now, principal=principal)
 
     def _usage(
@@ -816,6 +879,13 @@ class TemporalLedger:
         ``settle`` or its TTL. No reservation is ever released to zero
         without a settlement record.
         """
+        if self.window_store is not None:
+            config = self.config
+            val = _decimal(amount)
+            if config is None or config.reservation is None or val is None or val <= 0:
+                return None
+            ttl = config.reservation.ttl_seconds if ttl_seconds is None else float(ttl_seconds)
+            return self.window_store.reserve(self._store_node, config.tools[0] if config.tools else "*", principal, val, float(now), ttl)
         with self._reservation_lock:
             return self._reserve_locked(principal, amount, now, ttl_seconds)
 
@@ -858,6 +928,8 @@ class TemporalLedger:
         """Close a hold with ledgered actual, release unforwarded calls, or keep until TTL."""
         if not reservation_id:
             return None
+        if self.window_store is not None:
+            return self.window_store.settle(reservation_id, _decimal(actual) if actual is not None else None, now=now, release=release)
         with self._reservation_lock:
             item = self._reservations.get(reservation_id)
             if item is None:
@@ -885,6 +957,8 @@ class TemporalLedger:
         self, now: float, principal: str | None = None
     ) -> tuple[Decimal, int]:
         """(amount, count) still held at ``now``; expired holds are dropped."""
+        if self.window_store is not None:
+            return self.window_store.active_reservations(self._store_node, float(now), principal=principal, config=self.config)
         with self._reservation_lock:
             return self._active_reservations_locked(now, principal=principal)
 
