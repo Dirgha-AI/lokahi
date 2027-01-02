@@ -135,7 +135,7 @@ _CONFIG_KEYS = frozenset(
 
 PRINCIPAL_SCOPES = ("manifest", "per_agent")
 _DENIED_CALLS_KEYS = frozenset({"max", "cooldown_seconds", "window_seconds"})
-_RESERVATION_KEYS = frozenset({"amount_arg", "per_call_cap", "ttl_seconds"})
+_RESERVATION_KEYS = frozenset({"per_call_cap", "ttl_seconds"})
 DEFAULT_RESERVATION_TTL_SECONDS = 120.0
 
 
@@ -220,7 +220,6 @@ class ReservationConfig:
     decision is ledgered, so the next caller sees it as already spent.
     """
 
-    amount_arg: str
     per_call_cap: Decimal
     ttl_seconds: float = DEFAULT_RESERVATION_TTL_SECONDS
 
@@ -286,8 +285,6 @@ class TemporalConfig:
                 raise TemporalConfigError("amount_cap must be a positive finite number")
             if not isinstance(amount_arg, str) or not amount_arg.strip():
                 raise TemporalConfigError("amount_arg is required when amount_cap is set")
-        elif amount_arg is not None:
-            raise TemporalConfigError("amount_arg is set without amount_cap")
 
         max_calls = raw.get("max_calls")
         if max_calls is not None:
@@ -320,6 +317,8 @@ class TemporalConfig:
                 raise TemporalConfigError("principal_amount_cap must be a positive finite number")
             if amount_arg is None:
                 raise TemporalConfigError("amount_arg is required when principal_amount_cap is set")
+        if amount_arg is not None and amount_cap is None and principal_amount_cap is None:
+            raise TemporalConfigError("amount_arg is set without amount_cap")
         if (principal_max_calls is not None or principal_amount_cap is not None) and (
             principal_scope != "per_agent"
         ):
@@ -360,9 +359,12 @@ class TemporalConfig:
                 raise TemporalConfigError(
                     f"unknown reservation keys: {','.join(unknown_reservation)}"
                 )
-            reserve_arg = reservation_raw.get("amount_arg")
-            if not isinstance(reserve_arg, str) or not reserve_arg.strip():
-                raise TemporalConfigError("reservation.amount_arg must be a non-empty string")
+            if amount_cap is None and raw.get("principal_amount_cap") is None:
+                # A hold protects an amount window; with only max_calls the
+                # call itself is already counted and the hold would double it.
+                raise TemporalConfigError(
+                    "reservation requires amount_cap or principal_amount_cap"
+                )
             per_call_cap = _decimal(reservation_raw.get("per_call_cap"))
             if per_call_cap is None or per_call_cap <= 0:
                 raise TemporalConfigError("reservation.per_call_cap must be a positive finite number")
@@ -372,9 +374,7 @@ class TemporalConfig:
                 if ttl is not None
                 else DEFAULT_RESERVATION_TTL_SECONDS
             )
-            reservation = ReservationConfig(
-                amount_arg=reserve_arg, per_call_cap=per_call_cap, ttl_seconds=ttl
-            )
+            reservation = ReservationConfig(per_call_cap=per_call_cap, ttl_seconds=ttl)
 
         return cls(
             window_seconds=window_seconds,
@@ -511,7 +511,9 @@ class TemporalLedger:
         # the window for at most its TTL and is never released to zero.
         self._reservations: dict[str, dict[str, Any]] = {}
         self._reservation_seq = 0
-        self._reservation_lock = threading.Lock()
+        # Reentrant: admit() holds it across the budget read AND the hold it
+        # inserts, so two callers can never both pass the same free budget.
+        self._reservation_lock = threading.RLock()
 
     @classmethod
     def from_manifest(cls, manifest: Any) -> "TemporalLedger | None":
@@ -529,6 +531,7 @@ class TemporalLedger:
         now: float,
         node: str,
         principal: str | None = None,
+        reserve_amount: Any = None,
     ) -> TemporalVerdict:
         config = self.config
         if config is None or not config.in_scope(tool):
@@ -548,6 +551,17 @@ class TemporalLedger:
             if requested_amount is None:
                 return self._forbidden(f"sequence_amount_unmeasurable:{config.amount_arg}")
 
+        scopes: list[tuple[str, str | None]] = []
+        if config.principal_scope == "per_agent":
+            if not isinstance(principal, str) or not principal.strip():
+                # Per-agent windows that cannot name the agent are not a
+                # reason to fall back to the shared budget: refuse. Checked
+                # before the burst so an anonymous call is never measured
+                # against another identity's failures.
+                return self._forbidden("sequence_principal_unmeasurable")
+            scopes.append(("principal", principal))
+        scopes.append(("manifest", None))
+
         # A principal that is already refusing call after call is in
         # cooldown: the burst check runs before any budget is read, so a
         # retrying attacker cannot spend the window while it is locked out.
@@ -555,109 +569,105 @@ class TemporalLedger:
         if burst is not None:
             return burst
 
-        scopes: list[tuple[str, str | None]] = []
-        if config.principal_scope == "per_agent":
-            if not isinstance(principal, str) or not principal.strip():
-                # Per-agent windows that cannot name the agent are not a
-                # reason to fall back to the shared budget: refuse.
-                return self._forbidden("sequence_principal_unmeasurable")
-            scopes.append(("principal", principal))
-        scopes.append(("manifest", None))
+        with self._reservation_lock:
+            measured: list[tuple[str, Decimal, int, Decimal, int]] = []
+            for scope, who in scopes:
+                used_amount, used_calls, history_error = self._usage(entries, node, now, principal=who)
+                if history_error:
+                    return self._forbidden(history_error)
+                reserved_amount, reserved_calls = self._active_reservations_locked(now, principal=who)
+                measured.append((scope, used_amount, used_calls, reserved_amount, reserved_calls))
 
-        measured: list[tuple[str, Decimal, int, Decimal, int]] = []
-        for scope, who in scopes:
-            used_amount, used_calls, history_error = self._usage(entries, node, now, principal=who)
-            if history_error:
-                return self._forbidden(history_error)
-            reserved_amount, reserved_calls = self.active_reservations(now, principal=who)
-            measured.append((scope, used_amount, used_calls, reserved_amount, reserved_calls))
+            principal_field = principal if config.principal_scope == "per_agent" else None
+            for scope, _, used_calls, _, reserved_calls in measured:
+                cap_calls = config.max_calls if scope == "manifest" else config.principal_max_calls
+                enforced_calls = used_calls + reserved_calls
+                if cap_calls is not None and enforced_calls >= cap_calls:
+                    verdict = self._scope_forbidden(
+                        scope,
+                        f"{_scope_prefix(scope)}calls_exceeded:{enforced_calls}>={cap_calls}",
+                        calls_before=used_calls,
+                        max_calls=cap_calls,
+                    )
+                    verdict.principal = principal_field
+                    return verdict
 
-        principal_field = principal if config.principal_scope == "per_agent" else None
-        for scope, _, used_calls, _, reserved_calls in measured:
-            cap_calls = config.max_calls if scope == "manifest" else config.principal_max_calls
-            enforced_calls = used_calls + reserved_calls
-            if cap_calls is not None and enforced_calls >= cap_calls:
-                verdict = self._scope_forbidden(
-                    scope,
-                    f"{_scope_prefix(scope)}calls_exceeded:{enforced_calls}>={cap_calls}",
-                    calls_before=used_calls,
-                    max_calls=cap_calls,
-                )
-                verdict.principal = principal_field
-                return verdict
-
-        executed_amount = requested_amount or Decimal(0)
-        clamped = False
-        for scope, used_amount, used_calls, reserved_amount, _ in measured:
-            cap = config.amount_cap if scope == "manifest" else config.principal_amount_cap
-            if cap is None:
-                continue
-            enforced_amount = used_amount + reserved_amount
-            remaining = cap - enforced_amount
-            if remaining <= 0:
-                verdict = self._scope_forbidden(
-                    scope,
-                    f"{_scope_prefix(scope)}cap_exceeded:{config.amount_arg}",
-                    used_before={config.amount_arg: _number(used_amount)},
-                    remaining_after={config.amount_arg: 0.0},
-                    calls_before=used_calls,
-                    max_calls=config.max_calls,
-                )
-                verdict.principal = principal_field
-                return verdict
-            if requested_amount is not None and requested_amount > remaining:
-                if config.on_exceed != "clamp":
+            executed_amount = requested_amount or Decimal(0)
+            clamped = False
+            for scope, used_amount, used_calls, reserved_amount, _ in measured:
+                cap = config.amount_cap if scope == "manifest" else config.principal_amount_cap
+                if cap is None:
+                    continue
+                enforced_amount = used_amount + reserved_amount
+                remaining = cap - enforced_amount
+                if remaining <= 0:
                     verdict = self._scope_forbidden(
                         scope,
                         f"{_scope_prefix(scope)}cap_exceeded:{config.amount_arg}",
-                        requested={config.amount_arg: _number(requested_amount)},
                         used_before={config.amount_arg: _number(used_amount)},
-                        remaining_after={config.amount_arg: _number(remaining)},
+                        remaining_after={config.amount_arg: 0.0},
                         calls_before=used_calls,
                         max_calls=config.max_calls,
                     )
                     verdict.principal = principal_field
                     return verdict
-                executed_amount = min(executed_amount, remaining) if executed_amount else remaining
-                clamped = True
+                if requested_amount is not None and requested_amount > remaining:
+                    if config.on_exceed != "clamp":
+                        verdict = self._scope_forbidden(
+                            scope,
+                            f"{_scope_prefix(scope)}cap_exceeded:{config.amount_arg}",
+                            requested={config.amount_arg: _number(requested_amount)},
+                            used_before={config.amount_arg: _number(used_amount)},
+                            remaining_after={config.amount_arg: _number(remaining)},
+                            calls_before=used_calls,
+                            max_calls=config.max_calls,
+                        )
+                        verdict.principal = principal_field
+                        return verdict
+                    executed_amount = min(executed_amount, remaining) if executed_amount else remaining
+                    clamped = True
 
-        # The recorded evidence stays the ledger-only window (replay() must be
-        # able to recompute it); reservations are enforcement-time state and
-        # are named in the reason text instead.
-        manifest_amount, manifest_calls = Decimal(0), 0
-        for scope, used_amount, used_calls, _, _ in measured:
-            if scope == "manifest":
-                manifest_amount, manifest_calls = used_amount, used_calls
-        cap_for_reason = config.amount_cap if config.amount_cap is not None else config.principal_amount_cap
-        reasons: list[str] = []
-        if clamped:
-            reasons.append(
-                "sequence_clamped:%s:%s:%s"
-                % (
-                    config.amount_arg,
-                    _number(executed_amount),
-                    _number(cap_for_reason),  # type: ignore[arg-type]
+            # The recorded evidence stays the ledger-only window (replay() must be
+            # able to recompute it); reservations are enforcement-time state and
+            # are named in the reason text instead.
+            manifest_amount, manifest_calls = Decimal(0), 0
+            for scope, used_amount, used_calls, _, _ in measured:
+                if scope == "manifest":
+                    manifest_amount, manifest_calls = used_amount, used_calls
+            cap_for_reason = config.amount_cap if config.amount_cap is not None else config.principal_amount_cap
+            reasons: list[str] = []
+            if clamped:
+                reasons.append(
+                    "sequence_clamped:%s:%s:%s"
+                    % (
+                        config.amount_arg,
+                        _number(executed_amount),
+                        _number(cap_for_reason),  # type: ignore[arg-type]
+                    )
                 )
-            )
 
-        verdict_word = CLAMPED if clamped else ALLOW
-        record = TemporalVerdict(
-            verdict=verdict_word,
-            reasons=reasons,
-            amount_arg=config.amount_arg,
-            window_seconds=config.window_seconds,
-            requested={config.amount_arg: _number(requested_amount)} if requested_amount is not None else {},
-            executed={config.amount_arg: _number(executed_amount)} if config.amount_arg is not None else {},
-            used_before={config.amount_arg: _number(manifest_amount)} if config.amount_arg is not None else {},
-            remaining_after={
-                config.amount_arg: _number(cap_for_reason - manifest_amount - executed_amount)  # type: ignore[operator]
-            }
-            if cap_for_reason is not None and config.amount_arg is not None
-            else {},
-            calls_before=manifest_calls,
-            max_calls=config.max_calls,
-            principal=principal_field,
-        )
+            reservation_id = None
+            if reserve_amount is not None and config.reservation is not None:
+                reservation_id = self._reserve_locked(principal, reserve_amount, now)
+            verdict_word = CLAMPED if clamped else ALLOW
+            record = TemporalVerdict(
+                verdict=verdict_word,
+                reasons=reasons,
+                amount_arg=config.amount_arg,
+                window_seconds=config.window_seconds,
+                requested={config.amount_arg: _number(requested_amount)} if requested_amount is not None else {},
+                executed={config.amount_arg: _number(executed_amount)} if config.amount_arg is not None else {},
+                used_before={config.amount_arg: _number(manifest_amount)} if config.amount_arg is not None else {},
+                remaining_after={
+                    config.amount_arg: _number(cap_for_reason - manifest_amount - executed_amount)  # type: ignore[operator]
+                }
+                if cap_for_reason is not None and config.amount_arg is not None
+                else {},
+                calls_before=manifest_calls,
+                max_calls=config.max_calls,
+                principal=principal_field,
+                reservation=reservation_id,
+            )
         return record
 
     def _scope_forbidden(
@@ -846,6 +856,17 @@ class TemporalLedger:
         ``settle`` or its TTL. No reservation is ever released to zero
         without a settlement record.
         """
+        with self._reservation_lock:
+            return self._reserve_locked(principal, amount, now, ttl_seconds)
+
+    def _reserve_locked(
+        self,
+        principal: str | None,
+        amount: Any,
+        now: float,
+        ttl_seconds: float | None = None,
+    ) -> str | None:
+        """Insert a hold; callers already hold ``_reservation_lock``."""
         config = self.config
         if config is None or config.reservation is None:
             return None
@@ -855,17 +876,16 @@ class TemporalLedger:
         ttl = config.reservation.ttl_seconds if ttl_seconds is None else float(ttl_seconds)
         if not math.isfinite(ttl) or ttl <= 0:
             return None
-        with self._reservation_lock:
-            self._reservation_seq += 1
-            reservation_id = "res-%d" % self._reservation_seq
-            self._reservations[reservation_id] = {
-                "principal": principal,
-                "amount": value,
-                "created": float(now),
-                "expires": float(now) + ttl,
-                "abandoned": False,
-            }
-            return reservation_id
+        self._reservation_seq += 1
+        reservation_id = "res-%d" % self._reservation_seq
+        self._reservations[reservation_id] = {
+            "principal": principal,
+            "amount": value,
+            "created": float(now),
+            "expires": float(now) + ttl,
+            "abandoned": False,
+        }
+        return reservation_id
 
     def settle(
         self,
@@ -911,16 +931,22 @@ class TemporalLedger:
     ) -> tuple[Decimal, int]:
         """(amount, count) still held at ``now``; expired holds are dropped."""
         with self._reservation_lock:
-            for reservation_id, item in list(self._reservations.items()):
-                if float(now) >= item["expires"]:
-                    self._reservations.pop(reservation_id, None)
-            items = [
-                item
-                for item in self._reservations.values()
-                if principal is None or item["principal"] == principal
-            ]
-            amount = sum((item["amount"] for item in items), Decimal(0))
-            return amount, len(items)
+            return self._active_reservations_locked(now, principal=principal)
+
+    def _active_reservations_locked(
+        self, now: float, principal: str | None = None
+    ) -> tuple[Decimal, int]:
+        """``active_reservations`` for callers already holding the lock."""
+        for reservation_id, item in list(self._reservations.items()):
+            if float(now) >= item["expires"]:
+                self._reservations.pop(reservation_id, None)
+        items = [
+            item
+            for item in self._reservations.values()
+            if principal is None or item["principal"] == principal
+        ]
+        amount = sum((item["amount"] for item in items), Decimal(0))
+        return amount, len(items)
 
     # ------------------------------------------------------------------
     # replay and approval-once

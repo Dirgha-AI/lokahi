@@ -1558,6 +1558,15 @@ class LokahiMCPGateway:
             temporal = self.temporal.admit(
                 self.ledger.entries, tool_name, arguments, now, self.manifest.node,
                 principal=principal,
+                # Reserve-before-forward (WP-A2): the hold is inserted in the
+                # same critical section as the budget check, so two callers
+                # can never both pass the same free budget.
+                reserve_amount=(
+                    self.temporal.config.reservation.per_call_cap
+                    if self.temporal.config is not None
+                    and self.temporal.config.reservation is not None
+                    else None
+                ),
             )
             if temporal.verdict == TEMPORAL_FORBIDDEN:
                 return self._record(
@@ -1578,14 +1587,6 @@ class LokahiMCPGateway:
             if temporal.verdict == TEMPORAL_CLAMPED and temporal.amount_arg:
                 forwarded_arguments = dict(arguments)
                 forwarded_arguments[temporal.amount_arg] = temporal.executed[temporal.amount_arg]
-            # Reserve-before-forward (WP-A2): hold the signed per-call ceiling
-            # against the window while this call is in flight. The hold rides
-            # in the sequence record and is settled by _record once the
-            # decision (and its executed amount) is durable.
-            if self.temporal.config is not None and self.temporal.config.reservation is not None:
-                temporal.reservation = self.temporal.reserve(
-                    principal, self.temporal.config.reservation.per_call_cap, now
-                )
 
         # --------------------------------------------------------------
         # Content classifier, Phase 1a/1b (T-359; design doc section 2):
