@@ -290,9 +290,6 @@ class TemporalConfig:
         if max_calls is not None:
             max_calls = _positive_int(max_calls, "max_calls")
 
-        if amount_cap is None and max_calls is None:
-            raise TemporalConfigError("sequence declares neither amount_cap nor max_calls")
-
         on_exceed = str(raw.get("on_exceed", "refuse"))
         if on_exceed not in ON_EXCEED:
             raise TemporalConfigError(f"on_exceed must be one of {','.join(ON_EXCEED)}")
@@ -319,6 +316,15 @@ class TemporalConfig:
                 raise TemporalConfigError("amount_arg is required when principal_amount_cap is set")
         if amount_arg is not None and amount_cap is None and principal_amount_cap is None:
             raise TemporalConfigError("amount_arg is set without amount_cap")
+        if (
+            amount_cap is None
+            and max_calls is None
+            and principal_amount_cap is None
+            and principal_max_calls is None
+        ):
+            raise TemporalConfigError(
+                "sequence declares no cap (amount_cap, max_calls, principal_amount_cap or principal_max_calls)"
+            )
         if (principal_max_calls is not None or principal_amount_cap is not None) and (
             principal_scope != "per_agent"
         ):
@@ -829,7 +835,7 @@ class TemporalLedger:
             if not isinstance(record, Mapping):
                 return Decimal(0), 0, f"sequence_history_unmeasurable:{entry_tool}"
             executed = record.get("executed")
-            if config.amount_cap is not None:
+            if config.amount_cap is not None or config.principal_amount_cap is not None:
                 if not isinstance(executed, Mapping):
                     return Decimal(0), 0, f"sequence_history_unmeasurable:{entry_tool}"
                 value = _decimal(executed.get(config.amount_arg))
@@ -1039,7 +1045,7 @@ class TemporalLedger:
 
             stored_used = record.get("used_before")
             stored_calls = record.get("calls_before")
-            if config.amount_cap is not None:
+            if config.amount_cap is not None or config.principal_amount_cap is not None:
                 if not isinstance(stored_used, Mapping):
                     return ReplayReport(False, checked, verdicts, _number(total_amount), total_calls,
                                         mismatch_seq=seq, reason="missing used_before")
@@ -1052,7 +1058,7 @@ class TemporalLedger:
                                     mismatch_seq=seq, reason="calls_before does not replay")
 
             executed = record.get("executed")
-            if config.amount_cap is not None:
+            if config.amount_cap is not None or config.principal_amount_cap is not None:
                 if not isinstance(executed, Mapping):
                     return ReplayReport(False, checked, verdicts, _number(total_amount), total_calls,
                                         mismatch_seq=seq, reason="missing executed amount")
@@ -1061,7 +1067,8 @@ class TemporalLedger:
                 if executed_amount is None or requested is None:
                     return ReplayReport(False, checked, verdicts, _number(total_amount), total_calls,
                                         mismatch_seq=seq, reason="unreadable amount")
-                remaining = config.amount_cap - used_amount
+                cap = config.amount_cap if config.amount_cap is not None else config.principal_amount_cap
+                remaining = cap - used_amount  # type: ignore[operator]
                 expected_executed = (
                     min(requested, remaining) if config.on_exceed == "clamp" else requested
                 )
