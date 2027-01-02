@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
 """Tests for hybrid Ed25519 + ML-DSA (NIST FIPS 204) receipts.
 
-Real FIPS 204 ML-DSA only: pqcrypto (PQClean) or dilithium-py. When neither
-is installed, ML-DSA cases skip with the named extra (lokahi[pq]); the
+Real final FIPS 204 ML-DSA only: dilithium-py's ML_DSA_44/65 classes. When the
+backend is missing, ML-DSA cases skip with the named extra (lokahi[pq]); the
 classical-compatibility, downgrade-policy and tamper cases still run.
 """
 
@@ -194,7 +194,7 @@ class HybridReceiptTest(unittest.TestCase):
         self.assertEqual(pq.verify_pq_receipt(half, require_pq=True).reason, "pq_required")
         code = (
             "import sys; sys.path.insert(0, %r);"
-            "sys.modules['pqcrypto'] = None; sys.modules['dilithium_py'] = None\n"
+            "sys.modules['dilithium_py'] = None\n"
             "from witness import pq_receipts as pq\n"
             "from witness.ledger.receipts import ReceiptError\n"
             "try:\n    pq.pq_backend(pq.HYBRID_44)\n"
@@ -204,15 +204,14 @@ class HybridReceiptTest(unittest.TestCase):
         done = subprocess.run([sys.executable, "-c", code], capture_output=True, text=True)
         self.assertEqual((done.returncode, done.stdout.strip()), (0, "missing_dependency"), done.stderr)
         try:
-            from dilithium_py.ml_dsa import ML_DSA_44
-            from pqcrypto.sign import ml_dsa_44 as pqcrypto_44
+            from dilithium_py.dilithium import Dilithium2, Dilithium3
+            from dilithium_py.ml_dsa import ML_DSA_44, ML_DSA_65
         except ImportError:
             return
-        public, secret = ML_DSA_44.keygen()
         message = bytes(range(32))
-        signature = ML_DSA_44.sign(secret, message)
-        self.assertIsNone(pqcrypto_44.verify(public, message, signature))
-        self.assertEqual(len(signature), 2420)
+        for round3, fips in ((Dilithium2, ML_DSA_44), (Dilithium3, ML_DSA_65)):
+            public, secret = round3.keygen()
+            self.assertFalse(fips.verify(public, message, round3.sign(secret, message)))
 
 
 if __name__ == "__main__":

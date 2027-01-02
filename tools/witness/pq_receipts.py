@@ -7,15 +7,17 @@ and ``ed25519+ml-dsa-65`` (classical half in ``pubkey``/``sig``; ``pq_alg``,
 ``pq_pubkey`` and ``pq_sig`` hold the FIPS 204 half over the same BLAKE3
 envelope digest). Verification is offline and fail-closed: ``require_pq=True``
 and/or ``min_alg`` refuses classical-only receipts, stripped or tampered PQ
-halves, unknown algorithms and unknown policies as named FAILs. ML-DSA is a
-real FIPS 204 library (``pqcrypto``, else ``dilithium-py``); a missing backend
-is a named ``missing_dependency`` refusal, never a mock. See
+halves, unknown algorithms and unknown policies as named FAILs. ML-DSA is the
+final NIST FIPS 204 ``dilithium-py`` ``ML_DSA_44``/``ML_DSA_65`` classes (never
+round-3 Dilithium or ``pqcrypto``); a missing FIPS 204 backend is a named
+``missing_dependency`` refusal, never a mock or a pre-standard signature. See
 docs/PQC-HYBRID-RECEIPTS.md.
 """
 
 from __future__ import annotations
 
 import copy
+import inspect
 from dataclasses import dataclass
 from typing import Any, Mapping
 
@@ -41,7 +43,13 @@ PQ_REASONS = (
 
 
 def pq_backend(alg: str):
-    """Return ``(name, keygen, sign, verify)`` for a real ML-DSA backend."""
+    """Return ``(name, keygen, sign, verify)`` for a final FIPS 204 ML-DSA backend.
+
+    Only ``dilithium-py``'s FIPS 204 ``dilithium_py.ml_dsa`` classes are used.
+    Round-3 ``Dilithium2/3`` and ``pqcrypto`` are never used; without a FIPS
+    204 class this is a named ``missing_dependency`` refusal, never an
+    incompatible pre-standard signature.
+    """
     if alg not in PQ_PARAMS:
         raise _receipts.ReceiptError("unsupported_algorithm", "no ML-DSA backend for %r" % (alg,))
 
@@ -55,22 +63,17 @@ def pq_backend(alg: str):
         return verify
 
     try:
-        from pqcrypto.sign import ml_dsa_44, ml_dsa_65
-
-        module = ml_dsa_44 if alg == HYBRID_44 else ml_dsa_65
-        return "pqcrypto", module.keygen, module.sign, verify_with(
-            lambda pk, msg, sig: module.verify(pk, msg, sig) is None)
-    except ImportError:
-        pass
-    try:
         from dilithium_py.ml_dsa import ML_DSA_44, ML_DSA_65
-
-        cls = ML_DSA_44 if alg == HYBRID_44 else ML_DSA_65
-        return "dilithium-py", cls.keygen, cls.sign, verify_with(
-            lambda pk, msg, sig: bool(cls.verify(pk, msg, sig)))
     except ImportError:
         raise _receipts.ReceiptError(
-            "missing_dependency", "ML-DSA requires the 'pq' extra: pip install 'lokahi[pq]'") from None
+            "missing_dependency",
+            "ML-DSA requires the final FIPS 204 backend dilithium-py: pip install 'lokahi[pq]'") from None
+    cls = ML_DSA_44 if alg == HYBRID_44 else ML_DSA_65
+    if "ctx" not in inspect.signature(cls.sign).parameters:
+        raise _receipts.ReceiptError(
+            "unsupported_scheme", "%s is not the final FIPS 204 ML-DSA class" % cls.__name__)
+    return "dilithium-py", cls.keygen, cls.sign, verify_with(
+        lambda pk, msg, sig: bool(cls.verify(pk, msg, sig)))
 
 
 def _ed25519():

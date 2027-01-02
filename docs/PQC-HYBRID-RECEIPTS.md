@@ -30,19 +30,31 @@ reason, detail)`; every fault is `FAIL`:
   `unsupported_scheme`), unknown algorithm/policy (`unsupported_algorithm`,
   `unsupported_policy`).
 
-ML-DSA uses a real FIPS 204 library, imported lazily: `pqcrypto` (compiled
-PQClean) first, then `dilithium-py`; a missing backend raises
-`missing_dependency` ("pip install 'lokahi[pq]'"), never a mock or silent pass.
+ML-DSA uses the final NIST FIPS 204 library, imported lazily: `dilithium-py`'s
+`ML_DSA_44`/`ML_DSA_65` classes. Round-3 Dilithium (`Dilithium2/3`) and
+`pqcrypto` are never used; without a FIPS 204 class the backend raises
+`missing_dependency` ("pip install 'lokahi[pq]'"), never a mock, a round-3
+signature or a silent pass.
 
-## Measured overhead (lane-lokahi, 4 vCPU, Python 3.13.5, pqcrypto, 500 iters)
+Cross-runtime interop with `@noble/post-quantum@0.8.2` (Node) is proven by
+`tests/witness/test_pq_fips204_interop.py`: pinned empty-context vectors in
+`tests/witness/fixtures/noble_fips204_vectors.json` (four ML-DSA-44 and four
+ML-DSA-65 key pairs, each with a hedged and a deterministic signature over a
+32-byte digest) verify Noble -> Lokahi 4/4 per parameter set, reject 1-byte
+tampers 4/4, and match Noble's deterministic signatures byte for byte in the
+Lokahi -> Noble direction (live Node verification when `NOBLE_PQ_MODULE` is
+set).
+
+## Measured overhead (lane-lokahi, 4 vCPU, Python 3.13.5, dilithium-py 1.5.1, 500 iters)
 
 `scripts/bench_pq_receipts.py --iters 500 --warmup 50`:
 
 | Algorithm | Sign p50 µs | Sign p95 µs | Sign p99 µs | Verify p50 µs | Verify p95 µs | Verify p99 µs | Receipt bytes |
 |---|---:|---:|---:|---:|---:|---:|---:|
-| `ed25519` | 69.57 | 117.02 | 234.06 | 92.14 | 138.10 | 213.74 | 648 |
-| `ed25519+ml-dsa-44` | 4614.42 | 4950.27 | 5188.83 | 226.82 | 308.35 | 347.23 | 8178 |
-| `ed25519+ml-dsa-65` | 6313.70 | 6652.97 | 6819.93 | 289.96 | 378.42 | 413.32 | 11236 |
+| `ed25519` | 69.68 | 80.26 | 127.05 | 92.42 | 101.99 | 144.12 | 648 |
+| `ed25519+ml-dsa-44` | 16857.05 | 47091.03 | 69484.14 | 4311.54 | 4908.89 | 5272.75 | 8178 |
+| `ed25519+ml-dsa-65` | 28117.93 | 83866.24 | 139811.06 | 6743.63 | 7705.92 | 8101.55 | 11236 |
 
-ML-DSA signing dominates (≈4.5–6.2 ms p50); verification stays sub-ms
-(≈0.23–0.29 ms p50) and receipt JSON grows by ≈7.5–10.6 KiB.
+Pure-Python ML-DSA signing dominates (≈16.9–28.1 ms p50, with periodic GC
+spikes in the p95/p99 tail); verification stays a few ms (≈4.3–6.7 ms p50)
+and receipt JSON grows by ≈7.5–10.6 KiB.
