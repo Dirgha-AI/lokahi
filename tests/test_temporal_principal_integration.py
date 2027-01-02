@@ -371,5 +371,25 @@ class TestPerPrincipalWindowsOverHttp(unittest.TestCase):
         )
 
 
+    def test_concurrent_requests_above_per_call_cap_cannot_overspend(self):
+        proxy = self._proxy(RESERVED, "concurrent_gt_cap")
+        token = self._token("user:alice")
+        barrier, results, lock = threading.Barrier(8), [], threading.Lock()
+        def worker(idx):
+            barrier.wait()
+            status, body = _post_retry(proxy.port, _tools_call(idx, amount=60), token)
+            with lock:
+                results.append((status, body))
+        threads = [threading.Thread(target=worker, args=(i,)) for i in range(8)]
+        for t in threads:
+            t.start()
+        for t in threads:
+            t.join(timeout=30)
+        allowed = [b for _, b in results if not (b.get("result") or {}).get("isError", False)]
+        self.assertEqual(len(allowed), 1)
+        entries = [e for e in proxy.ledger_entries() if e.get("verdict") == "compliant"]
+        self.assertEqual(sum(e["sequence"]["executed"]["amount_usd"] for e in entries), 60.0)
+
+
 if __name__ == "__main__":
     unittest.main()

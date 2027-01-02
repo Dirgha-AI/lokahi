@@ -114,6 +114,7 @@ class TestReservation(unittest.TestCase):
         for thread in threads:
             thread.join(timeout=10)
         admitted = [verdict for verdict in results if verdict.allowed]
+        self.assertGreaterEqual(len(admitted), 1)
         self.assertLessEqual(len(admitted), 3, [v.reasons for v in results if v.allowed])
         self.assertTrue(all(verdict.reservation for verdict in admitted))
         held, count = ledger.active_reservations(NOW)
@@ -145,6 +146,36 @@ class TestReservation(unittest.TestCase):
         self.assertFalse(denied["allowed"], denied)
         # A refused call never reaches the forward seam, so it holds nothing.
         self.assertEqual(gw.temporal.active_reservations(NOW), (0, 0))
+
+
+    def test_concurrent_request_larger_than_per_call_cap_never_overspends(self):
+        ledger = TemporalLedger.from_manifest(make_manifest(self.SEQUENCE))
+        barrier, results, lock = threading.Barrier(8), [], threading.Lock()
+        def worker():
+            barrier.wait()
+            v = ledger.admit([], "pay_invoice", {"amount_usd": 60}, NOW, NODE, principal="user:alice", reserve_amount=30)
+            with lock:
+                results.append(v)
+        threads = [threading.Thread(target=worker) for _ in range(8)]
+        for t in threads:
+            t.start()
+        for t in threads:
+            t.join(timeout=10)
+        admitted = [v for v in results if v.allowed]
+        self.assertEqual(len(admitted), 1)
+        self.assertEqual(ledger.active_reservations(NOW), (Decimal(60), 1))
+
+    def test_unforwarded_refusal_does_not_exhaust_shared_window(self):
+        m = make_manifest(self.SEQUENCE)
+        m.tools["pay_invoice"]["class"] = "irreversible"
+        m.sign(Signer(KEY))
+        from mcp_stdio_proxy import ApprovalStore, LokahiMCPGateway
+        gw = LokahiMCPGateway(m, Signer(KEY), approvers={}, approval_store=ApprovalStore())
+        for i in range(4):
+            self.assertFalse(gw.intercept(call("pay_invoice", {"meter_id": "M-1", "amount_usd": 1}, i), now=NOW, principal="user:alice")["allowed"])
+        self.assertEqual(gw.temporal.active_reservations(NOW), (0, 0))
+        bob = gw.temporal.admit(gw.ledger.entries, "pay_invoice", {"amount_usd": 20}, NOW, NODE, principal="user:bob")
+        self.assertEqual(bob.verdict, ALLOW, bob.reasons)
 
 
 if __name__ == "__main__":

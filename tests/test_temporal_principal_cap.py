@@ -68,5 +68,17 @@ class TestPrincipalOnlyAmountCap(unittest.TestCase):
         self.assertEqual(report.total_executed, 40.0)
 
 
+    def test_replay_accepts_combined_and_principal_only_clamps(self):
+        for seq in (
+            {**PRINCIPAL_ONLY, "amount_cap": 100, "on_exceed": "clamp"},
+            {**PRINCIPAL_ONLY, "on_exceed": "clamp"},
+        ):
+            gw = gateway(seq)
+            self.assertTrue(gw.intercept(call("pay_invoice", {"meter_id": "M-1", "amount_usd": 60}, 1), principal="user:alice")["allowed"])
+            self.assertTrue(gw.intercept(call("pay_invoice", {"meter_id": "M-1", "amount_usd": 50}, 2), principal="user:bob")["allowed"])
+            rep = gw.temporal.replay(gw.ledger.entries, gw.manifest.node)
+            self.assertTrue(rep.ok, rep.reason)
+
+
 if __name__ == "__main__":
     unittest.main()
