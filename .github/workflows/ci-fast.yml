@@ -163,10 +163,17 @@ jobs:
       with:
         sparse-checkout: scripts
 
+    - name: Fetch the shared auto-merge guard
+      env:
+        GUARD_REF: 7588425a8262d7a82a0a32a1ead56d13df041192
+      run: |
+        set -euo pipefail
+        curl -fsSL "https://raw.githubusercontent.com/Dirgha-AI/.github/${GUARD_REF}/scripts/auto-merge-guard.mjs" -o "$RUNNER_TEMP/auto-merge-guard.mjs"
+
     - name: Deterministic review guard (scope, tests, founder gate, blast radius)
       env:
         GH_TOKEN: ${{ github.token }}
         REPO: ${{ github.repository }}
         PR_NUMBER: ${{ github.event.pull_request.number }}
         HEAD_SHA: ${{ github.event.merge_group.head_commit.id }}
-      run: node scripts/auto-merge-guard.mjs --mode review --pr "$PR_NUMBER" --sha "$HEAD_SHA" --repo "$REPO"
+      run: node "$RUNNER_TEMP/auto-merge-guard.mjs" --mode review --pr "$PR_NUMBER" --sha "$HEAD_SHA" --repo "$REPO"
