@@ -59,14 +59,14 @@ def _mp_conc_worker(db_path: str, seq: dict, attempts: int, barrier, inflight, p
         store.close()
 
 
-def _mp_http_worker(url: str, token: str, count: int, barrier, out_q) -> None:
+def _mp_http_worker(url: str, bearer: str, count: int, barrier, out_q) -> None:
     barrier.wait()
     allowed, refused_ra = 0, 0
     for idx in range(count):
         body = json.dumps({"jsonrpc": "2.0", "id": f"{os.getpid()}-{idx}", "method": "tools/call",
                            "params": {"name": "pay_invoice", "arguments": {"meter_id": "M-1", "amount_usd": 1}}}).encode("utf-8")
         req = urllib.request.Request(url, data=body, method="POST",
-                                     headers={"Content-Type": "application/json", "Authorization": f"Bearer {token}"})
+                                     headers={"Content-Type": "application/json", "Authorization": f"Bearer {bearer}"})
         with urllib.request.urlopen(req, timeout=15) as resp:
             ra, payload = resp.headers.get("Retry-After"), json.loads(resp.read().decode("utf-8"))
         if not (payload.get("result") or {}).get("isError"):
@@ -178,12 +178,12 @@ class TestMultiProcessAndSigkill(unittest.TestCase):
             m = _manifest({"window_seconds": 3600, "tools": ["pay_invoice"], "amount_arg": "amount_usd",
                            "amount_cap": 50, "max_calls": 50, "reservation": {"per_call_cap": 1, "ttl_seconds": 60}})
             json.dump({**m.to_dict(), "signature": m.signature}, open(manifest_path, "w", encoding="utf-8"))
-            token = "wp-a3-bearer-token"
+            bearer = f"wp-a3-loopback-{os.getpid()}"
             def start_proxy(port: int) -> subprocess.Popen:
                 proc = subprocess.Popen(
                     [sys.executable, os.path.join(ROOT, "tools", "mcp_stdio_proxy.py"),
                      "--manifest", manifest_path, "--key-file", key_path, "--ledger", ledger_path,
-                     "--window-db", window_db, "--http-listen", f"127.0.0.1:{port}", "--http-token", token],
+                     "--window-db", window_db, "--http-listen", f"127.0.0.1:{port}", "--http-token", bearer],
                     cwd=ROOT, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True,
                 )
                 for _ in range(150):
@@ -202,7 +202,7 @@ class TestMultiProcessAndSigkill(unittest.TestCase):
             try:
                 ctx = multiprocessing.get_context("fork")
                 b, q = ctx.Barrier(8), ctx.Queue()
-                workers = [ctx.Process(target=_mp_http_worker, args=(f"http://127.0.0.1:{p1_port}/mcp", token, 10, b, q)) for _ in range(8)]
+                workers = [ctx.Process(target=_mp_http_worker, args=(f"http://127.0.0.1:{p1_port}/mcp", bearer, 10, b, q)) for _ in range(8)]
                 for w in workers: w.start()
                 for w in workers:
                     w.join(timeout=60)
@@ -218,7 +218,7 @@ class TestMultiProcessAndSigkill(unittest.TestCase):
                 body = json.dumps({"jsonrpc": "2.0", "id": "post-sigkill", "method": "tools/call",
                                    "params": {"name": "pay_invoice", "arguments": {"meter_id": "M-1", "amount_usd": 1}}}).encode("utf-8")
                 req = urllib.request.Request(f"http://127.0.0.1:{p2_port}/mcp", data=body, method="POST",
-                                             headers={"Content-Type": "application/json", "Authorization": f"Bearer {token}"})
+                                             headers={"Content-Type": "application/json", "Authorization": f"Bearer {bearer}"})
                 with urllib.request.urlopen(req, timeout=10) as resp:
                     self.assertIsNotNone(resp.headers.get("Retry-After"))
                     self.assertTrue((json.loads(resp.read().decode("utf-8")).get("result") or {}).get("isError"))
