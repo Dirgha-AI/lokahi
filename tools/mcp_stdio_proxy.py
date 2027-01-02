@@ -1027,6 +1027,9 @@ class LokahiMCPGateway:
         for key in ("action_digest", "sequence", "approval_fingerprints", "content_classifier", "approval_window_closes", "layerA", "execution"):
             if extra.get(key) is not None:
                 evidence_extra[key] = extra[key]
+        principal_id = getattr(action, "principal", None)
+        if principal_id:
+            evidence_extra["principal"] = principal_id
         if isinstance(decision.trace, dict):
             if decision.rule_id:
                 evidence_extra["rule_id"] = decision.rule_id
@@ -1064,6 +1067,8 @@ class LokahiMCPGateway:
             "ledger_seq": entry["seq"],
             "ledger_hash": entry["hash"],
         }
+        if principal_id:
+            data["principal_id"] = principal_id
         if decision.verdict != COMPLIANT:
             # L6: every denial/refusal/indeterminate carries a finite code
             # plus a human reason beside the legacy reasons list.
@@ -1249,6 +1254,7 @@ class LokahiMCPGateway:
         now: float | None = None,
         consumer: str | None = None,
         explain: str = "none",
+        principal: str | None = None,
     ) -> dict[str, Any]:
         """Decide one JSON-RPC 2.0 request. Non-`tools/call` methods pass through.
 
@@ -1278,7 +1284,7 @@ class LokahiMCPGateway:
             return self._malformed_call(rpc_msg, now, "missing_tool_name")
 
         try:
-            return self._intercept_inner(rpc_msg, now, consumer, explain)
+            return self._intercept_inner(rpc_msg, now, consumer, explain, principal)
         except Exception as exc:  # noqa: BLE001 - fail closed on any cascade exception
             if self.failsecure is not None:
                 try:
@@ -1299,6 +1305,7 @@ class LokahiMCPGateway:
                         jurisdiction=self.manifest.jurisdiction,
                         requester_operator=self.default_operator,
                         purpose="failsecure_transition",
+                        principal=principal,
                     ), now)
                 except Exception:  # noqa: BLE001 - fall through to self-contained DENY
                     pass
@@ -1309,7 +1316,7 @@ class LokahiMCPGateway:
     # ------------------------------------------------------------------
     def _intercept_inner(
         self, rpc_msg: dict[str, Any], now: float, consumer: str | None = None,
-        explain: str = "none",
+        explain: str = "none", principal: str | None = None,
     ) -> dict[str, Any]:
         """Inner intercept logic: all cascade layers. May raise on failure."""
         params = rpc_msg.get("params")
@@ -1325,6 +1332,7 @@ class LokahiMCPGateway:
             jurisdiction=self.manifest.jurisdiction,
             requester_operator=self.default_operator,
             purpose=f"mcp:{tool_name}",
+            principal=principal,
         )
 
         # ------------------------------------------------------------------
@@ -1511,6 +1519,7 @@ class LokahiMCPGateway:
             population_affecting=bool(policy.get("population_affecting", False)),
             stores_in=list(policy.get("stores_in", [])),
             physical_params=physical_params,
+            principal=principal,
         )
 
         # --------------------------------------------------------------
@@ -2381,6 +2390,11 @@ def main(argv: list[str] | None = None) -> int:
              "(use <issuer>#<client_id> when the verifier accepts multiple issuers).",
     )
     parser.add_argument(
+        "--trusted-pep-ips",
+        help="Comma-separated socket peer IPs/CIDRs whose x-dirgha-principal header may assert "
+             "the principal. Empty (default) ignores the header everywhere.",
+    )
+    parser.add_argument(
         "--bearer-principals",
         help="JSON file mapping static bearer token -> principal for --principal-binding bound.",
     )
@@ -2742,6 +2756,9 @@ def main(argv: list[str] | None = None) -> int:
         trusted_pep_clients = [
             c.strip() for c in (args.trusted_pep_client or "").split(",") if c.strip()
         ]
+        trusted_pep_ips = [
+            c.strip() for c in (args.trusted_pep_ips or "").split(",") if c.strip()
+        ]
         bearer_principals = None
         if args.bearer_principals:
             try:
@@ -2759,6 +2776,7 @@ def main(argv: list[str] | None = None) -> int:
             oauth_verifier=oauth_verifier,
             principal_binding=args.principal_binding,
             trusted_pep_clients=trusted_pep_clients or None,
+            trusted_pep_ips=trusted_pep_ips or None,
             bearer_principals=bearer_principals,
             resource_metadata=resource_metadata,
             approval_link_key=getattr(notifier, "key", None),

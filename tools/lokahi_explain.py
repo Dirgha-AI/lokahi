@@ -214,6 +214,9 @@ def build_inputs(
         "exceptions_used": int(_field(action, "exceptions_used", 0) or 0),
         "physical_params": _field(action, "physical_params", None),
     }
+    action_principal = _field(action, "principal", None)
+    if action_principal is not None:
+        action_doc["principal"] = action_principal
     manifest_doc = {
         "node": _field(manifest, "node", ""),
         "informational": sorted(str(x) for x in (_field(manifest, "informational", []) or [])),

@@ -771,6 +771,7 @@ class Action:
     declared_by: str | None = None     # set when the requester declares an emergency
     exceptions_used: int = 0           # emergency calls already consumed in current window
     physical_params: dict | None = None  # Optional embodied robotics trajectory parameters
+    principal: str | None = None       # verified principal id (WP-A1); absent on legacy actions
 
 
 @dataclass
@@ -799,6 +800,8 @@ def compute_action_digest(manifest: Manifest, action: Action, round_nonce: str =
     }
     if action.physical_params is not None:
         action_payload["physical_params"] = action.physical_params
+    if action.principal is not None:
+        action_payload["principal"] = action.principal
     blob = canonical(manifest.to_dict()) + b"|" + canonical(action_payload)
     return hashlib.sha256(blob).hexdigest()
 
