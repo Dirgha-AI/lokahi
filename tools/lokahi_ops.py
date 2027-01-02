@@ -62,6 +62,7 @@ class DecideRequest:
     request_id: Any = 1
     now: Optional[float] = None
     consumer: Optional[str] = None
+    principal: Optional[str] = None
     message: Optional[dict[str, Any]] = None
     attributes: dict[str, Any] = field(default_factory=dict)
     explain: str = "none"
@@ -71,7 +72,8 @@ class DecideRequest:
 
     @classmethod
     def from_rpc(cls, message: dict[str, Any], *, now: float | None = None,
-                 consumer: str | None = None, explain: str = "none") -> "DecideRequest":
+                 consumer: str | None = None, principal: str | None = None,
+                 explain: str = "none") -> "DecideRequest":
         params = message.get("params") if isinstance(message, dict) else None
         params = params if isinstance(params, dict) else {}
         raw_tool = params.get("name")
@@ -81,6 +83,7 @@ class DecideRequest:
             request_id=message.get("id") if isinstance(message, dict) else None,
             now=now,
             consumer=consumer,
+            principal=principal,
             message=message,
             explain=explain,
         )
@@ -332,6 +335,7 @@ def decide(gateway: "LokahiMCPGateway", request: DecideRequest) -> DecideResult:
     try:
         intercept = gateway.intercept
         supports_explain = False
+        supports_principal = False
         try:
             import inspect
             sig = inspect.signature(intercept)
@@ -339,17 +343,22 @@ def decide(gateway: "LokahiMCPGateway", request: DecideRequest) -> DecideResult:
                 "explain" in sig.parameters
                 or any(p.kind == inspect.Parameter.VAR_KEYWORD for p in sig.parameters.values())
             )
+            supports_principal = (
+                "principal" in sig.parameters
+                or any(p.kind == inspect.Parameter.VAR_KEYWORD for p in sig.parameters.values())
+            )
         except (TypeError, ValueError):
             supports_explain = False
+            supports_principal = False
+        kwargs: dict[str, Any] = {
+            "now": request.now,
+            "consumer": request.consumer,
+        }
         if supports_explain:
-            response = intercept(
-                message, now=request.now, consumer=request.consumer,
-                explain=request.explain,
-            )
-        else:
-            response = intercept(
-                message, now=request.now, consumer=request.consumer,
-            )
+            kwargs["explain"] = request.explain
+        if supports_principal:
+            kwargs["principal"] = request.principal
+        response = intercept(message, **kwargs)
     finally:
         if tls is not None and log_ctx is not None:
             tls.value = previous_ctx

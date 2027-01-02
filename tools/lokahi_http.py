@@ -52,6 +52,7 @@ import lokahi_ops
 import lokahi_planner
 import lokahi_policy_bundles
 import lokahi_policy_repository
+import lokahi_principal
 import lokahi_receipt_viewer
 import lokahi_schema
 import lokahi_xacml
@@ -99,6 +100,7 @@ def make_handler(
     spiffe_trust_domains=None,
     trusted_pep_clients=None,
     trusted_pep_tokens=None,
+    trusted_pep_ips=None,
     bearer_principals=None,
     resource_metadata=None,
     approval_link_key: Optional[bytes] = None,
@@ -185,6 +187,13 @@ def make_handler(
     PEPs permitted to assert a body principal even in bound mode. Every
     authenticated decision response echoes ``context.pep`` so an asserted
     subject is never silent.
+
+    ``trusted_pep_ips`` (socket peer addresses or CIDR networks) is the only
+    way a request header can assert a principal: when the peer is inside the
+    allowlist, ``x-dirgha-principal`` replaces the credential's principal;
+    otherwise the header is ignored. The verified principal (see
+    ``lokahi_principal``) reaches the gateway on the ``/mcp`` route as
+    ``principal_id`` on the receipt and ``principal`` on the ledger entry.
 
     DAK hook (optional, off by default): supply `dak_pack` (a
     `lokahi_dak.PolicyPack`) or a prebuilt `dak_evaluator`. With a pack,
@@ -430,6 +439,10 @@ def make_handler(
 
     trusted_pep_client_set = _principal_string_set(trusted_pep_clients, "trusted_pep_clients")
     trusted_pep_token_set = _principal_string_set(trusted_pep_tokens, "trusted_pep_tokens")
+    try:
+        trusted_pep_networks = lokahi_principal.parse_trusted_pep_ips(trusted_pep_ips)
+    except lokahi_principal.PrincipalError as exc:
+        raise HttpTransportError(str(exc)) from exc
     if bearer_principals is None:
         bearer_principal_map: dict[str, str] = {}
     elif isinstance(bearer_principals, Mapping):
@@ -1645,7 +1658,7 @@ def make_handler(
                 return None
             return hashlib.sha256(der).hexdigest()
 
-        def _auth_identity(self):
+        def _transport_identity(self):
             """Return (identity, extra_headers, error_body, error_status).
 
             ``identity`` describes the authenticated transport credential and
@@ -1672,15 +1685,24 @@ def make_handler(
                     return None, headers, {"error": "unauthorized", "reason": reason}, 401
                 multi_issuer = len(getattr(oauth_verifier, "issuers", []) or []) > 1
                 issuer_prefix = f"{claims.issuer}#" if multi_issuer else ""
-                principal = f"{issuer_prefix}{claims.subject}"
                 pep = (
-                    f"{issuer_prefix}{claims.client_id}"
+                    lokahi_principal.qualify(issuer_prefix, claims.client_id)
                     if claims.client_id is not None
                     else None
                 )
+                try:
+                    resolved = lokahi_principal.from_oauth(
+                        claims.subject,
+                        claims.client_id,
+                        issuer_prefix=issuer_prefix,
+                        credential_fingerprint=pep,
+                    )
+                except lokahi_principal.PrincipalError:
+                    bump("auth_failures")
+                    return None, None, {"error": "unauthorized", "reason": "missing_subject"}, 401
                 identity = {
-                    "kind": "oauth",
-                    "principal": principal,
+                    "kind": resolved.kind,
+                    "principal": resolved.id,
                     "pep": pep,
                     "consumer": pep,
                     "trusted": pep in trusted_pep_client_set,
@@ -1697,11 +1719,11 @@ def make_handler(
                 if not matched:
                     bump("auth_failures")
                     return None, None, {"error": "unauthorized"}, 401
-                fingerprint = "bearer:" + hashlib.sha256(token.encode("utf-8")).hexdigest()[:16]
+                resolved = lokahi_principal.from_bearer(token, bearer_principal_map)
                 identity = {
-                    "kind": "bearer",
-                    "principal": bearer_principal_map.get(token, fingerprint),
-                    "pep": fingerprint,
+                    "kind": resolved.kind,
+                    "principal": resolved.id,
+                    "pep": resolved.credential_fingerprint,
                     "consumer": None,
                     "trusted": token in trusted_pep_token_set,
                 }
@@ -1711,10 +1733,11 @@ def make_handler(
                 if username is None:
                     bump("auth_failures")
                     return None, {"WWW-Authenticate": 'Basic realm="lokahi"'}, {"error": "unauthorized"}, 401
+                resolved = lokahi_principal.from_basic(username)
                 identity = {
-                    "kind": "basic",
-                    "principal": "basic:" + username,
-                    "pep": "basic:" + username,
+                    "kind": resolved.kind,
+                    "principal": resolved.id,
+                    "pep": resolved.credential_fingerprint,
                     "consumer": None,
                     "trusted": False,
                 }
@@ -1735,10 +1758,13 @@ def make_handler(
                 except lokahi_spiffe.SpiffeError as exc:
                     bump("auth_failures")
                     return None, None, {"error": "unauthorized", "reason": exc.code}, 401
+                resolved_principal = lokahi_principal.from_spiffe(
+                    resolved["principal"], resolved["pep"]
+                )
                 identity = {
-                    "kind": "spiffe",
-                    "principal": resolved["principal"],
-                    "pep": resolved["pep"],
+                    "kind": resolved_principal.kind,
+                    "principal": resolved_principal.id,
+                    "pep": resolved_principal.credential_fingerprint,
                     "consumer": None,
                     "trusted": False,
                 }
@@ -1752,10 +1778,11 @@ def make_handler(
                 if principal is None:
                     bump("auth_failures")
                     return None, None, {"error": "unauthorized", "reason": "client_cert_untrusted"}, 401
+                resolved_principal = lokahi_principal.from_client_cert(principal, fingerprint)
                 identity = {
-                    "kind": "client_cert",
-                    "principal": principal,
-                    "pep": "cert:" + fingerprint[:16],
+                    "kind": resolved_principal.kind,
+                    "principal": resolved_principal.id,
+                    "pep": resolved_principal.credential_fingerprint,
                     "consumer": None,
                     "trusted": False,
                 }
@@ -1768,6 +1795,31 @@ def make_handler(
                 "trusted": False,
             }
             return identity, None, None, None
+
+        def _auth_identity(self):
+            """Transport identity plus an allowlisted-peer header assertion.
+
+            ``x-dirgha-principal`` is honoured only when the socket peer is
+            inside ``trusted_pep_ips``; otherwise it is ignored and the
+            principal is whatever the verified credential carries.
+            """
+            identity, headers, error, status = self._transport_identity()
+            if status is not None or identity is None or identity.get("kind") == "none":
+                return identity, headers, error, status
+            try:
+                peer_ip = self.client_address[0] if self.client_address else None
+            except (AttributeError, IndexError, TypeError):
+                peer_ip = None
+            asserted = lokahi_principal.trusted_header_principal(
+                self.headers,
+                peer_ip=peer_ip,
+                trusted_pep_ips=trusted_pep_networks,
+            )
+            if asserted is not None:
+                identity = dict(identity)
+                identity["principal"] = asserted
+                identity["principal_source"] = "header"
+            return identity, headers, error, status
 
         def _auth_consumer(self) -> tuple[Optional[str], Optional[dict], Optional[dict], Optional[int]]:
             """Return (consumer, extra_headers, error_body, error_status)."""
@@ -2927,10 +2979,12 @@ def make_handler(
                 return
             bump("requests")
 
-            consumer, auth_headers, auth_error, auth_status = self._auth_consumer()
+            identity, auth_headers, auth_error, auth_status = self._auth_identity()
             if auth_status is not None:
                 self._json(auth_status, auth_error or {"error": "unauthorized"}, extra_headers=auth_headers)
                 return
+            consumer = identity["consumer"]
+            principal = identity["principal"]
             try:
                 explain_q = _explain_query(self.path)
             except ValueError as exc:
@@ -2971,7 +3025,7 @@ def make_handler(
                     decision = lokahi_ops.decide(
                         gateway,
                         lokahi_ops.DecideRequest.from_rpc(
-                            message, consumer=consumer,
+                            message, consumer=consumer, principal=principal,
                             explain=explain_q if explain_q is not None else "none",
                         ),
                     )
@@ -3058,6 +3112,7 @@ def build_server(
     tls_require_client_cert: bool = False,
     trusted_pep_clients=None,
     trusted_pep_tokens=None,
+    trusted_pep_ips=None,
     bearer_principals=None,
     resource_metadata=None,
     approval_link_key: Optional[bytes] = None,
@@ -3132,6 +3187,7 @@ def build_server(
         spiffe_trust_domains=spiffe_trust_domains,
         trusted_pep_clients=trusted_pep_clients,
         trusted_pep_tokens=trusted_pep_tokens,
+        trusted_pep_ips=trusted_pep_ips,
         bearer_principals=bearer_principals,
         resource_metadata=resource_metadata,
         approval_link_key=approval_link_key,
@@ -3274,6 +3330,7 @@ def serve(
     tls_require_client_cert: bool = False,
     trusted_pep_clients=None,
     trusted_pep_tokens=None,
+    trusted_pep_ips=None,
     bearer_principals=None,
     resource_metadata=None,
     approval_link_key: Optional[bytes] = None,
@@ -3341,6 +3398,7 @@ def serve(
         tls_require_client_cert=tls_require_client_cert,
         trusted_pep_clients=trusted_pep_clients,
         trusted_pep_tokens=trusted_pep_tokens,
+        trusted_pep_ips=trusted_pep_ips,
         bearer_principals=bearer_principals,
         resource_metadata=resource_metadata,
         approval_link_key=approval_link_key,
