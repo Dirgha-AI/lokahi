@@ -1,0 +1,45 @@
+name: review-guard
+
+# Independent review verdict gate. Runs on every pull request head and
+# re-runs when a review is submitted, edited or dismissed so an exact-head
+# APPROVE turns the required `review-guard` check green without a new push
+# (a push moves the head and invalidates the earlier approval).
+on:
+  pull_request:
+    types: [opened, synchronize, reopened, labeled, unlabeled, ready_for_review]
+  pull_request_review:
+    types: [submitted, edited, dismissed]
+
+permissions:
+  contents: read
+  pull-requests: read
+
+concurrency:
+  group: review-guard-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
+jobs:
+  review-guard:
+    name: review-guard
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      # The guard always runs from the default branch, never the pull request
+      # head: a pull request must not be able to change the code that decides
+      # its own merge.
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.event.repository.default_branch }}
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version: 24
+      - name: Fetch the shared auto-merge guard
+        env:
+          GUARD_REF: 7588425a8262d7a82a0a32a1ead56d13df041192
+        run: |
+          set -euo pipefail
+          curl -fsSL "https://raw.githubusercontent.com/Dirgha-AI/.github/${GUARD_REF}/scripts/auto-merge-guard.mjs" -o "$RUNNER_TEMP/auto-merge-guard.mjs"
+      - name: Independent review verdict (exact head, non-author, fails closed)
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: node "$RUNNER_TEMP/auto-merge-guard.mjs" --mode review --pr "${{ github.event.pull_request.number }}" --repo "${{ github.repository }}"

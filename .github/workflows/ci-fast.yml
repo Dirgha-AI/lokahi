@@ -150,23 +150,3 @@ jobs:
         set -euo pipefail
         git fetch --no-tags origin "$BASE_REF"
         node scripts/secret-scan.mjs --base "origin/$BASE_REF"
-
-  review-guard:
-    name: review-guard
-    runs-on: ubuntu-latest
-    timeout-minutes: 10
-    permissions:
-      contents: read
-      pull-requests: read
-    steps:
-    - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
-      with:
-        sparse-checkout: scripts
-
-    - name: Deterministic review guard (scope, tests, founder gate, blast radius)
-      env:
-        GH_TOKEN: ${{ github.token }}
-        REPO: ${{ github.repository }}
-        PR_NUMBER: ${{ github.event.pull_request.number }}
-        HEAD_SHA: ${{ github.event.merge_group.head_commit.id }}
-      run: node scripts/auto-merge-guard.mjs --mode review --pr "$PR_NUMBER" --sha "$HEAD_SHA" --repo "$REPO"
