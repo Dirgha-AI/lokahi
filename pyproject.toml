@@ -84,10 +84,10 @@ decisions = ["numpy", "scikit-learn>=1.5", "jsonschema"]
 # stdlib BLAKE3/Ed25519 implementations when blake3/cryptography are absent;
 # signing and schema validation name this extra when missing.
 witness = ["blake3>=1.0.10", "cryptography>=42.0", "jsonschema>=4.26.0"]
-# Hybrid Ed25519 + ML-DSA (NIST FIPS 204) receipts (tools/witness/ledger/
-# pq_receipts.py). pqcrypto (PQClean) is preferred; dilithium-py is the
-# pure-Python fallback. A missing extra is a named refusal, never a mock.
-pq = ["pqcrypto>=1.0.0", "dilithium-py>=1.5.0"]
+# Hybrid Ed25519 + ML-DSA (NIST FIPS 204) receipts (tools/witness/pq_receipts.py).
+# Final FIPS 204 ML_DSA_44/65 from dilithium-py only; a missing extra is a
+# named refusal, never a mock or a pre-standard round-3 Dilithium signature.
+pq = ["dilithium-py>=1.5.1"]
 all = ["cryptography>=42.0", "wasmtime>=15.0", "mujoco", "blake3>=1.0.10", "jsonschema>=4.26.0", "defusedxml>=0.7"]
 dev = ["pytest>=7.0", "hypothesis>=6.0", "tomli>=2.0; python_version < '3.11'"]
 
